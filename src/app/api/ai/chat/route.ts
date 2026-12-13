@@ -43,41 +43,51 @@ function normalizeCurrency(raw?: string, fallback: CurrencyCode = "TWD"): Curren
 
 const functionDeclarations: FunctionDeclaration[] = [
   {
-    name: "propose_expense",
+    name: "propose_expenses",
     description:
-      "Use this when the user wants to log, record, or add an expense (e.g. '幫我記帳中餐200元', 'Ramen 1200 JPY', '昨天買咖啡85元老婆付的'). Never invent numbers; extract from user text.",
+      "Use this when the user wants to log, record, or add ONE OR MULTIPLE expenses in a single message (e.g. '幫我記帳中餐200元', or '幫我記三筆帳，早餐50元中餐150元晚餐200元'). Extract every expense item separately in order.",
     parameters: {
       type: Type.OBJECT,
       properties: {
-        amount: {
-          type: Type.NUMBER,
-          description: "Positive numeric expense amount.",
-        },
-        currency: {
-          type: Type.STRING,
-          description:
-            "Currency code: TWD, RMB, JPY, USD, EUR, KRW, GBP. Default to the active ledger's default entry currency if unspecified.",
-        },
-        category_slug: {
-          type: Type.STRING,
-          description:
-            "Best matching category slug from the provided category list (e.g. food, coffee, groceries, transport, shopping, hotel, tickets, bills, health, other).",
-        },
-        note: {
-          type: Type.STRING,
-          description: "Short clean description of what was bought (in the user's language).",
-        },
-        expense_date: {
-          type: Type.STRING,
-          description: "Date in YYYY-MM-DD format. Resolve words like 今天/昨天/today/yesterday relative to today.",
-        },
-        paid_by_name: {
-          type: Type.STRING,
-          description:
-            "Name of the family member who paid if mentioned (e.g. 'Wife', 'Kevin', '老婆'). Leave empty to default to the current user.",
+        items: {
+          type: Type.ARRAY,
+          description: "Ordered list of one or more expense items to propose for user confirmation.",
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              amount: {
+                type: Type.NUMBER,
+                description: "Positive numeric expense amount.",
+              },
+              currency: {
+                type: Type.STRING,
+                description:
+                  "Currency code: TWD, RMB, JPY, USD, EUR, KRW, GBP. Default to the active ledger's default entry currency if unspecified.",
+              },
+              category_slug: {
+                type: Type.STRING,
+                description:
+                  "Best matching category slug from the provided category list (e.g. food, coffee, groceries, transport, shopping, hotel, tickets, bills, health, other).",
+              },
+              note: {
+                type: Type.STRING,
+                description: "Short clean description of this specific item (in the user's language).",
+              },
+              expense_date: {
+                type: Type.STRING,
+                description: "Date in YYYY-MM-DD format. Resolve words like 今天/昨天/today/yesterday relative to today.",
+              },
+              paid_by_name: {
+                type: Type.STRING,
+                description:
+                  "Name of the family member who paid if mentioned (e.g. 'Wife', 'Kevin', '老婆'). Leave empty to default to the current user.",
+              },
+            },
+            required: ["amount", "category_slug", "note", "expense_date"],
+          },
         },
       },
-      required: ["amount", "category_slug", "note", "expense_date"],
+      required: ["items"],
     },
   },
   {
@@ -107,6 +117,71 @@ const functionDeclarations: FunctionDeclaration[] = [
     },
   },
 ];
+
+function buildProposalFromRaw(
+  raw: Record<string, unknown>,
+  ctx: {
+    activeLedger: Ledger;
+    categories: Category[];
+    payers: MemberProfile[];
+    authUserId?: string;
+    ratesToBase: Record<string, number>;
+    today: string;
+    fallbackNote: string;
+  }
+): ProposedExpense {
+  const amount = Number(raw.amount) || 0;
+  const currency = normalizeCurrency(
+    typeof raw.currency === "string" ? raw.currency : undefined,
+    ctx.activeLedger.defaultEntryCurrency
+  );
+  const exchangeRate =
+    currency === ctx.activeLedger.baseCurrency
+      ? 1
+      : (ctx.ratesToBase[currency] ?? 1);
+
+  const slug =
+    typeof raw.category_slug === "string" ? raw.category_slug.toLowerCase() : "other";
+  const matchedCategory =
+    ctx.categories.find((c) => c.slug === slug || c.id === slug) ??
+    ctx.categories[ctx.categories.length - 1];
+
+  const rawPayer = typeof raw.paid_by_name === "string" ? raw.paid_by_name.trim() : "";
+  const defaultPayer =
+    ctx.payers.find((p) => p.id === ctx.authUserId) ??
+    ctx.payers[0] ?? { id: ctx.authUserId ?? "me", displayName: "Me" };
+
+  let chosenPayer = defaultPayer;
+  if (rawPayer) {
+    const directMatch = ctx.payers.find(
+      (p) => p.displayName.toLowerCase() === rawPayer.toLowerCase()
+    );
+    if (directMatch) {
+      chosenPayer = directMatch;
+    } else if (/老婆|太太|wife|partner/i.test(rawPayer)) {
+      const other = ctx.payers.find((p) => p.id !== defaultPayer.id);
+      if (other) chosenPayer = other;
+    }
+  }
+
+  return {
+    ledgerId: ctx.activeLedger.id,
+    categoryId: matchedCategory?.id ?? "other",
+    amount,
+    currency,
+    exchangeRate,
+    note:
+      typeof raw.note === "string" && raw.note.trim()
+        ? raw.note.trim()
+        : ctx.fallbackNote,
+    expenseDate:
+      typeof raw.expense_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.expense_date)
+        ? raw.expense_date
+        : ctx.today,
+    paidBy: chosenPayer.displayName,
+    paidById: chosenPayer.id,
+  };
+}
 
 export async function POST(request: Request) {
   let body: ChatRequestBody;
@@ -160,7 +235,7 @@ Family members:
 ${payerListText}
 
 Rules:
-1. If the user wants to record/log an expense, ALWAYS call the propose_expense tool. Do not just reply with text.
+1. If the user wants to record/log one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Never merge separate items into one total.
 2. If the user asks about spending totals, categories, or who paid, ALWAYS call the query_expenses tool.
 3. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep answers concise (1-3 sentences).`;
 
@@ -178,74 +253,64 @@ Rules:
       },
     });
 
-    const fnCall = firstTurn.functionCalls?.[0];
+    const fnCalls = firstTurn.functionCalls ?? [];
 
-    // Branch A: Expense Proposal (Confirm-Before-Save — never writes to DB here)
-    if (fnCall?.name === "propose_expense") {
-      const args = (fnCall.args ?? {}) as Record<string, unknown>;
-      const amount = Number(args.amount) || 0;
-      const currency = normalizeCurrency(
-        typeof args.currency === "string" ? args.currency : undefined,
-        activeLedger.defaultEntryCurrency
-      );
-
+    // Branch A: One or multiple Expense Proposals (Confirm-Before-Save — never writes to DB here)
+    const proposalCalls = fnCalls.filter(
+      (c) => c.name === "propose_expenses" || c.name === "propose_expense"
+    );
+    if (proposalCalls.length > 0) {
       const ratesData = await getRatesToBase(activeLedger.baseCurrency);
-      const exchangeRate =
-        currency === activeLedger.baseCurrency
-          ? 1
-          : (ratesData.ratesToBase[currency] ?? 1);
+      const rawItems: Record<string, unknown>[] = [];
 
-      const slug = typeof args.category_slug === "string" ? args.category_slug.toLowerCase() : "other";
-      const matchedCategory =
-        categories.find((c) => c.slug === slug || c.id === slug) ??
-        categories[categories.length - 1];
-
-      const rawPayer = typeof args.paid_by_name === "string" ? args.paid_by_name.trim() : "";
-      const defaultPayer =
-        payers.find((p) => p.id === authUserId) ?? payers[0] ?? { id: authUserId ?? "me", displayName: "Me" };
-      let chosenPayer = defaultPayer;
-      if (rawPayer) {
-        const directMatch = payers.find(
-          (p) => p.displayName.toLowerCase() === rawPayer.toLowerCase()
-        );
-        if (directMatch) {
-          chosenPayer = directMatch;
-        } else if (/老婆|太太|wife|partner/i.test(rawPayer)) {
-          const other = payers.find((p) => p.id !== defaultPayer.id);
-          if (other) chosenPayer = other;
+      for (const call of proposalCalls) {
+        const args = (call.args ?? {}) as Record<string, unknown>;
+        if (Array.isArray(args.items)) {
+          for (const item of args.items) {
+            if (item && typeof item === "object") {
+              rawItems.push(item as Record<string, unknown>);
+            }
+          }
+        } else if (typeof args.amount !== "undefined") {
+          rawItems.push(args);
         }
       }
 
-      const proposal: ProposedExpense = {
-        ledgerId: activeLedger.id,
-        categoryId: matchedCategory?.id ?? "other",
-        amount,
-        currency,
-        exchangeRate,
-        note: typeof args.note === "string" && args.note.trim() ? args.note.trim() : message,
-        expenseDate:
-          typeof args.expense_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.expense_date)
-            ? args.expense_date
-            : today,
-        paidBy: chosenPayer.displayName,
-        paidById: chosenPayer.id,
-      };
+      const proposals = rawItems
+        .map((raw) =>
+          buildProposalFromRaw(raw, {
+            activeLedger,
+            categories,
+            payers,
+            authUserId,
+            ratesToBase: ratesData.ratesToBase,
+            today,
+            fallbackNote: message,
+          })
+        )
+        .filter((p) => p.amount > 0);
 
-      return NextResponse.json({
-        configured: true,
-        provider: "gemini",
-        type: "proposal",
-        proposal,
-      });
+      if (proposals.length > 0) {
+        return NextResponse.json({
+          configured: true,
+          provider: "gemini",
+          type: "proposals",
+          proposals,
+          proposal: proposals[0],
+        });
+      }
     }
 
     // Branch B: Spending Q&A against real RLS-scoped Supabase data
-    if (fnCall?.name === "query_expenses") {
-      const args = (fnCall.args ?? {}) as Record<string, unknown>;
+    const queryCall = fnCalls.find((c) => c.name === "query_expenses");
+    if (queryCall) {
+      const args = (queryCall.args ?? {}) as Record<string, unknown>;
       const dateFrom = typeof args.date_from === "string" ? args.date_from : undefined;
       const dateTo = typeof args.date_to === "string" ? args.date_to : undefined;
-      const categorySlug = typeof args.category_slug === "string" ? args.category_slug.toLowerCase() : undefined;
-      const paidByName = typeof args.paid_by_name === "string" ? args.paid_by_name.trim() : undefined;
+      const categorySlug =
+        typeof args.category_slug === "string" ? args.category_slug.toLowerCase() : undefined;
+      const paidByName =
+        typeof args.paid_by_name === "string" ? args.paid_by_name.trim() : undefined;
 
       if (!supabase) {
         return NextResponse.json({ configured: true, fallback: true });
@@ -271,7 +336,9 @@ Rules:
         if (directPayer) query = query.eq("paid_by", directPayer.id);
       }
 
-      const { data: rows, error } = await query.order("expense_date", { ascending: false }).limit(500);
+      const { data: rows, error } = await query
+        .order("expense_date", { ascending: false })
+        .limit(500);
       if (error) {
         throw error;
       }
@@ -306,7 +373,7 @@ Rules:
         model,
         contents: [
           { role: "user", parts: [{ text: message }] },
-          { role: "model", parts: [{ functionCall: fnCall }] },
+          { role: "model", parts: [{ functionCall: queryCall }] },
           {
             role: "user",
             parts: [
@@ -333,12 +400,15 @@ Rules:
       });
     }
 
-    // Plain conversational reply
     return NextResponse.json({
       configured: true,
       provider: "gemini",
       type: "answer",
-      text: firstTurn.text || (locale === "zh-TW" ? "請告訴我消費金額或想查詢的內容。" : "Tell me an expense to log or ask a spending question."),
+      text:
+        firstTurn.text ||
+        (locale === "zh-TW"
+          ? "請告訴我消費金額或想查詢的內容。"
+          : "Tell me an expense to log or ask a spending question."),
     });
   } catch (err) {
     console.error("[/api/ai/chat] Gemini error:", err);

@@ -30,7 +30,7 @@ function parseFallbackPrompt(
   currentUserId: string | undefined,
   expenses: Expense[],
   locale: "zh-TW" | "en"
-): { type: "proposal"; proposal: ProposedExpense } | { type: "answer"; text: string } {
+): { type: "proposals"; proposals: ProposedExpense[] } | { type: "answer"; text: string } {
   const trimmed = raw.trim();
   const isQuestion = /[？?]|多少|花|how much|total|spent/i.test(trimmed) && !/\d+/.test(trimmed);
 
@@ -94,19 +94,21 @@ function parseFallbackPrompt(
     .trim();
 
   return {
-    type: "proposal",
-    proposal: {
-      ledgerId: activeLedger.id,
-      categoryId: resolveCategoryId(categorySlug, categories),
-      amount,
-      currency,
-      exchangeRate:
-        currency === activeLedger.baseCurrency ? 1 : (FALLBACK_RATES_TO_TWD[currency] ?? 1),
-      note: cleanedNote || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
-      expenseDate: new Date().toISOString().slice(0, 10),
-      paidBy: chosenPayer.displayName,
-      paidById: chosenPayer.id,
-    },
+    type: "proposals",
+    proposals: [
+      {
+        ledgerId: activeLedger.id,
+        categoryId: resolveCategoryId(categorySlug, categories),
+        amount,
+        currency,
+        exchangeRate:
+          currency === activeLedger.baseCurrency ? 1 : (FALLBACK_RATES_TO_TWD[currency] ?? 1),
+        note: cleanedNote || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
+        expenseDate: new Date().toISOString().slice(0, 10),
+        paidBy: chosenPayer.displayName,
+        paidById: chosenPayer.id,
+      },
+    ],
   };
 }
 
@@ -122,11 +124,40 @@ export function AiQuickBar({
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
   const [provider, setProvider] = useState<"gemini" | "local">("local");
-  const [proposal, setProposal] = useState<ProposedExpense | null>(null);
+  const [proposalQueue, setProposalQueue] = useState<ProposedExpense[]>([]);
+  const [queueTotal, setQueueTotal] = useState(0);
   const [answer, setAnswer] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  const currentProposal = proposalQueue[0] ?? null;
+  const currentStep = queueTotal > 0 ? queueTotal - proposalQueue.length + 1 : 1;
+
+  const enqueueProposals = (items: ProposedExpense[]) => {
+    setAnswer(null);
+    setProposalQueue(items);
+    setQueueTotal(items.length);
+  };
+
+  const updateCurrentProposal = (patch: Partial<ProposedExpense>) => {
+    setProposalQueue((prev) =>
+      prev.length === 0 ? prev : [{ ...prev[0], ...patch }, ...prev.slice(1)]
+    );
+  };
+
+  const popQueue = () => {
+    setProposalQueue((prev) => {
+      const next = prev.slice(1);
+      if (next.length === 0) setQueueTotal(0);
+      return next;
+    });
+  };
+
+  const clearQueue = () => {
+    setProposalQueue([]);
+    setQueueTotal(0);
+  };
 
   const handleSubmit = async () => {
     const query = input.trim();
@@ -154,7 +185,8 @@ export function AiQuickBar({
         configured?: boolean;
         fallback?: boolean;
         provider?: "gemini";
-        type?: "proposal" | "answer";
+        type?: "proposals" | "proposal" | "answer";
+        proposals?: ProposedExpense[];
         proposal?: ProposedExpense;
         text?: string;
         error?: string;
@@ -176,22 +208,22 @@ export function AiQuickBar({
           locale
         );
         setProvider("local");
-        if (localResult.type === "proposal") {
-          setAnswer(null);
-          setProposal(localResult.proposal);
+        if (localResult.type === "proposals") {
+          enqueueProposals(localResult.proposals);
         } else {
-          setProposal(null);
+          clearQueue();
           setAnswer(localResult.text);
         }
         return;
       }
 
       setProvider("gemini");
-      if (data.type === "proposal" && data.proposal) {
-        setAnswer(null);
-        setProposal(data.proposal);
+      if (data.type === "proposals" && data.proposals && data.proposals.length > 0) {
+        enqueueProposals(data.proposals);
+      } else if (data.type === "proposal" && data.proposal) {
+        enqueueProposals([data.proposal]);
       } else if (data.type === "answer" && data.text) {
-        setProposal(null);
+        clearQueue();
         setAnswer(data.text);
       }
     } catch {
@@ -205,11 +237,10 @@ export function AiQuickBar({
         locale
       );
       setProvider("local");
-      if (localResult.type === "proposal") {
-        setAnswer(null);
-        setProposal(localResult.proposal);
+      if (localResult.type === "proposals") {
+        enqueueProposals(localResult.proposals);
       } else {
-        setProposal(null);
+        clearQueue();
         setAnswer(localResult.text);
       }
     } finally {
@@ -218,12 +249,19 @@ export function AiQuickBar({
   };
 
   const handleConfirm = async () => {
-    if (!proposal) return;
+    if (!currentProposal) return;
     setSaving(true);
     try {
-      await onConfirmExpense(proposal);
-      setProposal(null);
-      setToast(t.ai.saved);
+      await onConfirmExpense(currentProposal);
+      const remainingAfter = proposalQueue.length - 1;
+      popQueue();
+      setToast(
+        remainingAfter > 0
+          ? locale === "zh-TW"
+            ? `${t.ai.saved}（還有 ${remainingAfter} 筆待確認）`
+            : `${t.ai.saved} (${remainingAfter} left to confirm)`
+          : t.ai.saved
+      );
       window.setTimeout(() => setToast(null), 2200);
     } finally {
       setSaving(false);
@@ -244,13 +282,18 @@ export function AiQuickBar({
         </Card>
       )}
 
-      {/* Confirmation Card (Confirm-Before-Save) */}
-      {proposal && (
+      {/* Confirmation Card (One-by-One Queue for Single or Multiple Items) */}
+      {currentProposal && (
         <Card className="border-[var(--fl-accent)]/40 p-4 shadow-[var(--fl-shadow-float)]">
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fl-accent)]">
-              <Sparkles className="h-4 w-4" />
+              <Sparkles className="h-4 w-4 shrink-0" />
               <span>{t.ai.confirmTitle}</span>
+              {queueTotal > 1 && (
+                <span className="rounded-full bg-[var(--fl-accent)] px-2 py-0.5 text-[11px] font-bold text-[var(--fl-accent-fg)]">
+                  {currentStep} / {queueTotal}
+                </span>
+              )}
               {provider === "gemini" && (
                 <span className="rounded-full bg-[var(--fl-accent-soft)] px-2 py-0.5 text-[10px] font-semibold">
                   Gemini
@@ -259,7 +302,7 @@ export function AiQuickBar({
             </div>
             <button
               type="button"
-              onClick={() => setProposal(null)}
+              onClick={clearQueue}
               className="rounded-full p-1 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
               aria-label={t.ai.cancel}
             >
@@ -274,22 +317,22 @@ export function AiQuickBar({
               </span>
               <input
                 type="text"
-                value={proposal.note}
-                onChange={(e) => setProposal({ ...proposal, note: e.target.value })}
+                value={currentProposal.note}
+                onChange={(e) => updateCurrentProposal({ note: e.target.value })}
                 className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
               />
             </label>
 
             <label className="flex flex-col gap-1">
               <span className="text-xs text-[var(--fl-text-muted)]">
-                {locale === "zh-TW" ? "金額" : "Amount"} ({proposal.currency})
+                {locale === "zh-TW" ? "金額" : "Amount"} ({currentProposal.currency})
               </span>
               <input
                 type="number"
                 step="any"
-                value={proposal.amount}
+                value={currentProposal.amount}
                 onChange={(e) =>
-                  setProposal({ ...proposal, amount: Number(e.target.value) || 0 })
+                  updateCurrentProposal({ amount: Number(e.target.value) || 0 })
                 }
                 className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm font-semibold outline-none focus:border-[var(--fl-accent)]"
               />
@@ -300,8 +343,8 @@ export function AiQuickBar({
                 {locale === "zh-TW" ? "分類" : "Category"}
               </span>
               <select
-                value={proposal.categoryId}
-                onChange={(e) => setProposal({ ...proposal, categoryId: e.target.value })}
+                value={currentProposal.categoryId}
+                onChange={(e) => updateCurrentProposal({ categoryId: e.target.value })}
                 className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
               >
                 {categories.map((cat) => (
@@ -316,8 +359,8 @@ export function AiQuickBar({
               <span className="text-xs text-[var(--fl-text-muted)]">{t.expense.date}</span>
               <input
                 type="date"
-                value={proposal.expenseDate}
-                onChange={(e) => setProposal({ ...proposal, expenseDate: e.target.value })}
+                value={currentProposal.expenseDate}
+                onChange={(e) => updateCurrentProposal({ expenseDate: e.target.value })}
                 className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-xs outline-none focus:border-[var(--fl-accent)]"
               />
             </label>
@@ -325,12 +368,11 @@ export function AiQuickBar({
             <label className="flex flex-col gap-1">
               <span className="text-xs text-[var(--fl-text-muted)]">{t.expense.paidBy}</span>
               <select
-                value={proposal.paidById ?? payers[0]?.id ?? ""}
+                value={currentProposal.paidById ?? payers[0]?.id ?? ""}
                 onChange={(e) => {
                   const chosen = payers.find((p) => p.id === e.target.value);
                   if (chosen) {
-                    setProposal({
-                      ...proposal,
+                    updateCurrentProposal({
                       paidBy: chosen.displayName,
                       paidById: chosen.id,
                     });
@@ -347,35 +389,59 @@ export function AiQuickBar({
             </label>
           </div>
 
-          {proposal.currency !== activeLedger.baseCurrency && (
+          {currentProposal.currency !== activeLedger.baseCurrency && (
             <p className="mt-2 text-xs text-[var(--fl-text-muted)]">
               ≈{" "}
               {formatMoney(
-                convertToBase(proposal.amount, proposal.exchangeRate),
+                convertToBase(currentProposal.amount, currentProposal.exchangeRate),
                 activeLedger.baseCurrency,
                 locale
               )}{" "}
-              (rate {proposal.exchangeRate})
+              (rate {currentProposal.exchangeRate})
             </p>
           )}
 
-          <div className="mt-3.5 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setProposal(null)}
-              className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-3.5 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
-            >
-              {t.ai.cancel}
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleConfirm}
-              className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-4 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-[0.98] disabled:opacity-50"
-            >
-              <Check className="h-3.5 w-3.5" />
-              {saving ? "..." : t.ai.confirmSave}
-            </button>
+          <div className="mt-3.5 flex items-center justify-between gap-2">
+            {proposalQueue.length > 1 ? (
+              <button
+                type="button"
+                onClick={clearQueue}
+                className="text-xs font-medium text-[var(--fl-text-subtle)] hover:text-[var(--fl-danger)]"
+              >
+                {locale === "zh-TW" ? "全部取消" : "Cancel All"}
+              </button>
+            ) : (
+              <span />
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={popQueue}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-3.5 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+              >
+                {proposalQueue.length > 1
+                  ? locale === "zh-TW"
+                    ? "跳過此筆"
+                    : "Skip"
+                  : t.ai.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleConfirm}
+                className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-4 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-[0.98] disabled:opacity-50"
+              >
+                <Check className="h-3.5 w-3.5" />
+                {saving
+                  ? "..."
+                  : proposalQueue.length > 1
+                    ? locale === "zh-TW"
+                      ? "確認並下一筆"
+                      : "Save & Next"
+                    : t.ai.confirmSave}
+              </button>
+            </div>
           </div>
         </Card>
       )}
