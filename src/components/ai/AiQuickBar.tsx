@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { Sparkles, Send, Check, X, HelpCircle, Loader2 } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Sparkles, Send, Check, X, HelpCircle, Loader2, Mic, Square } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
 import { FALLBACK_RATES_TO_TWD } from "@/lib/rates";
@@ -15,6 +15,33 @@ interface AiQuickBarProps {
   currentUserId?: string;
   expenses: Expense[];
   onConfirmExpense: (proposal: ProposedExpense) => Promise<void> | void;
+}
+
+const MAX_RECORD_SECONDS = 30;
+
+function pickSupportedAudioMimeType(): string {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return "";
+  }
+  const candidates = [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4;codecs=mp4a.40.2",
+    "audio/mp4",
+    "audio/ogg;codecs=opus",
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) {
+      return mime;
+    }
+  }
+  return "";
+}
+
+function formatTimer(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
 }
 
 function resolveCategoryId(slugOrHint: string, categories: Category[]): string {
@@ -123,6 +150,8 @@ export function AiQuickBar({
   const { locale, t } = useI18n();
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [provider, setProvider] = useState<"gemini" | "local">("local");
   const [proposalQueue, setProposalQueue] = useState<ProposedExpense[]>([]);
   const [queueTotal, setQueueTotal] = useState(0);
@@ -131,8 +160,36 @@ export function AiQuickBar({
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const recordStartedAtRef = useRef<number>(0);
+  const discardOnStopRef = useRef<boolean>(false);
+
   const currentProposal = proposalQueue[0] ?? null;
   const currentStep = queueTotal > 0 ? queueTotal - proposalQueue.length + 1 : 1;
+
+  const stopTracksAndTimer = () => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      discardOnStopRef.current = true;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.stop();
+      }
+      stopTracksAndTimer();
+    };
+  }, []);
 
   const enqueueProposals = (items: ProposedExpense[]) => {
     setAnswer(null);
@@ -159,9 +216,204 @@ export function AiQuickBar({
     setQueueTotal(0);
   };
 
+  const handleApiResponse = (
+    data: {
+      configured?: boolean;
+      fallback?: boolean;
+      provider?: "gemini";
+      type?: "proposals" | "proposal" | "answer";
+      proposals?: ProposedExpense[];
+      proposal?: ProposedExpense;
+      text?: string;
+      error?: string;
+    },
+    fallbackText?: string
+  ) => {
+    if (data.error) {
+      setErrorMsg(data.error);
+      return;
+    }
+
+    if ((data.fallback || !data.type) && fallbackText) {
+      const localResult = parseFallbackPrompt(
+        fallbackText,
+        activeLedger,
+        categories,
+        payers,
+        currentUserId,
+        expenses,
+        locale
+      );
+      setProvider("local");
+      if (localResult.type === "proposals") {
+        enqueueProposals(localResult.proposals);
+      } else {
+        clearQueue();
+        setAnswer(localResult.text);
+      }
+      return;
+    }
+
+    setProvider("gemini");
+    if (data.type === "proposals" && data.proposals && data.proposals.length > 0) {
+      enqueueProposals(data.proposals);
+    } else if (data.type === "proposal" && data.proposal) {
+      enqueueProposals([data.proposal]);
+    } else if (data.type === "answer" && data.text) {
+      clearQueue();
+      setAnswer(data.text);
+    }
+  };
+
+  const sendAudioToGemini = async (audioBlob: Blob, mimeType: string) => {
+    setErrorMsg(null);
+    setThinking(true);
+    try {
+      const form = new FormData();
+      const ext = mimeType.includes("mp4") ? "m4a" : mimeType.includes("ogg") ? "ogg" : "webm";
+      form.append("audio", audioBlob, `voice.${ext}`);
+      form.append("mimeType", mimeType);
+      form.append(
+        "payload",
+        JSON.stringify({
+          locale,
+          activeLedger,
+          categories,
+          payers,
+          currentUserId,
+        })
+      );
+
+      const res = await fetch("/api/ai/chat", {
+        method: "POST",
+        body: form,
+      });
+      const data = await res.json();
+      handleApiResponse(data);
+    } catch {
+      setErrorMsg(
+        locale === "zh-TW"
+          ? "語音傳送失敗，請確認網路連線後再試一次。"
+          : "Failed to upload voice clip. Please check your connection."
+      );
+    } finally {
+      setThinking(false);
+    }
+  };
+
+  const startRecording = async () => {
+    if (thinking || recording) return;
+    setErrorMsg(null);
+
+    if (
+      typeof window === "undefined" ||
+      !window.isSecureContext ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setErrorMsg(
+        locale === "zh-TW"
+          ? "語音錄音需要 HTTPS 安全連線（請使用 Vercel 正式網址或 localhost）。"
+          : "Voice recording requires HTTPS (please use your Vercel URL or localhost)."
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+
+      const chosenMime = pickSupportedAudioMimeType();
+      const recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime })
+        : new MediaRecorder(stream);
+
+      chunksRef.current = [];
+      discardOnStopRef.current = false;
+      recordStartedAtRef.current = Date.now();
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          chunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const finalMime = recorder.mimeType || chosenMime || "audio/webm";
+        const elapsedMs = Date.now() - recordStartedAtRef.current;
+        const blob = new Blob(chunksRef.current, { type: finalMime });
+        chunksRef.current = [];
+        stopTracksAndTimer();
+        setRecording(false);
+        setRecordSeconds(0);
+
+        if (discardOnStopRef.current) return;
+        if (elapsedMs < 400 || blob.size === 0) {
+          setErrorMsg(
+            locale === "zh-TW"
+              ? "錄音時間太短，請點擊麥克風說話後再點擊停止。"
+              : "Recording was too short. Tap mic, speak, then tap stop."
+          );
+          return;
+        }
+        void sendAudioToGemini(blob, finalMime);
+      };
+
+      recorder.start();
+      setRecording(true);
+      setRecordSeconds(0);
+
+      timerRef.current = window.setInterval(() => {
+        setRecordSeconds((prev) => {
+          const next = prev + 1;
+          if (next >= MAX_RECORD_SECONDS) {
+            if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+              mediaRecorderRef.current.stop();
+            }
+          }
+          return next;
+        });
+      }, 1000);
+    } catch (err) {
+      stopTracksAndTimer();
+      setRecording(false);
+      const denied =
+        err instanceof DOMException &&
+        (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
+      setErrorMsg(
+        denied
+          ? locale === "zh-TW"
+            ? "未允許麥克風權限，請在瀏覽器或手機設定中開啟麥克風權限。"
+            : "Microphone permission denied. Please allow mic access in browser/phone settings."
+          : locale === "zh-TW"
+            ? "無法啟動麥克風，請稍後再試。"
+            : "Could not start microphone."
+      );
+    }
+  };
+
+  const stopAndSendRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      discardOnStopRef.current = false;
+      mediaRecorderRef.current.stop();
+    }
+  };
+
+  const cancelRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      discardOnStopRef.current = true;
+      mediaRecorderRef.current.stop();
+    } else {
+      stopTracksAndTimer();
+      setRecording(false);
+      setRecordSeconds(0);
+    }
+  };
+
   const handleSubmit = async () => {
     const query = input.trim();
-    if (!query || thinking) return;
+    if (!query || thinking || recording) return;
 
     setInput("");
     setErrorMsg(null);
@@ -180,52 +432,8 @@ export function AiQuickBar({
           currentUserId,
         }),
       });
-
-      const data = (await res.json()) as {
-        configured?: boolean;
-        fallback?: boolean;
-        provider?: "gemini";
-        type?: "proposals" | "proposal" | "answer";
-        proposals?: ProposedExpense[];
-        proposal?: ProposedExpense;
-        text?: string;
-        error?: string;
-      };
-
-      if (data.error) {
-        setErrorMsg(data.error);
-        return;
-      }
-
-      if (data.fallback || !data.type) {
-        const localResult = parseFallbackPrompt(
-          query,
-          activeLedger,
-          categories,
-          payers,
-          currentUserId,
-          expenses,
-          locale
-        );
-        setProvider("local");
-        if (localResult.type === "proposals") {
-          enqueueProposals(localResult.proposals);
-        } else {
-          clearQueue();
-          setAnswer(localResult.text);
-        }
-        return;
-      }
-
-      setProvider("gemini");
-      if (data.type === "proposals" && data.proposals && data.proposals.length > 0) {
-        enqueueProposals(data.proposals);
-      } else if (data.type === "proposal" && data.proposal) {
-        enqueueProposals([data.proposal]);
-      } else if (data.type === "answer" && data.text) {
-        clearQueue();
-        setAnswer(data.text);
-      }
+      const data = await res.json();
+      handleApiResponse(data, query);
     } catch {
       const localResult = parseFallbackPrompt(
         query,
@@ -480,42 +688,91 @@ export function AiQuickBar({
         </div>
       )}
 
-      {/* Floating Input Bar */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          handleSubmit();
-        }}
-        className="flex items-center gap-2 rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface)] py-1.5 pr-1.5 pl-4 shadow-[var(--fl-shadow-float)] focus-within:border-[var(--fl-accent)]"
-      >
-        <Sparkles className="h-4 w-4 shrink-0 text-[var(--fl-accent)]" />
-        <input
-          type="text"
-          value={input}
-          disabled={thinking}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder={
-            thinking
-              ? locale === "zh-TW"
-                ? "AI 思考中..."
-                : "Thinking..."
-              : t.ai.placeholder
-          }
-          className="w-full bg-transparent text-sm text-[var(--fl-text)] placeholder:text-[var(--fl-text-subtle)] focus:outline-none disabled:opacity-60"
-        />
-        <button
-          type="submit"
-          disabled={thinking}
-          aria-label="Send"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] transition active:scale-95 disabled:opacity-60"
+      {/* Floating Input Bar OR Active Recording Bar */}
+      {recording ? (
+        <div className="flex items-center justify-between gap-2 rounded-[var(--fl-radius-full)] border border-[var(--fl-danger)]/50 bg-[var(--fl-surface)] py-1.5 pr-1.5 pl-3 shadow-[var(--fl-shadow-float)]">
+          <button
+            type="button"
+            onClick={cancelRecording}
+            aria-label={t.ai.cancel}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)] transition active:scale-95"
+          >
+            <X className="h-4 w-4" />
+          </button>
+
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[var(--fl-danger)]" />
+            <span className="truncate text-xs font-semibold text-[var(--fl-danger)]">
+              {locale === "zh-TW" ? "錄音中… 點右側停止送出" : "Recording… tap stop"}
+            </span>
+            <span className="shrink-0 font-mono text-xs text-[var(--fl-text-muted)]">
+              {formatTimer(recordSeconds)}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={stopAndSendRecording}
+            aria-label="Stop and send"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-danger)] text-white shadow-sm transition active:scale-95"
+          >
+            <Square className="h-3.5 w-3.5 fill-current" />
+          </button>
+        </div>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSubmit();
+          }}
+          className="flex items-center gap-1.5 rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface)] py-1.5 pr-1.5 pl-4 shadow-[var(--fl-shadow-float)] focus-within:border-[var(--fl-accent)]"
         >
-          {thinking ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
+          <Sparkles className="h-4 w-4 shrink-0 text-[var(--fl-accent)]" />
+          <input
+            type="text"
+            value={input}
+            disabled={thinking}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={
+              thinking
+                ? locale === "zh-TW"
+                  ? "AI 辨識與思考中..."
+                  : "AI processing..."
+                : t.ai.placeholder
+            }
+            className="w-full bg-transparent text-sm text-[var(--fl-text)] placeholder:text-[var(--fl-text-subtle)] focus:outline-none disabled:opacity-60"
+          />
+
+          {input.trim().length > 0 ? (
+            <button
+              type="submit"
+              disabled={thinking}
+              aria-label="Send"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] transition active:scale-95 disabled:opacity-60"
+            >
+              {thinking ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
+            </button>
           ) : (
-            <Send className="h-4 w-4" />
+            <button
+              type="button"
+              disabled={thinking}
+              onClick={startRecording}
+              aria-label={locale === "zh-TW" ? "語音輸入" : "Voice input"}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] transition active:scale-95 disabled:opacity-60"
+            >
+              {thinking ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Mic className="h-4 w-4" />
+              )}
+            </button>
           )}
-        </button>
-      </form>
+        </form>
+      )}
     </div>
   );
 }

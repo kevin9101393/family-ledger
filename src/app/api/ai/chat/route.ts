@@ -1,18 +1,20 @@
 import { NextResponse } from "next/server";
-import { GoogleGenAI, Type, type FunctionDeclaration } from "@google/genai";
+import { GoogleGenAI, Type, type FunctionDeclaration, type Part } from "@google/genai";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getRatesToBase } from "@/lib/rates";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import type { Category, Ledger, Locale, MemberProfile, ProposedExpense } from "@/types/ledger";
 
-interface ChatRequestBody {
-  message: string;
+interface ChatRequestPayload {
+  message?: string;
   locale: Locale;
   activeLedger: Ledger;
   categories: Category[];
   payers: MemberProfile[];
   currentUserId?: string;
 }
+
+const MAX_AUDIO_BYTES = 4 * 1024 * 1024; // 4 MB safety limit (~30s clip is ~100-350 KB)
 
 function getTodayTaipei(): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -26,6 +28,22 @@ function getTodayTaipei(): string {
 function isGeminiConfigured(): boolean {
   const key = process.env.GEMINI_API_KEY ?? "";
   return key.length > 15 && !key.includes("your-gemini-api-key");
+}
+
+function sanitizeAudioMimeType(raw?: string): string {
+  const base = (raw || "").split(";")[0].trim().toLowerCase();
+  if (
+    base === "audio/webm" ||
+    base === "audio/mp4" ||
+    base === "audio/m4a" ||
+    base === "audio/ogg" ||
+    base === "audio/wav" ||
+    base === "audio/mpeg" ||
+    base === "audio/aac"
+  ) {
+    return base === "audio/m4a" ? "audio/mp4" : base;
+  }
+  return "audio/webm";
 }
 
 function normalizeCurrency(raw?: string, fallback: CurrencyCode = "TWD"): CurrencyCode {
@@ -45,7 +63,7 @@ const functionDeclarations: FunctionDeclaration[] = [
   {
     name: "propose_expenses",
     description:
-      "Use this when the user wants to log, record, or add ONE OR MULTIPLE expenses in a single message (e.g. '幫我記帳中餐200元', or '幫我記三筆帳，早餐50元中餐150元晚餐200元'). Extract every expense item separately in order.",
+      "Use this when the user wants to log, record, or add ONE OR MULTIPLE expenses in a single text or voice message (e.g. '幫我記帳中餐200元', or '幫我記三筆帳，早餐50元中餐150元晚餐200元'). Extract every expense item separately in order.",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -184,19 +202,64 @@ function buildProposalFromRaw(
 }
 
 export async function POST(request: Request) {
-  let body: ChatRequestBody;
+  const contentType = request.headers.get("content-type") || "";
+  let body: ChatRequestPayload;
+  let audioPart: Part | null = null;
+
   try {
-    body = (await request.json()) as ChatRequestBody;
+    if (contentType.includes("multipart/form-data")) {
+      const form = await request.formData();
+      const payloadStr = form.get("payload");
+      const audioEntry = form.get("audio");
+
+      if (typeof payloadStr !== "string") {
+        return NextResponse.json({ error: "Missing payload metadata" }, { status: 400 });
+      }
+      body = JSON.parse(payloadStr) as ChatRequestPayload;
+
+      if (!(audioEntry instanceof Blob) || audioEntry.size === 0) {
+        return NextResponse.json({ error: "Empty audio recording" }, { status: 400 });
+      }
+      if (audioEntry.size > MAX_AUDIO_BYTES) {
+        return NextResponse.json({ error: "Audio clip too large (max 4 MB)" }, { status: 413 });
+      }
+
+      const buf = Buffer.from(await audioEntry.arrayBuffer());
+      const mimeType = sanitizeAudioMimeType(
+        (form.get("mimeType") as string | null) || audioEntry.type
+      );
+
+      audioPart = {
+        inlineData: {
+          mimeType,
+          data: buf.toString("base64"),
+        },
+      };
+    } else {
+      body = (await request.json()) as ChatRequestPayload;
+    }
   } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });
   }
 
   const message = (body.message ?? "").trim();
-  if (!message) {
+  if (!message && !audioPart) {
     return NextResponse.json({ error: "Empty message" }, { status: 400 });
   }
 
   if (!isGeminiConfigured()) {
+    if (audioPart) {
+      return NextResponse.json(
+        {
+          configured: false,
+          error:
+            body.locale === "en"
+              ? "Voice input requires GEMINI_API_KEY in server environment."
+              : "語音記帳需要設定 GEMINI_API_KEY。",
+        },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({
       configured: false,
       fallback: true,
@@ -235,9 +298,19 @@ Family members:
 ${payerListText}
 
 Rules:
-1. If the user wants to record/log one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Never merge separate items into one total.
+1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Never merge separate items into one total.
 2. If the user asks about spending totals, categories, or who paid, ALWAYS call the query_expenses tool.
-3. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep answers concise (1-3 sentences).`;
+3. If an audio clip is silent, unclear, or contains no expense/question, politely ask the user to repeat it.
+4. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep answers concise (1-3 sentences).`;
+
+  const userParts: Part[] = audioPart
+    ? [
+        audioPart,
+        {
+          text: "Listen carefully to this voice message. Call propose_expenses if the user is recording expenses, or query_expenses if they are asking about spending.",
+        },
+      ]
+    : [{ text: message }];
 
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
   const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
@@ -245,7 +318,7 @@ Rules:
   try {
     const firstTurn = await ai.models.generateContent({
       model,
-      contents: message,
+      contents: [{ role: "user", parts: userParts }],
       config: {
         systemInstruction,
         temperature: 0.1,
@@ -285,7 +358,7 @@ Rules:
             authUserId,
             ratesToBase: ratesData.ratesToBase,
             today,
-            fallbackNote: message,
+            fallbackNote: message || (locale === "zh-TW" ? "語音消費紀錄" : "Voice expense"),
           })
         )
         .filter((p) => p.amount > 0);
@@ -372,7 +445,7 @@ Rules:
       const secondTurn = await ai.models.generateContent({
         model,
         contents: [
-          { role: "user", parts: [{ text: message }] },
+          { role: "user", parts: userParts },
           { role: "model", parts: [{ functionCall: queryCall }] },
           {
             role: "user",
@@ -407,8 +480,8 @@ Rules:
       text:
         firstTurn.text ||
         (locale === "zh-TW"
-          ? "請告訴我消費金額或想查詢的內容。"
-          : "Tell me an expense to log or ask a spending question."),
+          ? "請再說一次消費金額或想查詢的內容。"
+          : "Could you repeat the expense or question?"),
     });
   } catch (err) {
     console.error("[/api/ai/chat] Gemini error:", err);
