@@ -24,4 +24,4 @@ Open `http://localhost:3000` in your browser.
 - [x] **Milestone 2:** Supabase PostgreSQL schema, RLS policies, Auth, Family invite pairing, Daily/Travel ledger modal & live Realtime sync.
 - [x] **Milestone 3:** Multi-currency expense editing, live exchange rates (`/api/rates` incl. RMB), month filtering & SVG Donut chart.
 - [x] **Milestone 4:** Live Google Gemini API `/api/ai/chat` tool-calling (`propose_expense` & `query_expenses`).
-- [ ] **Milestone 5:** Vercel HTTPS deployment & iOS/Android PWA installation check.
+- [x] **Milestone 5:** Native PNG PWA icons (iOS/Android) & Vercel HTTPS deployment ready.

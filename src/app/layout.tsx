@@ -6,6 +6,13 @@ export const metadata: Metadata = {
   title: "Family Ledger · 家庭記帳本",
   description: "Bilingual daily & travel family expense tracker with AI assistant",
   manifest: "/manifest.json",
+  icons: {
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon.svg", type: "image/svg+xml" },
+    ],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
