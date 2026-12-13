@@ -62,12 +62,7 @@
     "cancel": "取消",
     "saved": "已儲存到帳本",
     "demoHint": "Milestone 2 已就緒：設定 Supabase 後即啟用雲端即時同步；Gemini AI 將於 Milestone 4 接入。",
-    "liveHint": "雲端即時同步中 · Gemini AI 將於 Milestone 4 接入",
-    "quickPrompts": [
-      "幫我記帳中餐200元",
-      "拉麵 1200 日圓",
-      "這個月餐飲花了多少？"
-    ]
+    "liveHint": "雲端即時同步中 · Gemini AI 將於 Milestone 4 接入"
   },
   "stats": {
     "title": "消費統計",

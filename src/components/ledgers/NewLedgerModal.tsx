@@ -7,7 +7,7 @@ import type { LedgerType } from "@/types/ledger";
 import type { CurrencyCode } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 
-const CURRENCIES: CurrencyCode[] = ["TWD", "JPY", "USD", "EUR", "KRW", "GBP"];
+const CURRENCIES: CurrencyCode[] = ["TWD", "RMB", "JPY", "USD", "EUR", "KRW", "GBP"];
 const ACCENT_COLORS = ["#2563eb", "#0f766e", "#6366f1", "#ea580c", "#db2777", "#059669"];
 
 interface NewLedgerModalProps {

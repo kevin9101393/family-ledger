@@ -492,7 +492,7 @@ export function AppShell() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 space-y-4 px-4 pt-4 pb-44">
+      <main className="flex-1 space-y-4 px-4 pt-4 pb-36">
         {activeTab === "expenses" && (
           <>
             {/* Summary Card */}

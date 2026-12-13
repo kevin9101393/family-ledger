@@ -1,4 +1,4 @@
-export type CurrencyCode = "TWD" | "JPY" | "USD" | "EUR" | "KRW" | "GBP" | string;
+export type CurrencyCode = "TWD" | "RMB" | "JPY" | "USD" | "EUR" | "KRW" | "GBP" | string;
 
 const ZERO_DECIMAL_CURRENCIES = new Set(["TWD", "JPY", "KRW"]);
 
@@ -7,16 +7,27 @@ export function formatMoney(
   currency: CurrencyCode = "TWD",
   locale: "zh-TW" | "en" = "zh-TW"
 ): string {
-  const digits = ZERO_DECIMAL_CURRENCIES.has(currency.toUpperCase()) ? 0 : 2;
+  const upper = currency.toUpperCase();
+  const intlLocale = locale === "zh-TW" ? "zh-TW" : "en-US";
+
+  if (upper === "RMB") {
+    const formatted = new Intl.NumberFormat(intlLocale, {
+      minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
+    return `RMB ${formatted}`;
+  }
+
+  const digits = ZERO_DECIMAL_CURRENCIES.has(upper) ? 0 : 2;
   try {
-    return new Intl.NumberFormat(locale === "zh-TW" ? "zh-TW" : "en-US", {
+    return new Intl.NumberFormat(intlLocale, {
       style: "currency",
-      currency: currency.toUpperCase(),
+      currency: upper,
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
     }).format(amount);
   } catch {
-    return `${currency.toUpperCase()} ${amount.toLocaleString(undefined, {
+    return `${upper} ${amount.toLocaleString(undefined, {
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
     })}`;

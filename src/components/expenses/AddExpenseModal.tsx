@@ -7,9 +7,10 @@ import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
 import type { Category, Ledger, MemberProfile, ProposedExpense } from "@/types/ledger";
 import { cn } from "@/lib/utils";
 
-const CURRENCIES: CurrencyCode[] = ["TWD", "JPY", "USD", "EUR", "KRW", "GBP"];
+const CURRENCIES: CurrencyCode[] = ["TWD", "RMB", "JPY", "USD", "EUR", "KRW", "GBP"];
 const DEFAULT_RATES_TO_TWD: Record<string, number> = {
   TWD: 1,
+  RMB: 4.5,
   JPY: 0.215,
   USD: 32.5,
   EUR: 35.0,

@@ -18,6 +18,7 @@ interface AiQuickBarProps {
 
 const RATES_TO_TWD: Record<string, number> = {
   TWD: 1,
+  RMB: 4.5,
   JPY: 0.215,
   USD: 32.5,
   EUR: 35.0,
@@ -79,7 +80,8 @@ function parsePreviewPrompt(
   const amount = amountMatch ? parseFloat(amountMatch[1]) : 100;
 
   let currency: CurrencyCode = activeLedger.defaultEntryCurrency;
-  if (/日圓|日幣|jpy|yen/i.test(trimmed)) currency = "JPY";
+  if (/人民幣|rmb|cny/i.test(trimmed)) currency = "RMB";
+  else if (/日圓|日幣|jpy|yen/i.test(trimmed)) currency = "JPY";
   else if (/美金|美元|usd/i.test(trimmed)) currency = "USD";
   else if (/歐元|eur/i.test(trimmed)) currency = "EUR";
   else if (/台幣|元|twd/i.test(trimmed)) currency = "TWD";
@@ -99,7 +101,7 @@ function parsePreviewPrompt(
   const chosenPayer = mentionedPartner && partnerPayer ? partnerPayer : defaultPayer;
 
   const cleanedNote = trimmed
-    .replace(/幫我記帳|記帳|日圓|日幣|台幣|美金|美元|元|TWD|JPY|USD|EUR|\d+(?:\.\d+)?/gi, "")
+    .replace(/幫我記帳|記帳|人民幣|日圓|日幣|台幣|美金|美元|元|TWD|RMB|CNY|JPY|USD|EUR|\d+(?:\.\d+)?/gi, "")
     .trim();
 
   return {
@@ -293,20 +295,6 @@ export function AiQuickBar({
           ✓ {toast}
         </div>
       )}
-
-      {/* Quick prompt chips */}
-      <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-        {t.ai.quickPrompts.map((chip) => (
-          <button
-            key={chip}
-            type="button"
-            onClick={() => handleSubmit(chip)}
-            className="shrink-0 rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-3 py-1 text-xs text-[var(--fl-text-muted)] transition hover:border-[var(--fl-accent)] hover:text-[var(--fl-accent)]"
-          >
-            ✨ {chip}
-          </button>
-        ))}
-      </div>
 
       {/* Floating Input Bar */}
       <form

@@ -62,12 +62,7 @@
     "cancel": "Cancel",
     "saved": "Saved to ledger",
     "demoHint": "Milestone 2 Ready: Add Supabase keys for live cloud sync; Gemini AI connects in Milestone 4.",
-    "liveHint": "Live Supabase Sync · Gemini AI connects in Milestone 4",
-    "quickPrompts": [
-      "Lunch 200 TWD",
-      "Ramen 1200 JPY",
-      "How much did we spend on food this month?"
-    ]
+    "liveHint": "Live Supabase Sync · Gemini AI connects in Milestone 4"
   },
   "stats": {
     "title": "Spending Stats",
