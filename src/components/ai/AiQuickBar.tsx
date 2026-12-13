@@ -3,15 +3,17 @@
 import React, { useState } from "react";
 import { Sparkles, Send, Check, X, HelpCircle } from "lucide-react";
 import { useI18n } from "@/i18n/context";
-import { DEFAULT_CATEGORIES } from "@/lib/mock-data";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
-import type { Expense, Ledger, ProposedExpense } from "@/types/ledger";
+import type { Category, Expense, Ledger, MemberProfile, ProposedExpense } from "@/types/ledger";
 import { Card } from "@/components/ui/card";
 
 interface AiQuickBarProps {
   activeLedger: Ledger;
+  categories: Category[];
+  payers: MemberProfile[];
+  currentUserId?: string;
   expenses: Expense[];
-  onConfirmExpense: (proposal: ProposedExpense) => void;
+  onConfirmExpense: (proposal: ProposedExpense) => Promise<void> | void;
 }
 
 const RATES_TO_TWD: Record<string, number> = {
@@ -20,11 +22,22 @@ const RATES_TO_TWD: Record<string, number> = {
   USD: 32.5,
   EUR: 35.0,
   KRW: 0.023,
+  GBP: 41.2,
 };
+
+function resolveCategoryId(slugOrHint: string, categories: Category[]): string {
+  const match = categories.find(
+    (c) => c.slug === slugOrHint || c.id === slugOrHint
+  );
+  return match?.id ?? categories[categories.length - 1]?.id ?? "other";
+}
 
 function parsePreviewPrompt(
   raw: string,
   activeLedger: Ledger,
+  categories: Category[],
+  payers: MemberProfile[],
+  currentUserId: string | undefined,
   expenses: Expense[],
   locale: "zh-TW" | "en"
 ): { type: "proposal"; proposal: ProposedExpense } | { type: "answer"; text: string } {
@@ -34,8 +47,13 @@ function parsePreviewPrompt(
   if (isQuestion) {
     const ledgerExpenses = expenses.filter((e) => e.ledgerId === activeLedger.id);
     const isFood = /餐|吃|飯|food|dining|lunch|dinner/i.test(trimmed);
+    const foodIds = new Set(
+      categories
+        .filter((c) => c.slug === "food" || c.slug === "coffee" || c.id === "food" || c.id === "coffee")
+        .map((c) => c.id)
+    );
     const filtered = isFood
-      ? ledgerExpenses.filter((e) => e.categoryId === "food" || e.categoryId === "coffee")
+      ? ledgerExpenses.filter((e) => foodIds.has(e.categoryId))
       : ledgerExpenses;
     const sum = filtered.reduce((acc, item) => acc + item.baseAmount, 0);
     const formatted = formatMoney(sum, activeLedger.baseCurrency, locale);
@@ -66,15 +84,20 @@ function parsePreviewPrompt(
   else if (/歐元|eur/i.test(trimmed)) currency = "EUR";
   else if (/台幣|元|twd/i.test(trimmed)) currency = "TWD";
 
-  let categoryId = "other";
-  if (/中餐|午餐|晚餐|早餐|拉麵|飯|吃|麵|lunch|dinner|ramen|food/i.test(trimmed)) categoryId = "food";
-  else if (/咖啡|飲料|奶茶|coffee|latte|tea/i.test(trimmed)) categoryId = "coffee";
-  else if (/捷運|計程車|車|suica|交通|uber|train|taxi/i.test(trimmed)) categoryId = "transport";
-  else if (/全聯|超市|日用|grocer/i.test(trimmed)) categoryId = "groceries";
-  else if (/飯店|住宿|hotel/i.test(trimmed)) categoryId = "hotel";
-  else if (/買|購物|shop/i.test(trimmed)) categoryId = "shopping";
+  let categorySlug = "other";
+  if (/中餐|午餐|晚餐|早餐|拉麵|飯|吃|麵|lunch|dinner|ramen|food/i.test(trimmed)) categorySlug = "food";
+  else if (/咖啡|飲料|奶茶|coffee|latte|tea/i.test(trimmed)) categorySlug = "coffee";
+  else if (/捷運|計程車|車|suica|交通|uber|train|taxi/i.test(trimmed)) categorySlug = "transport";
+  else if (/全聯|超市|日用|grocer/i.test(trimmed)) categorySlug = "groceries";
+  else if (/飯店|住宿|hotel/i.test(trimmed)) categorySlug = "hotel";
+  else if (/買|購物|shop/i.test(trimmed)) categorySlug = "shopping";
 
-  const paidBy = /老婆|太太|wife/i.test(trimmed) ? "Wife" : "Kevin";
+  const defaultPayer =
+    payers.find((p) => p.id === currentUserId) ?? payers[0] ?? { id: "kevin", displayName: "Kevin" };
+  const partnerPayer = payers.find((p) => p.id !== defaultPayer.id);
+  const mentionedPartner = /老婆|太太|wife|partner/i.test(trimmed);
+  const chosenPayer = mentionedPartner && partnerPayer ? partnerPayer : defaultPayer;
+
   const cleanedNote = trimmed
     .replace(/幫我記帳|記帳|日圓|日幣|台幣|美金|美元|元|TWD|JPY|USD|EUR|\d+(?:\.\d+)?/gi, "")
     .trim();
@@ -83,29 +106,46 @@ function parsePreviewPrompt(
     type: "proposal",
     proposal: {
       ledgerId: activeLedger.id,
-      categoryId,
+      categoryId: resolveCategoryId(categorySlug, categories),
       amount,
       currency,
-      exchangeRate: RATES_TO_TWD[currency] ?? 1,
+      exchangeRate: currency === activeLedger.baseCurrency ? 1 : (RATES_TO_TWD[currency] ?? 1),
       note: cleanedNote || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
       expenseDate: new Date().toISOString().slice(0, 10),
-      paidBy,
+      paidBy: chosenPayer.displayName,
+      paidById: chosenPayer.id,
     },
   };
 }
 
-export function AiQuickBar({ activeLedger, expenses, onConfirmExpense }: AiQuickBarProps) {
+export function AiQuickBar({
+  activeLedger,
+  categories,
+  payers,
+  currentUserId,
+  expenses,
+  onConfirmExpense,
+}: AiQuickBarProps) {
   const { locale, t } = useI18n();
   const [input, setInput] = useState("");
   const [proposal, setProposal] = useState<ProposedExpense | null>(null);
   const [answer, setAnswer] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const handleSubmit = (textOverride?: string) => {
     const query = (textOverride ?? input).trim();
     if (!query) return;
 
-    const result = parsePreviewPrompt(query, activeLedger, expenses, locale);
+    const result = parsePreviewPrompt(
+      query,
+      activeLedger,
+      categories,
+      payers,
+      currentUserId,
+      expenses,
+      locale
+    );
     if (result.type === "proposal") {
       setAnswer(null);
       setProposal(result.proposal);
@@ -116,22 +156,23 @@ export function AiQuickBar({ activeLedger, expenses, onConfirmExpense }: AiQuick
     setInput("");
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!proposal) return;
-    onConfirmExpense(proposal);
-    setProposal(null);
-    setToast(t.ai.saved);
-    window.setTimeout(() => setToast(null), 2200);
+    setSaving(true);
+    try {
+      await onConfirmExpense(proposal);
+      setProposal(null);
+      setToast(t.ai.saved);
+      window.setTimeout(() => setToast(null), 2200);
+    } finally {
+      setSaving(false);
+    }
   };
-
-  const selectedCategory = proposal
-    ? DEFAULT_CATEGORIES.find((c) => c.id === proposal.categoryId) ?? DEFAULT_CATEGORIES[0]
-    : null;
 
   return (
     <div className="space-y-2.5">
       {/* Confirmation Card (Confirm-Before-Save) */}
-      {proposal && selectedCategory && (
+      {proposal && (
         <Card className="border-[var(--fl-accent)]/40 p-4 shadow-[var(--fl-shadow-float)]">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fl-accent)]">
@@ -184,7 +225,7 @@ export function AiQuickBar({ activeLedger, expenses, onConfirmExpense }: AiQuick
                 onChange={(e) => setProposal({ ...proposal, categoryId: e.target.value })}
                 className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
               >
-                {DEFAULT_CATEGORIES.map((cat) => (
+                {categories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
                     {cat.emoji} {locale === "zh-TW" ? cat.nameZh : cat.nameEn}
                   </option>
@@ -195,7 +236,12 @@ export function AiQuickBar({ activeLedger, expenses, onConfirmExpense }: AiQuick
 
           {proposal.currency !== activeLedger.baseCurrency && (
             <p className="mt-2 text-xs text-[var(--fl-text-muted)]">
-              ≈ {formatMoney(convertToBase(proposal.amount, proposal.exchangeRate), activeLedger.baseCurrency, locale)}{" "}
+              ≈{" "}
+              {formatMoney(
+                convertToBase(proposal.amount, proposal.exchangeRate),
+                activeLedger.baseCurrency,
+                locale
+              )}{" "}
               (rate {proposal.exchangeRate})
             </p>
           )}
@@ -210,11 +256,12 @@ export function AiQuickBar({ activeLedger, expenses, onConfirmExpense }: AiQuick
             </button>
             <button
               type="button"
+              disabled={saving}
               onClick={handleConfirm}
-              className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-4 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-[0.98]"
+              className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-4 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-[0.98] disabled:opacity-50"
             >
               <Check className="h-3.5 w-3.5" />
-              {t.ai.confirmSave}
+              {saving ? "..." : t.ai.confirmSave}
             </button>
           </div>
         </Card>

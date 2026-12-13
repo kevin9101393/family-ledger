@@ -21,7 +21,7 @@ Open `http://localhost:3000` in your browser.
 
 ## Milestones
 - [x] **Milestone 1:** Repo scaffold, Next.js + Tailwind + PWA, design tokens, bilingual `zh-TW`/`en`, minimalist mobile shell & interactive AI confirmation preview.
-- [ ] **Milestone 2:** Supabase PostgreSQL schema, RLS policies, Auth, Family invite pairing & live ledger management.
+- [x] **Milestone 2:** Supabase PostgreSQL schema, RLS policies, Auth, Family invite pairing, Daily/Travel ledger modal & live Realtime sync.
 - [ ] **Milestone 3:** Multi-currency expense CRUD, live exchange rates, Supabase Realtime sync & charts.
 - [ ] **Milestone 4:** Live Google Gemini API `/api/ai/chat` tool-calling (`propose_expense` & `query_expenses`).
 - [ ] **Milestone 5:** Vercel HTTPS deployment & iOS/Android PWA installation check.

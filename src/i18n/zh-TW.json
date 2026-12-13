@@ -1,5 +1,18 @@
 {
   "appName": "家庭記帳本",
+  "auth": {
+    "signIn": "登入",
+    "signUp": "註冊新帳號",
+    "signOut": "登出",
+    "email": "電子郵件",
+    "password": "密碼",
+    "displayName": "顯示名稱（例如：Kevin / 老婆）",
+    "switchToSignUp": "還沒有帳號？立即註冊",
+    "switchToSignIn": "已經有帳號？返回登入",
+    "checkEmail": "註冊成功！如果已開啟信箱驗證，請先點擊信中連結再登入。",
+    "previewModeNotice": "目前尚未設定 Supabase 金鑰，App 正以本地預覽模式運作。",
+    "backToPreview": "返回預覽模式"
+  },
   "nav": {
     "expenses": "明細",
     "ledgers": "帳本",
@@ -12,8 +25,16 @@
     "shared": "家人同步中",
     "private": "僅自己可見",
     "switchTitle": "切換帳本",
+    "newLedger": "新增帳本",
     "newTravel": "新增旅遊帳本",
+    "namePlaceholder": "例如：2026 京都五日遊",
+    "typeLabel": "帳本類型",
+    "currencyLabel": "預設消費幣別",
+    "startDate": "開始日期",
+    "endDate": "結束日期",
+    "create": "建立帳本",
     "syncToggle": "與家人同步",
+    "needFamilyFirst": "請先在「設定」建立或加入家庭群組後再開啟同步。",
     "totalMonth": "本月總支出",
     "totalTrip": "旅程總支出"
   },
@@ -22,7 +43,16 @@
     "yesterday": "昨天",
     "paidBy": "付款人",
     "addManual": "手動記帳",
-    "empty": "目前還沒有紀錄，試試底下的 AI 助手吧！"
+    "amount": "金額",
+    "currency": "幣別",
+    "exchangeRate": "匯率",
+    "category": "分類",
+    "date": "日期",
+    "note": "備註",
+    "notePlaceholder": "例如：中餐便當、一蘭拉麵",
+    "save": "儲存消費",
+    "delete": "刪除",
+    "empty": "目前還沒有紀錄，試試點右上角 ＋ 或底下的 AI 助手吧！"
   },
   "ai": {
     "placeholder": "說或輸入：幫我記帳中餐200元...",
@@ -31,7 +61,8 @@
     "confirmSave": "確認儲存",
     "cancel": "取消",
     "saved": "已儲存到帳本",
-    "demoHint": "Milestone 1 預覽模式：完整 Gemini AI 連線將在 Milestone 4 啟用。",
+    "demoHint": "Milestone 2 已就緒：設定 Supabase 後即啟用雲端即時同步；Gemini AI 將於 Milestone 4 接入。",
+    "liveHint": "雲端即時同步中 · Gemini AI 將於 Milestone 4 接入",
     "quickPrompts": [
       "幫我記帳中餐200元",
       "拉麵 1200 日圓",
@@ -42,14 +73,26 @@
     "title": "消費統計",
     "byCategory": "分類佔比",
     "byPayer": "付款人分佈",
-    "comingSoon": "完整互動圖表將於 Milestone 3 串接真實資料。"
+    "empty": "尚無消費資料可統計。"
   },
   "settings": {
     "title": "設定",
+    "account": "帳號",
+    "modeLive": "Supabase 雲端模式",
+    "modePreview": "本地預覽模式（尚未填入 .env.local）",
     "language": "顯示語言",
     "defaultCurrency": "預設幣別",
-    "familySync": "家庭群組",
-    "familyDesc": "將於 Milestone 2 串接 Supabase 家庭邀請碼與即時同步。",
+    "familySync": "家庭群組與同步",
+    "familyCreateTitle": "建立家庭群組",
+    "familyNamePlaceholder": "例如：我們的家",
+    "familyCreateBtn": "建立群組",
+    "familyJoinTitle": "用邀請碼加入家人群組",
+    "inviteCodePlaceholder": "輸入 6 位邀請碼",
+    "familyJoinBtn": "加入群組",
+    "inviteCodeLabel": "家庭邀請碼（分享給另一半即可加入）",
+    "copyCode": "複製",
+    "copied": "已複製",
+    "members": "群組成員",
     "pwaTipTitle": "加入主畫面 (iOS / Android)",
     "pwaTipDesc": "部署後可在 Safari 或 Chrome 點選「加入主畫面」，享受原生 App 體驗。"
   }

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   ChevronDown,
   BookOpen,
@@ -13,6 +14,10 @@ import {
   Sparkles,
   Globe,
   Smartphone,
+  Plus,
+  Trash2,
+  LogOut,
+  Cloud,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import {
@@ -20,35 +25,138 @@ import {
   INITIAL_EXPENSES,
   INITIAL_LEDGERS,
 } from "@/lib/mock-data";
-import { convertToBase, formatMoney } from "@/lib/currency";
-import type { Expense, Ledger, ProposedExpense } from "@/types/ledger";
+import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
+import { createClient } from "@/lib/supabase/client";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
+import {
+  createExpenseRecord,
+  createFamilyGroup,
+  createLedgerRecord,
+  deleteExpenseRecord,
+  fetchWorkspaceData,
+  joinFamilyByCode,
+  updateLedgerSharing,
+  updateProfileLocale,
+} from "@/lib/supabase/repository";
+import type {
+  Category,
+  Expense,
+  FamilyInfo,
+  Ledger,
+  LedgerType,
+  Locale,
+  MemberProfile,
+  ProposedExpense,
+} from "@/types/ledger";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AiQuickBar } from "@/components/ai/AiQuickBar";
+import { NewLedgerModal } from "@/components/ledgers/NewLedgerModal";
+import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
+import { FamilyPanel } from "@/components/settings/FamilyPanel";
 import { cn } from "@/lib/utils";
 
 type TabId = "expenses" | "ledgers" | "stats" | "settings";
 
+const PREVIEW_FAMILY: FamilyInfo = {
+  id: "preview-family",
+  name: "Our Home",
+  inviteCode: "DEMO42",
+  members: [
+    { id: "kevin", displayName: "Kevin", role: "owner" },
+    { id: "wife", displayName: "Wife", role: "member" },
+  ],
+};
+
 export function AppShell() {
+  const router = useRouter();
   const { locale, setLocale, t } = useI18n();
+  const liveMode = isSupabaseConfigured();
+
   const [activeTab, setActiveTab] = useState<TabId>("expenses");
-  const [ledgers, setLedgers] = useState<Ledger[]>(INITIAL_LEDGERS);
-  const [activeLedgerId, setActiveLedgerId] = useState<string>(INITIAL_LEDGERS[0].id);
-  const [expenses, setExpenses] = useState<Expense[]>(INITIAL_EXPENSES);
+  const [loading, setLoading] = useState(liveMode);
+  const [userId, setUserId] = useState<string | undefined>(liveMode ? undefined : "kevin");
+  const [userEmail, setUserEmail] = useState<string>(liveMode ? "" : "preview@local");
+  const [family, setFamily] = useState<FamilyInfo | null>(liveMode ? null : PREVIEW_FAMILY);
+  const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
+  const [ledgers, setLedgers] = useState<Ledger[]>(liveMode ? [] : INITIAL_LEDGERS);
+  const [activeLedgerId, setActiveLedgerId] = useState<string>(
+    liveMode ? "" : INITIAL_LEDGERS[0].id
+  );
+  const [expenses, setExpenses] = useState<Expense[]>(liveMode ? [] : INITIAL_EXPENSES);
+
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [newLedgerOpen, setNewLedgerOpen] = useState(false);
+  const [addExpenseOpen, setAddExpenseOpen] = useState(false);
+
+  const loadLiveWorkspace = useCallback(async () => {
+    const supabase = createClient();
+    if (!supabase) return;
+    const snapshot = await fetchWorkspaceData(supabase);
+    if (!snapshot) {
+      router.push("/login");
+      return;
+    }
+    setUserId(snapshot.userId);
+    setUserEmail(snapshot.userEmail);
+    setFamily(snapshot.family);
+    if (snapshot.categories.length > 0) setCategories(snapshot.categories);
+    setLedgers(snapshot.ledgers);
+    setExpenses(snapshot.expenses);
+    setActiveLedgerId((prev) =>
+      snapshot.ledgers.some((l) => l.id === prev)
+        ? prev
+        : (snapshot.ledgers[0]?.id ?? "")
+    );
+    setLoading(false);
+  }, [router]);
+
+  useEffect(() => {
+    if (!liveMode) return;
+    loadLiveWorkspace();
+
+    const supabase = createClient();
+    if (!supabase) return;
+
+    const channel = supabase
+      .channel("family-ledger-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "expenses" },
+        () => {
+          loadLiveWorkspace();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "ledgers" },
+        () => {
+          loadLiveWorkspace();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [liveMode, loadLiveWorkspace]);
 
   const activeLedger = useMemo(
     () => ledgers.find((l) => l.id === activeLedgerId) ?? ledgers[0],
     [ledgers, activeLedgerId]
   );
 
-  const activeExpenses = useMemo(
-    () =>
-      expenses
-        .filter((e) => e.ledgerId === activeLedger.id)
-        .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate)),
-    [expenses, activeLedger.id]
-  );
+  const payers: MemberProfile[] = useMemo(() => {
+    if (family && family.members.length > 0) return family.members;
+    return [{ id: userId ?? "me", displayName: userEmail.split("@")[0] || "Me" }];
+  }, [family, userId, userEmail]);
+
+  const activeExpenses = useMemo(() => {
+    if (!activeLedger) return [];
+    return expenses
+      .filter((e) => e.ledgerId === activeLedger.id)
+      .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
+  }, [expenses, activeLedger]);
 
   const totalBaseAmount = useMemo(
     () => activeExpenses.reduce((sum, item) => sum + item.baseAmount, 0),
@@ -72,12 +180,15 @@ export function AppShell() {
     }
     return Array.from(totals.entries())
       .map(([categoryId, amount]) => ({
-        category: DEFAULT_CATEGORIES.find((c) => c.id === categoryId) ?? DEFAULT_CATEGORIES[6],
+        category:
+          categories.find((c) => c.id === categoryId) ??
+          categories[categories.length - 1] ??
+          DEFAULT_CATEGORIES[6],
         amount,
         pct: totalBaseAmount > 0 ? Math.round((amount / totalBaseAmount) * 100) : 0,
       }))
       .sort((a, b) => b.amount - a.amount);
-  }, [activeExpenses, totalBaseAmount]);
+  }, [activeExpenses, categories, totalBaseAmount]);
 
   const statsByPayer = useMemo(() => {
     const totals = new Map<string, number>();
@@ -91,13 +202,99 @@ export function AppShell() {
     }));
   }, [activeExpenses, totalBaseAmount]);
 
-  const toggleLedgerSync = (id: string) => {
+  const handleToggleLedgerSync = async (ledger: Ledger) => {
+    if (!family) {
+      setActiveTab("settings");
+      return;
+    }
+    const nextShared = !ledger.isShared;
     setLedgers((prev) =>
-      prev.map((l) => (l.id === id ? { ...l, isShared: !l.isShared } : l))
+      prev.map((l) => (l.id === ledger.id ? { ...l, isShared: nextShared } : l))
     );
+
+    if (liveMode) {
+      const supabase = createClient();
+      if (supabase) {
+        await updateLedgerSharing(supabase, ledger.id, nextShared, family.id);
+        await loadLiveWorkspace();
+      }
+    }
   };
 
-  const handleConfirmExpense = (proposal: ProposedExpense) => {
+  const handleCreateLedger = async (input: {
+    name: string;
+    type: LedgerType;
+    isShared: boolean;
+    defaultEntryCurrency: CurrencyCode;
+    accentColor: string;
+    startDate?: string;
+    endDate?: string;
+  }) => {
+    if (liveMode && userId) {
+      const supabase = createClient();
+      if (supabase) {
+        const created = await createLedgerRecord(supabase, {
+          ownerId: userId,
+          familyId: family?.id ?? null,
+          name: input.name,
+          type: input.type,
+          isShared: input.isShared,
+          baseCurrency: "TWD",
+          defaultEntryCurrency: input.defaultEntryCurrency,
+          color: input.accentColor,
+          startDate: input.startDate,
+          endDate: input.endDate,
+        });
+        await loadLiveWorkspace();
+        setActiveLedgerId(created.id);
+        setActiveTab("expenses");
+        return;
+      }
+    }
+
+    const newLedger: Ledger = {
+      id: `ledger-${Date.now()}`,
+      nameZh: input.name,
+      nameEn: input.name,
+      type: input.type,
+      isShared: input.isShared,
+      baseCurrency: "TWD",
+      defaultEntryCurrency: input.defaultEntryCurrency,
+      accentColor: input.accentColor,
+      dateRange:
+        input.startDate && input.endDate
+          ? `${input.startDate.replaceAll("-", "/")} – ${input.endDate.slice(5).replaceAll("-", "/")}`
+          : undefined,
+    };
+    setLedgers((prev) => [...prev, newLedger]);
+    setActiveLedgerId(newLedger.id);
+    setActiveTab("expenses");
+  };
+
+  const handleSaveExpense = async (
+    proposal: ProposedExpense,
+    source: "manual" | "ai"
+  ) => {
+    if (liveMode && userId) {
+      const supabase = createClient();
+      if (supabase) {
+        await createExpenseRecord(supabase, {
+          ledgerId: proposal.ledgerId,
+          categoryId: proposal.categoryId,
+          createdBy: userId,
+          paidBy: proposal.paidById ?? userId,
+          amount: proposal.amount,
+          currency: proposal.currency,
+          exchangeRate: proposal.exchangeRate,
+          expenseDate: proposal.expenseDate,
+          note: proposal.note,
+          source,
+        });
+        await loadLiveWorkspace();
+        return;
+      }
+    }
+
     const newExpense: Expense = {
       id: `exp-${Date.now()}`,
       ledgerId: proposal.ledgerId,
@@ -109,12 +306,85 @@ export function AppShell() {
       expenseDate: proposal.expenseDate,
       note: proposal.note,
       paidBy: proposal.paidBy,
-      source: "ai",
+      paidById: proposal.paidById,
+      source,
     };
     setExpenses((prev) => [newExpense, ...prev]);
   };
 
+  const handleDeleteExpense = async (expenseId: string) => {
+    setExpenses((prev) => prev.filter((e) => e.id !== expenseId));
+    if (liveMode) {
+      const supabase = createClient();
+      if (supabase) {
+        await deleteExpenseRecord(supabase, expenseId);
+      }
+    }
+  };
+
+  const handleCreateFamily = async (name: string) => {
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      await createFamilyGroup(supabase, name);
+      await loadLiveWorkspace();
+      return;
+    }
+    setFamily({
+      id: `fam-${Date.now()}`,
+      name,
+      inviteCode: Math.random().toString(36).slice(2, 8).toUpperCase(),
+      members: [{ id: "kevin", displayName: "Kevin", role: "owner" }],
+    });
+  };
+
+  const handleJoinFamily = async (code: string) => {
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      await joinFamilyByCode(supabase, code);
+      await loadLiveWorkspace();
+      return;
+    }
+    setFamily({
+      id: `fam-${code}`,
+      name: "Joined Family",
+      inviteCode: code.toUpperCase(),
+      members: [
+        { id: "kevin", displayName: "Kevin", role: "owner" },
+        { id: "wife", displayName: "Wife", role: "member" },
+      ],
+    });
+  };
+
+  const handleLanguageChange = async (next: Locale) => {
+    setLocale(next);
+    if (liveMode && userId) {
+      const supabase = createClient();
+      if (supabase) {
+        await updateProfileLocale(supabase, userId, next);
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    const supabase = createClient();
+    if (supabase) {
+      await supabase.auth.signOut();
+      router.push("/login");
+      router.refresh();
+    }
+  };
+
   const ledgerName = (l: Ledger) => (locale === "zh-TW" ? l.nameZh : l.nameEn);
+
+  if (loading || !activeLedger) {
+    return (
+      <div className="mx-auto flex min-h-dvh w-full max-w-[460px] items-center justify-center bg-[var(--fl-bg)] text-sm text-[var(--fl-text-muted)]">
+        Loading...
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-[460px] flex-col bg-[var(--fl-bg)] sm:border-x sm:border-[var(--fl-border)]">
@@ -136,33 +406,56 @@ export function AppShell() {
                 <BookOpen className="h-3.5 w-3.5" />
               )}
             </span>
-            <span className="max-w-[170px] truncate text-sm font-semibold">
+            <span className="max-w-[150px] truncate text-sm font-semibold">
               {ledgerName(activeLedger)}
             </span>
             <ChevronDown className="h-4 w-4 text-[var(--fl-text-muted)]" />
           </button>
 
-          <Badge variant={activeLedger.isShared ? "success" : "muted"}>
-            {activeLedger.isShared ? (
-              <>
-                <Users className="h-3 w-3" />
-                {t.ledger.shared}
-              </>
-            ) : (
-              <>
-                <Lock className="h-3 w-3" />
-                {t.ledger.private}
-              </>
-            )}
-          </Badge>
+          <div className="flex items-center gap-1.5">
+            <Badge variant={activeLedger.isShared ? "success" : "muted"}>
+              {activeLedger.isShared ? (
+                <>
+                  <Users className="h-3 w-3" />
+                  {t.ledger.shared}
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3 w-3" />
+                  {t.ledger.private}
+                </>
+              )}
+            </Badge>
+            <button
+              type="button"
+              onClick={() => setAddExpenseOpen(true)}
+              aria-label={t.expense.addManual}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Ledger Switcher Dropdown */}
         {switcherOpen && (
           <div className="mt-3 space-y-1.5 rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-2 shadow-[var(--fl-shadow-float)]">
-            <p className="px-2 py-1 text-xs font-medium text-[var(--fl-text-muted)]">
-              {t.ledger.switchTitle}
-            </p>
+            <div className="flex items-center justify-between px-2 py-1">
+              <p className="text-xs font-medium text-[var(--fl-text-muted)]">
+                {t.ledger.switchTitle}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSwitcherOpen(false);
+                  setNewLedgerOpen(true);
+                }}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--fl-accent)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t.ledger.newLedger}
+              </button>
+            </div>
             {ledgers.map((l) => {
               const selected = l.id === activeLedger.id;
               return (
@@ -217,7 +510,9 @@ export function AppShell() {
                   <Badge variant="accent">{activeLedger.dateRange}</Badge>
                 )}
               </div>
-              <p className="mt-3 text-xs text-[var(--fl-text-subtle)]">{t.ai.demoHint}</p>
+              <p className="mt-3 text-xs text-[var(--fl-text-subtle)]">
+                {liveMode ? t.ai.liveHint : t.ai.demoHint}
+              </p>
             </Card>
 
             {/* Expense Feed Grouped by Date */}
@@ -237,12 +532,13 @@ export function AppShell() {
                     <Card className="divide-y divide-[var(--fl-border)] overflow-hidden">
                       {items.map((item) => {
                         const cat =
-                          DEFAULT_CATEGORIES.find((c) => c.id === item.categoryId) ??
+                          categories.find((c) => c.id === item.categoryId) ??
+                          categories[categories.length - 1] ??
                           DEFAULT_CATEGORIES[6];
                         return (
                           <div
                             key={item.id}
-                            className="flex items-center justify-between gap-3 px-4 py-3.5"
+                            className="group flex items-center justify-between gap-3 px-4 py-3.5"
                           >
                             <div className="flex min-w-0 items-center gap-3">
                               <span
@@ -267,15 +563,25 @@ export function AppShell() {
                                 </div>
                               </div>
                             </div>
-                            <div className="shrink-0 text-right">
-                              <p className="text-sm font-semibold">
-                                -{formatMoney(item.baseAmount, activeLedger.baseCurrency, locale)}
-                              </p>
-                              {item.currency !== activeLedger.baseCurrency && (
-                                <p className="text-[11px] text-[var(--fl-text-muted)]">
-                                  {formatMoney(item.amount, item.currency, locale)}
+                            <div className="flex shrink-0 items-center gap-2">
+                              <div className="text-right">
+                                <p className="text-sm font-semibold">
+                                  -{formatMoney(item.baseAmount, activeLedger.baseCurrency, locale)}
                                 </p>
-                              )}
+                                {item.currency !== activeLedger.baseCurrency && (
+                                  <p className="text-[11px] text-[var(--fl-text-muted)]">
+                                    {formatMoney(item.amount, item.currency, locale)}
+                                  </p>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteExpense(item.id)}
+                                aria-label={t.expense.delete}
+                                className="rounded-full p-1.5 text-[var(--fl-text-subtle)] opacity-60 transition hover:bg-[var(--fl-danger-soft)] hover:text-[var(--fl-danger)] hover:opacity-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
                             </div>
                           </div>
                         );
@@ -290,105 +596,130 @@ export function AppShell() {
 
         {activeTab === "ledgers" && (
           <section className="space-y-3">
-            <h1 className="px-1 text-lg font-bold">{t.nav.ledgers}</h1>
-            {ledgers.map((l) => (
-              <Card key={l.id} className="p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveLedgerId(l.id);
-                      setActiveTab("expenses");
-                    }}
-                    className="flex items-center gap-3 text-left"
-                  >
-                    <span
-                      className="flex h-11 w-11 items-center justify-center rounded-2xl text-white"
-                      style={{ backgroundColor: l.accentColor }}
-                    >
-                      {l.type === "travel" ? (
-                        <Plane className="h-5 w-5" />
-                      ) : (
-                        <BookOpen className="h-5 w-5" />
-                      )}
-                    </span>
-                    <div>
-                      <p className="text-sm font-semibold">{ledgerName(l)}</p>
-                      <p className="text-xs text-[var(--fl-text-muted)]">
-                        {l.type === "travel" ? t.ledger.travel : t.ledger.daily} ·{" "}
-                        {l.defaultEntryCurrency}
-                        {l.dateRange ? ` · ${l.dateRange}` : ""}
-                      </p>
-                    </div>
-                  </button>
-                  <Badge variant={l.isShared ? "success" : "muted"}>
-                    {l.isShared ? t.ledger.shared : t.ledger.private}
-                  </Badge>
-                </div>
+            <div className="flex items-center justify-between px-1">
+              <h1 className="text-lg font-bold">{t.nav.ledgers}</h1>
+              <button
+                type="button"
+                onClick={() => setNewLedgerOpen(true)}
+                className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] bg-[var(--fl-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t.ledger.newLedger}
+              </button>
+            </div>
 
-                <div className="mt-3.5 flex items-center justify-between border-t border-[var(--fl-border)] pt-3">
-                  <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-                    {t.ledger.syncToggle}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={l.isShared}
-                    onClick={() => toggleLedgerSync(l.id)}
-                    className={cn(
-                      "relative inline-flex h-6 w-11 items-center rounded-full transition-colors",
-                      l.isShared ? "bg-[var(--fl-success)]" : "bg-[var(--fl-border)]"
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform",
-                        l.isShared ? "translate-x-5" : "translate-x-0.5"
-                      )}
-                    />
-                  </button>
-                </div>
-              </Card>
-            ))}
+            {ledgers.map((l) => {
+              const isOwner = !liveMode || !l.ownerId || l.ownerId === userId;
+              return (
+                <Card key={l.id} className="p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveLedgerId(l.id);
+                        setActiveTab("expenses");
+                      }}
+                      className="flex items-center gap-3 text-left"
+                    >
+                      <span
+                        className="flex h-11 w-11 items-center justify-center rounded-2xl text-white"
+                        style={{ backgroundColor: l.accentColor }}
+                      >
+                        {l.type === "travel" ? (
+                          <Plane className="h-5 w-5" />
+                        ) : (
+                          <BookOpen className="h-5 w-5" />
+                        )}
+                      </span>
+                      <div>
+                        <p className="text-sm font-semibold">{ledgerName(l)}</p>
+                        <p className="text-xs text-[var(--fl-text-muted)]">
+                          {l.type === "travel" ? t.ledger.travel : t.ledger.daily} ·{" "}
+                          {l.defaultEntryCurrency}
+                          {l.dateRange ? ` · ${l.dateRange}` : ""}
+                        </p>
+                      </div>
+                    </button>
+                    <Badge variant={l.isShared ? "success" : "muted"}>
+                      {l.isShared ? t.ledger.shared : t.ledger.private}
+                    </Badge>
+                  </div>
+
+                  {isOwner && (
+                    <div className="mt-3.5 flex items-center justify-between border-t border-[var(--fl-border)] pt-3">
+                      <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+                        {t.ledger.syncToggle}
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={l.isShared}
+                        onClick={() => handleToggleLedgerSync(l)}
+                        className={cn(
+                          "relative inline-flex h-6 w-11 items-center rounded-full transition-colors",
+                          l.isShared ? "bg-[var(--fl-success)]" : "bg-[var(--fl-border)]"
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform",
+                            l.isShared ? "translate-x-5" : "translate-x-0.5"
+                          )}
+                        />
+                      </button>
+                    </div>
+                  )}
+                </Card>
+              );
+            })}
           </section>
         )}
 
         {activeTab === "stats" && (
           <section className="space-y-4">
             <h1 className="px-1 text-lg font-bold">{t.stats.title}</h1>
-            <Card className="space-y-3.5 p-4">
-              <h2 className="text-sm font-semibold">{t.stats.byCategory}</h2>
-              {statsByCategory.map(({ category, amount, pct }) => (
-                <div key={category.id} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium">
-                      {category.emoji} {locale === "zh-TW" ? category.nameZh : category.nameEn}
-                    </span>
-                    <span className="text-[var(--fl-text-muted)]">
-                      {formatMoney(amount, activeLedger.baseCurrency, locale)} ({pct}%)
-                    </span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{ width: `${pct}%`, backgroundColor: category.color }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </Card>
+            {statsByCategory.length === 0 ? (
+              <Card className="p-8 text-center text-sm text-[var(--fl-text-muted)]">
+                {t.stats.empty}
+              </Card>
+            ) : (
+              <>
+                <Card className="space-y-3.5 p-4">
+                  <h2 className="text-sm font-semibold">{t.stats.byCategory}</h2>
+                  {statsByCategory.map(({ category, amount, pct }) => (
+                    <div key={category.id} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium">
+                          {category.emoji}{" "}
+                          {locale === "zh-TW" ? category.nameZh : category.nameEn}
+                        </span>
+                        <span className="text-[var(--fl-text-muted)]">
+                          {formatMoney(amount, activeLedger.baseCurrency, locale)} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{ width: `${pct}%`, backgroundColor: category.color }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </Card>
 
-            <Card className="space-y-3 p-4">
-              <h2 className="text-sm font-semibold">{t.stats.byPayer}</h2>
-              {statsByPayer.map(({ payer, amount, pct }) => (
-                <div key={payer} className="flex items-center justify-between text-sm">
-                  <span className="font-medium">{payer}</span>
-                  <span className="text-[var(--fl-text-muted)]">
-                    {formatMoney(amount, activeLedger.baseCurrency, locale)} ({pct}%)
-                  </span>
-                </div>
-              ))}
-            </Card>
+                <Card className="space-y-3 p-4">
+                  <h2 className="text-sm font-semibold">{t.stats.byPayer}</h2>
+                  {statsByPayer.map(({ payer, amount, pct }) => (
+                    <div key={payer} className="flex items-center justify-between text-sm">
+                      <span className="font-medium">{payer}</span>
+                      <span className="text-[var(--fl-text-muted)]">
+                        {formatMoney(amount, activeLedger.baseCurrency, locale)} ({pct}%)
+                      </span>
+                    </div>
+                  ))}
+                </Card>
+              </>
+            )}
           </section>
         )}
 
@@ -396,6 +727,40 @@ export function AppShell() {
           <section className="space-y-4">
             <h1 className="px-1 text-lg font-bold">{t.settings.title}</h1>
 
+            {/* Connection & Account Status */}
+            <Card className="space-y-3 p-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <Cloud className="h-4 w-4 text-[var(--fl-accent)]" />
+                  <span>{t.settings.account}</span>
+                </div>
+                <Badge variant={liveMode ? "success" : "muted"}>
+                  {liveMode ? t.settings.modeLive : t.settings.modePreview}
+                </Badge>
+              </div>
+              {liveMode && (
+                <div className="flex items-center justify-between border-t border-[var(--fl-border)] pt-3 text-xs">
+                  <span className="truncate text-[var(--fl-text-muted)]">{userEmail}</span>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="inline-flex items-center gap-1 font-semibold text-[var(--fl-danger)]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    {t.auth.signOut}
+                  </button>
+                </div>
+              )}
+            </Card>
+
+            {/* Family Group Pairing Panel */}
+            <FamilyPanel
+              family={family}
+              onCreateFamily={handleCreateFamily}
+              onJoinFamily={handleJoinFamily}
+            />
+
+            {/* Bilingual Language Switch */}
             <Card className="p-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
@@ -405,7 +770,7 @@ export function AppShell() {
                 <div className="inline-flex rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] p-1 text-xs font-medium">
                   <button
                     type="button"
-                    onClick={() => setLocale("zh-TW")}
+                    onClick={() => handleLanguageChange("zh-TW")}
                     className={cn(
                       "rounded-md px-3 py-1 transition",
                       locale === "zh-TW"
@@ -417,7 +782,7 @@ export function AppShell() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setLocale("en")}
+                    onClick={() => handleLanguageChange("en")}
                     className={cn(
                       "rounded-md px-3 py-1 transition",
                       locale === "en"
@@ -429,16 +794,6 @@ export function AppShell() {
                   </button>
                 </div>
               </div>
-            </Card>
-
-            <Card className="space-y-1.5 p-4">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <Users className="h-4 w-4 text-[var(--fl-success)]" />
-                <span>{t.settings.familySync}</span>
-              </div>
-              <p className="text-xs leading-relaxed text-[var(--fl-text-muted)]">
-                {t.settings.familyDesc}
-              </p>
             </Card>
 
             <Card className="space-y-1.5 p-4">
@@ -460,12 +815,33 @@ export function AppShell() {
           <div className="pointer-events-auto">
             <AiQuickBar
               activeLedger={activeLedger}
+              categories={categories}
+              payers={payers}
+              currentUserId={userId}
               expenses={expenses}
-              onConfirmExpense={handleConfirmExpense}
+              onConfirmExpense={(p) => handleSaveExpense(p, "ai")}
             />
           </div>
         </div>
       )}
+
+      {/* Modals */}
+      <NewLedgerModal
+        open={newLedgerOpen}
+        hasFamily={Boolean(family)}
+        onClose={() => setNewLedgerOpen(false)}
+        onSubmit={handleCreateLedger}
+      />
+
+      <AddExpenseModal
+        open={addExpenseOpen}
+        activeLedger={activeLedger}
+        categories={categories}
+        payers={payers}
+        currentUserId={userId}
+        onClose={() => setAddExpenseOpen(false)}
+        onSave={(p) => handleSaveExpense(p, "manual")}
+      />
 
       {/* Bottom Tab Navigation */}
       <nav className="pb-safe fixed right-0 bottom-0 left-0 z-40 mx-auto max-w-[460px] border-t border-[var(--fl-border)] bg-[var(--fl-surface)]/95 px-2 pt-2 backdrop-blur-md">
