@@ -11,9 +11,12 @@
 # Environment files
 .env
 .env*.local
+.env*.sw*
 !.env.example
 
-# Debug & OS
+# Debug, Editor & OS
+*.swp
+*.swo
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*

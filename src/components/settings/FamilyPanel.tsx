@@ -13,6 +13,15 @@ interface FamilyPanelProps {
   onJoinFamily: (code: string) => Promise<void>;
 }
 
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === "object" && err !== null && "message" in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === "string" && msg.trim()) return msg;
+  }
+  return fallback;
+}
+
 export function FamilyPanel({
   family,
   onCreateFamily,
@@ -41,7 +50,7 @@ export function FamilyPanel({
       await onCreateFamily(familyName.trim());
       setFamilyName("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create family");
+      setError(getErrorMessage(err, "Failed to create family"));
     } finally {
       setBusy(false);
     }
@@ -56,7 +65,7 @@ export function FamilyPanel({
       await onJoinFamily(inviteCode.trim());
       setInviteCode("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Invalid invite code");
+      setError(getErrorMessage(err, "Invalid invite code"));
     } finally {
       setBusy(false);
     }

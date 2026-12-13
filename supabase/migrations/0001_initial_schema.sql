@@ -332,7 +332,7 @@ begin
     raise exception 'Not authenticated';
   end if;
 
-  v_code := upper(substr(encode(gen_random_bytes(4), 'hex'), 1, 6));
+  v_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 6));
 
   insert into public.families (name, invite_code, created_by)
   values (coalesce(nullif(trim(family_name), ''), 'Our Family'), v_code, auth.uid())
