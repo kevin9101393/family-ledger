@@ -1,0 +1,58 @@
+/*
+ * Centralized Design Tokens — Clean iOS / Minimalist (MOZE-inspired)
+ * Swap values here when reskinning from a Figma design without touching logic.
+ */
+:root {
+  --fl-bg: #f6f7f9;
+  --fl-surface: #ffffff;
+  --fl-surface-subtle: #f1f5f9;
+  --fl-border: #e5e7eb;
+  --fl-text: #111827;
+  --fl-text-muted: #6b7280;
+  --fl-text-subtle: #9ca3af;
+
+  --fl-accent: #2563eb;
+  --fl-accent-soft: #eff6ff;
+  --fl-accent-fg: #ffffff;
+
+  --fl-success: #059669;
+  --fl-success-soft: #ecfdf5;
+  --fl-warning: #d97706;
+  --fl-warning-soft: #fffbeb;
+  --fl-danger: #dc2626;
+  --fl-danger-soft: #fef2f2;
+
+  --fl-radius-sm: 10px;
+  --fl-radius-md: 16px;
+  --fl-radius-lg: 22px;
+  --fl-radius-full: 9999px;
+
+  --fl-shadow-card: 0 1px 2px rgba(17, 24, 39, 0.04), 0 4px 12px rgba(17, 24, 39, 0.03);
+  --fl-shadow-float: 0 8px 28px rgba(17, 24, 39, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fl-bg: #0b0f17;
+    --fl-surface: #141a24;
+    --fl-surface-subtle: #1d2534;
+    --fl-border: #263143;
+    --fl-text: #f3f4f6;
+    --fl-text-muted: #9ca3af;
+    --fl-text-subtle: #6b7280;
+
+    --fl-accent: #60a5fa;
+    --fl-accent-soft: rgba(59, 130, 246, 0.16);
+    --fl-accent-fg: #0b0f17;
+
+    --fl-success: #34d399;
+    --fl-success-soft: rgba(16, 185, 129, 0.16);
+    --fl-warning: #fbbf24;
+    --fl-warning-soft: rgba(245, 158, 11, 0.16);
+    --fl-danger: #f87171;
+    --fl-danger-soft: rgba(239, 68, 68, 0.16);
+
+    --fl-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --fl-shadow-float: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+}

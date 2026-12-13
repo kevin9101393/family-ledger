@@ -1,0 +1,56 @@
+{
+  "appName": "Family Ledger",
+  "nav": {
+    "expenses": "Feed",
+    "ledgers": "Ledgers",
+    "stats": "Stats",
+    "settings": "Settings"
+  },
+  "ledger": {
+    "daily": "Daily Ledger",
+    "travel": "Travel Ledger",
+    "shared": "Synced with Family",
+    "private": "Private Only",
+    "switchTitle": "Switch Ledger",
+    "newTravel": "New Travel Ledger",
+    "syncToggle": "Sync with Family",
+    "totalMonth": "This Month Total",
+    "totalTrip": "Trip Total"
+  },
+  "expense": {
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "paidBy": "Paid by",
+    "addManual": "Add Expense",
+    "empty": "No expenses yet. Try the AI bar below!"
+  },
+  "ai": {
+    "placeholder": "Try: Lunch 200 TWD or 幫我記帳中餐200元...",
+    "assistantTitle": "AI Expense Assistant",
+    "confirmTitle": "Confirm & Save Expense?",
+    "confirmSave": "Confirm & Save",
+    "cancel": "Cancel",
+    "saved": "Saved to ledger",
+    "demoHint": "Milestone 1 Preview: Live Gemini AI connects in Milestone 4.",
+    "quickPrompts": [
+      "Lunch 200 TWD",
+      "Ramen 1200 JPY",
+      "How much did we spend on food this month?"
+    ]
+  },
+  "stats": {
+    "title": "Spending Stats",
+    "byCategory": "By Category",
+    "byPayer": "By Payer",
+    "comingSoon": "Interactive charts will connect to live Supabase data in Milestone 3."
+  },
+  "settings": {
+    "title": "Settings",
+    "language": "Display Language",
+    "defaultCurrency": "Default Currency",
+    "familySync": "Family Group",
+    "familyDesc": "Supabase invite-code pairing and live sync arrive in Milestone 2.",
+    "pwaTipTitle": "Add to Home Screen (iOS / Android)",
+    "pwaTipDesc": "Once deployed over HTTPS, use Safari or Chrome 'Add to Home Screen' for a native-like app experience."
+  }
+}

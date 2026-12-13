@@ -1,0 +1,56 @@
+{
+  "appName": "家庭記帳本",
+  "nav": {
+    "expenses": "明細",
+    "ledgers": "帳本",
+    "stats": "統計",
+    "settings": "設定"
+  },
+  "ledger": {
+    "daily": "日常帳本",
+    "travel": "旅遊帳本",
+    "shared": "家人同步中",
+    "private": "僅自己可見",
+    "switchTitle": "切換帳本",
+    "newTravel": "新增旅遊帳本",
+    "syncToggle": "與家人同步",
+    "totalMonth": "本月總支出",
+    "totalTrip": "旅程總支出"
+  },
+  "expense": {
+    "today": "今天",
+    "yesterday": "昨天",
+    "paidBy": "付款人",
+    "addManual": "手動記帳",
+    "empty": "目前還沒有紀錄，試試底下的 AI 助手吧！"
+  },
+  "ai": {
+    "placeholder": "說或輸入：幫我記帳中餐200元...",
+    "assistantTitle": "AI 記帳助手",
+    "confirmTitle": "確認儲存這筆消費？",
+    "confirmSave": "確認儲存",
+    "cancel": "取消",
+    "saved": "已儲存到帳本",
+    "demoHint": "Milestone 1 預覽模式：完整 Gemini AI 連線將在 Milestone 4 啟用。",
+    "quickPrompts": [
+      "幫我記帳中餐200元",
+      "拉麵 1200 日圓",
+      "這個月餐飲花了多少？"
+    ]
+  },
+  "stats": {
+    "title": "消費統計",
+    "byCategory": "分類佔比",
+    "byPayer": "付款人分佈",
+    "comingSoon": "完整互動圖表將於 Milestone 3 串接真實資料。"
+  },
+  "settings": {
+    "title": "設定",
+    "language": "顯示語言",
+    "defaultCurrency": "預設幣別",
+    "familySync": "家庭群組",
+    "familyDesc": "將於 Milestone 2 串接 Supabase 家庭邀請碼與即時同步。",
+    "pwaTipTitle": "加入主畫面 (iOS / Android)",
+    "pwaTipDesc": "部署後可在 Safari 或 Chrome 點選「加入主畫面」，享受原生 App 體驗。"
+  }
+}

@@ -1,0 +1,290 @@
+"use client";
+
+import React, { useState } from "react";
+import { Sparkles, Send, Check, X, HelpCircle } from "lucide-react";
+import { useI18n } from "@/i18n/context";
+import { DEFAULT_CATEGORIES } from "@/lib/mock-data";
+import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
+import type { Expense, Ledger, ProposedExpense } from "@/types/ledger";
+import { Card } from "@/components/ui/card";
+
+interface AiQuickBarProps {
+  activeLedger: Ledger;
+  expenses: Expense[];
+  onConfirmExpense: (proposal: ProposedExpense) => void;
+}
+
+const RATES_TO_TWD: Record<string, number> = {
+  TWD: 1,
+  JPY: 0.215,
+  USD: 32.5,
+  EUR: 35.0,
+  KRW: 0.023,
+};
+
+function parsePreviewPrompt(
+  raw: string,
+  activeLedger: Ledger,
+  expenses: Expense[],
+  locale: "zh-TW" | "en"
+): { type: "proposal"; proposal: ProposedExpense } | { type: "answer"; text: string } {
+  const trimmed = raw.trim();
+  const isQuestion = /[？?]|多少|花|how much|total|spent/i.test(trimmed) && !/\d+/.test(trimmed);
+
+  if (isQuestion) {
+    const ledgerExpenses = expenses.filter((e) => e.ledgerId === activeLedger.id);
+    const isFood = /餐|吃|飯|food|dining|lunch|dinner/i.test(trimmed);
+    const filtered = isFood
+      ? ledgerExpenses.filter((e) => e.categoryId === "food" || e.categoryId === "coffee")
+      : ledgerExpenses;
+    const sum = filtered.reduce((acc, item) => acc + item.baseAmount, 0);
+    const formatted = formatMoney(sum, activeLedger.baseCurrency, locale);
+    const ledgerName = locale === "zh-TW" ? activeLedger.nameZh : activeLedger.nameEn;
+
+    if (locale === "zh-TW") {
+      return {
+        type: "answer",
+        text: isFood
+          ? `在「${ledgerName}」中，餐飲與飲品目前累計支出 ${formatted}（共 ${filtered.length} 筆）。`
+          : `在「${ledgerName}」中，目前累計總支出為 ${formatted}（共 ${filtered.length} 筆）。`,
+      };
+    }
+    return {
+      type: "answer",
+      text: isFood
+        ? `In "${ledgerName}", Food & Drinks total ${formatted} across ${filtered.length} entries.`
+        : `In "${ledgerName}", total spending is ${formatted} across ${filtered.length} entries.`,
+    };
+  }
+
+  const amountMatch = trimmed.match(/(\d+(?:\.\d+)?)/);
+  const amount = amountMatch ? parseFloat(amountMatch[1]) : 100;
+
+  let currency: CurrencyCode = activeLedger.defaultEntryCurrency;
+  if (/日圓|日幣|jpy|yen/i.test(trimmed)) currency = "JPY";
+  else if (/美金|美元|usd/i.test(trimmed)) currency = "USD";
+  else if (/歐元|eur/i.test(trimmed)) currency = "EUR";
+  else if (/台幣|元|twd/i.test(trimmed)) currency = "TWD";
+
+  let categoryId = "other";
+  if (/中餐|午餐|晚餐|早餐|拉麵|飯|吃|麵|lunch|dinner|ramen|food/i.test(trimmed)) categoryId = "food";
+  else if (/咖啡|飲料|奶茶|coffee|latte|tea/i.test(trimmed)) categoryId = "coffee";
+  else if (/捷運|計程車|車|suica|交通|uber|train|taxi/i.test(trimmed)) categoryId = "transport";
+  else if (/全聯|超市|日用|grocer/i.test(trimmed)) categoryId = "groceries";
+  else if (/飯店|住宿|hotel/i.test(trimmed)) categoryId = "hotel";
+  else if (/買|購物|shop/i.test(trimmed)) categoryId = "shopping";
+
+  const paidBy = /老婆|太太|wife/i.test(trimmed) ? "Wife" : "Kevin";
+  const cleanedNote = trimmed
+    .replace(/幫我記帳|記帳|日圓|日幣|台幣|美金|美元|元|TWD|JPY|USD|EUR|\d+(?:\.\d+)?/gi, "")
+    .trim();
+
+  return {
+    type: "proposal",
+    proposal: {
+      ledgerId: activeLedger.id,
+      categoryId,
+      amount,
+      currency,
+      exchangeRate: RATES_TO_TWD[currency] ?? 1,
+      note: cleanedNote || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
+      expenseDate: new Date().toISOString().slice(0, 10),
+      paidBy,
+    },
+  };
+}
+
+export function AiQuickBar({ activeLedger, expenses, onConfirmExpense }: AiQuickBarProps) {
+  const { locale, t } = useI18n();
+  const [input, setInput] = useState("");
+  const [proposal, setProposal] = useState<ProposedExpense | null>(null);
+  const [answer, setAnswer] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const handleSubmit = (textOverride?: string) => {
+    const query = (textOverride ?? input).trim();
+    if (!query) return;
+
+    const result = parsePreviewPrompt(query, activeLedger, expenses, locale);
+    if (result.type === "proposal") {
+      setAnswer(null);
+      setProposal(result.proposal);
+    } else {
+      setProposal(null);
+      setAnswer(result.text);
+    }
+    setInput("");
+  };
+
+  const handleConfirm = () => {
+    if (!proposal) return;
+    onConfirmExpense(proposal);
+    setProposal(null);
+    setToast(t.ai.saved);
+    window.setTimeout(() => setToast(null), 2200);
+  };
+
+  const selectedCategory = proposal
+    ? DEFAULT_CATEGORIES.find((c) => c.id === proposal.categoryId) ?? DEFAULT_CATEGORIES[0]
+    : null;
+
+  return (
+    <div className="space-y-2.5">
+      {/* Confirmation Card (Confirm-Before-Save) */}
+      {proposal && selectedCategory && (
+        <Card className="border-[var(--fl-accent)]/40 p-4 shadow-[var(--fl-shadow-float)]">
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fl-accent)]">
+              <Sparkles className="h-4 w-4" />
+              <span>{t.ai.confirmTitle}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setProposal(null)}
+              className="rounded-full p-1 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+              aria-label={t.ai.cancel}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 text-sm">
+            <label className="col-span-2 flex flex-col gap-1">
+              <span className="text-xs text-[var(--fl-text-muted)]">
+                {locale === "zh-TW" ? "品項 / 備註" : "Note"}
+              </span>
+              <input
+                type="text"
+                value={proposal.note}
+                onChange={(e) => setProposal({ ...proposal, note: e.target.value })}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-[var(--fl-text-muted)]">
+                {locale === "zh-TW" ? "金額" : "Amount"} ({proposal.currency})
+              </span>
+              <input
+                type="number"
+                value={proposal.amount}
+                onChange={(e) =>
+                  setProposal({ ...proposal, amount: Number(e.target.value) || 0 })
+                }
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm font-semibold outline-none focus:border-[var(--fl-accent)]"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-[var(--fl-text-muted)]">
+                {locale === "zh-TW" ? "分類" : "Category"}
+              </span>
+              <select
+                value={proposal.categoryId}
+                onChange={(e) => setProposal({ ...proposal, categoryId: e.target.value })}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
+              >
+                {DEFAULT_CATEGORIES.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.emoji} {locale === "zh-TW" ? cat.nameZh : cat.nameEn}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {proposal.currency !== activeLedger.baseCurrency && (
+            <p className="mt-2 text-xs text-[var(--fl-text-muted)]">
+              ≈ {formatMoney(convertToBase(proposal.amount, proposal.exchangeRate), activeLedger.baseCurrency, locale)}{" "}
+              (rate {proposal.exchangeRate})
+            </p>
+          )}
+
+          <div className="mt-3.5 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setProposal(null)}
+              className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-3.5 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+            >
+              {t.ai.cancel}
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirm}
+              className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-4 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-[0.98]"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {t.ai.confirmSave}
+            </button>
+          </div>
+        </Card>
+      )}
+
+      {/* Q&A Answer Card */}
+      {answer && (
+        <Card className="p-3.5 shadow-[var(--fl-shadow-float)]">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5 text-sm">
+              <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--fl-accent)]" />
+              <p className="leading-relaxed text-[var(--fl-text)]">{answer}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAnswer(null)}
+              className="rounded-full p-1 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+              aria-label="Close"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </Card>
+      )}
+
+      {/* Saved Toast */}
+      {toast && (
+        <div className="rounded-[var(--fl-radius-full)] bg-[var(--fl-success)] px-4 py-1.5 text-center text-xs font-semibold text-white shadow">
+          ✓ {toast}
+        </div>
+      )}
+
+      {/* Quick prompt chips */}
+      <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+        {t.ai.quickPrompts.map((chip) => (
+          <button
+            key={chip}
+            type="button"
+            onClick={() => handleSubmit(chip)}
+            className="shrink-0 rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-3 py-1 text-xs text-[var(--fl-text-muted)] transition hover:border-[var(--fl-accent)] hover:text-[var(--fl-accent)]"
+          >
+            ✨ {chip}
+          </button>
+        ))}
+      </div>
+
+      {/* Floating Input Bar */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleSubmit();
+        }}
+        className="flex items-center gap-2 rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface)] py-1.5 pr-1.5 pl-4 shadow-[var(--fl-shadow-float)] focus-within:border-[var(--fl-accent)]"
+      >
+        <Sparkles className="h-4 w-4 shrink-0 text-[var(--fl-accent)]" />
+        <input
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder={t.ai.placeholder}
+          className="w-full bg-transparent text-sm text-[var(--fl-text)] placeholder:text-[var(--fl-text-subtle)] focus:outline-none"
+        />
+        <button
+          type="submit"
+          aria-label="Send"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] transition active:scale-95"
+        >
+          <Send className="h-4 w-4" />
+        </button>
+      </form>
+    </div>
+  );
+}
