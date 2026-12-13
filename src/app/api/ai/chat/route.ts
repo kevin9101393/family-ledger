@@ -165,7 +165,7 @@ Rules:
 3. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep answers concise (1-3 sentences).`;
 
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
   try {
     const firstTurn = await ai.models.generateContent({
