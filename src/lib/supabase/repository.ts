@@ -268,6 +268,39 @@ export async function createExpenseRecord(
   return data;
 }
 
+export async function updateExpenseRecord(
+  supabase: SupabaseClient,
+  expenseId: string,
+  input: {
+    categoryId: string;
+    paidBy: string;
+    amount: number;
+    currency: CurrencyCode;
+    exchangeRate: number;
+    expenseDate: string;
+    note: string;
+  }
+) {
+  const baseAmount = convertToBase(input.amount, input.exchangeRate);
+  const { data, error } = await supabase
+    .from("expenses")
+    .update({
+      category_id: input.categoryId,
+      paid_by: input.paidBy,
+      amount: input.amount,
+      currency: input.currency,
+      exchange_rate: input.exchangeRate,
+      base_amount: baseAmount,
+      expense_date: input.expenseDate,
+      note: input.note,
+    })
+    .eq("id", expenseId)
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
 export async function deleteExpenseRecord(supabase: SupabaseClient, expenseId: string) {
   const { error } = await supabase.from("expenses").delete().eq("id", expenseId);
   if (error) throw error;

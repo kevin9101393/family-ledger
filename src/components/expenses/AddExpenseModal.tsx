@@ -4,19 +4,17 @@ import React, { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
-import type { Category, Ledger, MemberProfile, ProposedExpense } from "@/types/ledger";
+import { FALLBACK_RATES_TO_TWD } from "@/lib/rates";
+import type {
+  Category,
+  Expense,
+  Ledger,
+  MemberProfile,
+  ProposedExpense,
+} from "@/types/ledger";
 import { cn } from "@/lib/utils";
 
 const CURRENCIES: CurrencyCode[] = ["TWD", "RMB", "JPY", "USD", "EUR", "KRW", "GBP"];
-const DEFAULT_RATES_TO_TWD: Record<string, number> = {
-  TWD: 1,
-  RMB: 4.5,
-  JPY: 0.215,
-  USD: 32.5,
-  EUR: 35.0,
-  KRW: 0.023,
-  GBP: 41.2,
-};
 
 interface AddExpenseModalProps {
   open: boolean;
@@ -24,8 +22,9 @@ interface AddExpenseModalProps {
   categories: Category[];
   payers: MemberProfile[];
   currentUserId?: string;
+  editingExpense?: Expense | null;
   onClose: () => void;
-  onSave: (expense: ProposedExpense) => Promise<void> | void;
+  onSave: (expense: ProposedExpense, editingId?: string) => Promise<void> | void;
 }
 
 export function AddExpenseModal({
@@ -34,33 +33,80 @@ export function AddExpenseModal({
   categories,
   payers,
   currentUserId,
+  editingExpense,
   onClose,
   onSave,
 }: AddExpenseModalProps) {
   const { locale, t } = useI18n();
+  const [ratesMap, setRatesMap] = useState<Record<string, number>>(FALLBACK_RATES_TO_TWD);
+  const [ratesSource, setRatesSource] = useState<"live" | "fallback">("fallback");
+
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState<CurrencyCode>(activeLedger.defaultEntryCurrency);
-  const [rate, setRate] = useState<string>(
-    String(DEFAULT_RATES_TO_TWD[activeLedger.defaultEntryCurrency] ?? 1)
-  );
+  const [rate, setRate] = useState<string>("1");
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "food");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [note, setNote] = useState("");
   const [paidById, setPaidById] = useState(currentUserId ?? payers[0]?.id ?? "kevin");
   const [saving, setSaving] = useState(false);
 
+  // Fetch live exchange rates for active ledger's base currency
   useEffect(() => {
-    if (open) {
-      setCurrency(activeLedger.defaultEntryCurrency);
-      setRate(String(DEFAULT_RATES_TO_TWD[activeLedger.defaultEntryCurrency] ?? 1));
+    if (!open) return;
+    let cancelled = false;
+
+    fetch(`/api/rates?base=${encodeURIComponent(activeLedger.baseCurrency)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ratesToBase?: Record<string, number>; source?: "live" | "fallback" } | null) => {
+        if (cancelled || !data?.ratesToBase) return;
+        setRatesMap(data.ratesToBase);
+        setRatesSource(data.source === "live" ? "live" : "fallback");
+        if (!editingExpense) {
+          const defCur = activeLedger.defaultEntryCurrency;
+          const liveRate =
+            defCur === activeLedger.baseCurrency ? 1 : (data.ratesToBase[defCur] ?? 1);
+          setRate(String(liveRate));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeLedger.baseCurrency, activeLedger.defaultEntryCurrency, editingExpense]);
+
+  // Populate fields when opening for Add vs Edit
+  useEffect(() => {
+    if (!open) return;
+    if (editingExpense) {
+      setAmount(String(editingExpense.amount));
+      setCurrency(editingExpense.currency);
+      setRate(String(editingExpense.exchangeRate));
+      setCategoryId(editingExpense.categoryId);
+      setDate(editingExpense.expenseDate);
+      setNote(editingExpense.note);
+      const matchedPayer =
+        payers.find((p) => p.id === editingExpense.paidById || p.displayName === editingExpense.paidBy) ??
+        payers[0];
+      if (matchedPayer) setPaidById(matchedPayer.id);
+    } else {
+      const defCur = activeLedger.defaultEntryCurrency;
+      setAmount("");
+      setCurrency(defCur);
+      setRate(
+        String(defCur === activeLedger.baseCurrency ? 1 : (ratesMap[defCur] ?? 1))
+      );
       if (categories.length > 0 && !categories.some((c) => c.id === categoryId)) {
         setCategoryId(categories[0].id);
       }
+      setDate(new Date().toISOString().slice(0, 10));
+      setNote("");
       if (currentUserId) {
         setPaidById(currentUserId);
       }
     }
-  }, [open, activeLedger.defaultEntryCurrency, categories, categoryId, currentUserId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editingExpense, activeLedger.id]);
 
   if (!open) return null;
 
@@ -68,25 +114,35 @@ export function AddExpenseModal({
   const numericRate = parseFloat(rate) || 1;
   const basePreview = convertToBase(numericAmount, numericRate);
 
+  const handleCurrencyChange = (nextCurrency: CurrencyCode) => {
+    setCurrency(nextCurrency);
+    const nextRate =
+      nextCurrency === activeLedger.baseCurrency
+        ? 1
+        : (ratesMap[nextCurrency] ?? FALLBACK_RATES_TO_TWD[nextCurrency] ?? 1);
+    setRate(String(nextRate));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (numericAmount <= 0) return;
     setSaving(true);
     try {
       const payer = payers.find((p) => p.id === paidById) ?? payers[0];
-      await onSave({
-        ledgerId: activeLedger.id,
-        categoryId,
-        amount: numericAmount,
-        currency,
-        exchangeRate: currency === activeLedger.baseCurrency ? 1 : numericRate,
-        note: note.trim() || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
-        expenseDate: date,
-        paidBy: payer?.displayName ?? "Kevin",
-        paidById: payer?.id,
-      });
-      setAmount("");
-      setNote("");
+      await onSave(
+        {
+          ledgerId: activeLedger.id,
+          categoryId,
+          amount: numericAmount,
+          currency,
+          exchangeRate: currency === activeLedger.baseCurrency ? 1 : numericRate,
+          note: note.trim() || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
+          expenseDate: date,
+          paidBy: payer?.displayName ?? "Kevin",
+          paidById: payer?.id,
+        },
+        editingExpense?.id
+      );
       onClose();
     } finally {
       setSaving(false);
@@ -97,7 +153,13 @@ export function AddExpenseModal({
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:items-center">
       <div className="max-h-[90dvh] w-full max-w-[440px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-bold">{t.expense.addManual}</h2>
+          <h2 className="text-base font-bold">
+            {editingExpense
+              ? locale === "zh-TW"
+                ? "編輯消費"
+                : "Edit Expense"
+              : t.expense.addManual}
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -132,11 +194,7 @@ export function AddExpenseModal({
               </span>
               <select
                 value={currency}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setCurrency(next);
-                  setRate(String(DEFAULT_RATES_TO_TWD[next] ?? 1));
-                }}
+                onChange={(e) => handleCurrencyChange(e.target.value)}
                 className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-3 text-sm font-semibold outline-none focus:border-[var(--fl-accent)]"
               >
                 {CURRENCIES.map((c) => (
@@ -149,15 +207,22 @@ export function AddExpenseModal({
           </div>
 
           {currency !== activeLedger.baseCurrency && (
-            <div className="flex items-center justify-between gap-3 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3 py-2 text-xs">
+            <div className="flex items-center justify-between gap-2 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3 py-2 text-xs">
               <label className="flex items-center gap-2">
-                <span className="text-[var(--fl-text-muted)]">{t.expense.exchangeRate}</span>
+                <span className="text-[var(--fl-text-muted)]">
+                  {t.expense.exchangeRate}
+                  {ratesSource === "live" && (
+                    <span className="ml-1 text-[10px] font-semibold text-[var(--fl-success)]">
+                      {locale === "zh-TW" ? "即時" : "Live"}
+                    </span>
+                  )}
+                </span>
                 <input
                   type="number"
                   step="any"
                   value={rate}
                   onChange={(e) => setRate(e.target.value)}
-                  className="w-20 rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1 text-xs font-medium"
+                  className="w-24 rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1 text-xs font-medium"
                 />
               </label>
               <span className="font-semibold text-[var(--fl-text)]">

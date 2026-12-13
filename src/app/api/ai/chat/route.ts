@@ -1,0 +1,353 @@
+import { NextResponse } from "next/server";
+import { GoogleGenAI, Type, type FunctionDeclaration } from "@google/genai";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getRatesToBase } from "@/lib/rates";
+import { formatMoney, type CurrencyCode } from "@/lib/currency";
+import type { Category, Ledger, Locale, MemberProfile, ProposedExpense } from "@/types/ledger";
+
+interface ChatRequestBody {
+  message: string;
+  locale: Locale;
+  activeLedger: Ledger;
+  categories: Category[];
+  payers: MemberProfile[];
+  currentUserId?: string;
+}
+
+function getTodayTaipei(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function isGeminiConfigured(): boolean {
+  const key = process.env.GEMINI_API_KEY ?? "";
+  return key.length > 15 && !key.includes("your-gemini-api-key");
+}
+
+function normalizeCurrency(raw?: string, fallback: CurrencyCode = "TWD"): CurrencyCode {
+  if (!raw) return fallback;
+  const u = raw.trim().toUpperCase();
+  if (u === "CNY" || u === "RMB" || u === "人民幣") return "RMB";
+  if (u === "NTD" || u === "TWD" || u === "台幣" || u === "元") return "TWD";
+  if (u === "JPY" || u === "YEN" || u === "日圓" || u === "日幣") return "JPY";
+  if (u === "USD" || u === "美金" || u === "美元") return "USD";
+  if (u === "EUR" || u === "歐元") return "EUR";
+  if (u === "KRW" || u === "韓元") return "KRW";
+  if (u === "GBP" || u === "英鎊") return "GBP";
+  return u;
+}
+
+const functionDeclarations: FunctionDeclaration[] = [
+  {
+    name: "propose_expense",
+    description:
+      "Use this when the user wants to log, record, or add an expense (e.g. '幫我記帳中餐200元', 'Ramen 1200 JPY', '昨天買咖啡85元老婆付的'). Never invent numbers; extract from user text.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        amount: {
+          type: Type.NUMBER,
+          description: "Positive numeric expense amount.",
+        },
+        currency: {
+          type: Type.STRING,
+          description:
+            "Currency code: TWD, RMB, JPY, USD, EUR, KRW, GBP. Default to the active ledger's default entry currency if unspecified.",
+        },
+        category_slug: {
+          type: Type.STRING,
+          description:
+            "Best matching category slug from the provided category list (e.g. food, coffee, groceries, transport, shopping, hotel, tickets, bills, health, other).",
+        },
+        note: {
+          type: Type.STRING,
+          description: "Short clean description of what was bought (in the user's language).",
+        },
+        expense_date: {
+          type: Type.STRING,
+          description: "Date in YYYY-MM-DD format. Resolve words like 今天/昨天/today/yesterday relative to today.",
+        },
+        paid_by_name: {
+          type: Type.STRING,
+          description:
+            "Name of the family member who paid if mentioned (e.g. 'Wife', 'Kevin', '老婆'). Leave empty to default to the current user.",
+        },
+      },
+      required: ["amount", "category_slug", "note", "expense_date"],
+    },
+  },
+  {
+    name: "query_expenses",
+    description:
+      "Use this when the user asks a question about their spending, totals, breakdowns, or who paid more (e.g. '這個月餐飲花了多少？', '這趟旅行總共花多少？', 'How much did we spend this week?').",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        date_from: {
+          type: Type.STRING,
+          description: "Optional inclusive start date in YYYY-MM-DD.",
+        },
+        date_to: {
+          type: Type.STRING,
+          description: "Optional inclusive end date in YYYY-MM-DD.",
+        },
+        category_slug: {
+          type: Type.STRING,
+          description: "Optional category slug filter (e.g. food, transport, shopping).",
+        },
+        paid_by_name: {
+          type: Type.STRING,
+          description: "Optional payer display name filter.",
+        },
+      },
+    },
+  },
+];
+
+export async function POST(request: Request) {
+  let body: ChatRequestBody;
+  try {
+    body = (await request.json()) as ChatRequestBody;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  const message = (body.message ?? "").trim();
+  if (!message) {
+    return NextResponse.json({ error: "Empty message" }, { status: 400 });
+  }
+
+  if (!isGeminiConfigured()) {
+    return NextResponse.json({
+      configured: false,
+      fallback: true,
+    });
+  }
+
+  const supabase = await createServerSupabaseClient();
+  let authUserId = body.currentUserId;
+  if (supabase) {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    authUserId = user.id;
+  }
+
+  const today = getTodayTaipei();
+  const locale = body.locale === "en" ? "en" : "zh-TW";
+  const activeLedger = body.activeLedger;
+  const categories = body.categories ?? [];
+  const payers = body.payers ?? [];
+
+  const categoryListText = categories
+    .map((c) => `- ${c.slug || c.id}: ${c.nameZh} / ${c.nameEn}`)
+    .join("\n");
+  const payerListText = payers.map((p) => `- ${p.displayName}`).join("\n");
+
+  const systemInstruction = `You are a concise, helpful family expense-tracking assistant inside the Family Ledger app.
+Today's date (Asia/Taipei): ${today}
+Active ledger: "${activeLedger.nameZh}" (type: ${activeLedger.type}, base currency: ${activeLedger.baseCurrency}, default entry currency: ${activeLedger.defaultEntryCurrency})
+Available categories:
+${categoryListText}
+Family members:
+${payerListText}
+
+Rules:
+1. If the user wants to record/log an expense, ALWAYS call the propose_expense tool. Do not just reply with text.
+2. If the user asks about spending totals, categories, or who paid, ALWAYS call the query_expenses tool.
+3. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep answers concise (1-3 sentences).`;
+
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+
+  try {
+    const firstTurn = await ai.models.generateContent({
+      model,
+      contents: message,
+      config: {
+        systemInstruction,
+        temperature: 0.1,
+        tools: [{ functionDeclarations }],
+      },
+    });
+
+    const fnCall = firstTurn.functionCalls?.[0];
+
+    // Branch A: Expense Proposal (Confirm-Before-Save — never writes to DB here)
+    if (fnCall?.name === "propose_expense") {
+      const args = (fnCall.args ?? {}) as Record<string, unknown>;
+      const amount = Number(args.amount) || 0;
+      const currency = normalizeCurrency(
+        typeof args.currency === "string" ? args.currency : undefined,
+        activeLedger.defaultEntryCurrency
+      );
+
+      const ratesData = await getRatesToBase(activeLedger.baseCurrency);
+      const exchangeRate =
+        currency === activeLedger.baseCurrency
+          ? 1
+          : (ratesData.ratesToBase[currency] ?? 1);
+
+      const slug = typeof args.category_slug === "string" ? args.category_slug.toLowerCase() : "other";
+      const matchedCategory =
+        categories.find((c) => c.slug === slug || c.id === slug) ??
+        categories[categories.length - 1];
+
+      const rawPayer = typeof args.paid_by_name === "string" ? args.paid_by_name.trim() : "";
+      const defaultPayer =
+        payers.find((p) => p.id === authUserId) ?? payers[0] ?? { id: authUserId ?? "me", displayName: "Me" };
+      let chosenPayer = defaultPayer;
+      if (rawPayer) {
+        const directMatch = payers.find(
+          (p) => p.displayName.toLowerCase() === rawPayer.toLowerCase()
+        );
+        if (directMatch) {
+          chosenPayer = directMatch;
+        } else if (/老婆|太太|wife|partner/i.test(rawPayer)) {
+          const other = payers.find((p) => p.id !== defaultPayer.id);
+          if (other) chosenPayer = other;
+        }
+      }
+
+      const proposal: ProposedExpense = {
+        ledgerId: activeLedger.id,
+        categoryId: matchedCategory?.id ?? "other",
+        amount,
+        currency,
+        exchangeRate,
+        note: typeof args.note === "string" && args.note.trim() ? args.note.trim() : message,
+        expenseDate:
+          typeof args.expense_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.expense_date)
+            ? args.expense_date
+            : today,
+        paidBy: chosenPayer.displayName,
+        paidById: chosenPayer.id,
+      };
+
+      return NextResponse.json({
+        configured: true,
+        provider: "gemini",
+        type: "proposal",
+        proposal,
+      });
+    }
+
+    // Branch B: Spending Q&A against real RLS-scoped Supabase data
+    if (fnCall?.name === "query_expenses") {
+      const args = (fnCall.args ?? {}) as Record<string, unknown>;
+      const dateFrom = typeof args.date_from === "string" ? args.date_from : undefined;
+      const dateTo = typeof args.date_to === "string" ? args.date_to : undefined;
+      const categorySlug = typeof args.category_slug === "string" ? args.category_slug.toLowerCase() : undefined;
+      const paidByName = typeof args.paid_by_name === "string" ? args.paid_by_name.trim() : undefined;
+
+      if (!supabase) {
+        return NextResponse.json({ configured: true, fallback: true });
+      }
+
+      let query = supabase
+        .from("expenses")
+        .select("amount, currency, base_amount, expense_date, note, category_id, paid_by")
+        .eq("ledger_id", activeLedger.id);
+
+      if (dateFrom) query = query.gte("expense_date", dateFrom);
+      if (dateTo) query = query.lte("expense_date", dateTo);
+
+      if (categorySlug) {
+        const cat = categories.find((c) => c.slug === categorySlug || c.id === categorySlug);
+        if (cat) query = query.eq("category_id", cat.id);
+      }
+
+      if (paidByName) {
+        const directPayer = payers.find(
+          (p) => p.displayName.toLowerCase() === paidByName.toLowerCase()
+        );
+        if (directPayer) query = query.eq("paid_by", directPayer.id);
+      }
+
+      const { data: rows, error } = await query.order("expense_date", { ascending: false }).limit(500);
+      if (error) {
+        throw error;
+      }
+
+      const list = rows ?? [];
+      const totalBase = list.reduce((sum, r) => sum + Number(r.base_amount || 0), 0);
+
+      const catMap = new Map<string, number>();
+      const payerMap = new Map<string, number>();
+      for (const r of list) {
+        const catObj = categories.find((c) => c.id === r.category_id);
+        const catLabel = catObj ? (locale === "zh-TW" ? catObj.nameZh : catObj.nameEn) : "Other";
+        catMap.set(catLabel, (catMap.get(catLabel) ?? 0) + Number(r.base_amount || 0));
+
+        const pObj = payers.find((p) => p.id === r.paid_by);
+        const pLabel = pObj?.displayName ?? "Member";
+        payerMap.set(pLabel, (payerMap.get(pLabel) ?? 0) + Number(r.base_amount || 0));
+      }
+
+      const toolResult = {
+        ledger: activeLedger.nameZh,
+        base_currency: activeLedger.baseCurrency,
+        count: list.length,
+        total_base_amount: Math.round(totalBase * 100) / 100,
+        formatted_total: formatMoney(totalBase, activeLedger.baseCurrency, locale),
+        by_category: Object.fromEntries(catMap),
+        by_payer: Object.fromEntries(payerMap),
+        filters_applied: { dateFrom, dateTo, categorySlug, paidByName },
+      };
+
+      const secondTurn = await ai.models.generateContent({
+        model,
+        contents: [
+          { role: "user", parts: [{ text: message }] },
+          { role: "model", parts: [{ functionCall: fnCall }] },
+          {
+            role: "user",
+            parts: [
+              {
+                functionResponse: {
+                  name: "query_expenses",
+                  response: toolResult,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          systemInstruction,
+          temperature: 0.2,
+        },
+      });
+
+      return NextResponse.json({
+        configured: true,
+        provider: "gemini",
+        type: "answer",
+        text: secondTurn.text || toolResult.formatted_total,
+      });
+    }
+
+    // Plain conversational reply
+    return NextResponse.json({
+      configured: true,
+      provider: "gemini",
+      type: "answer",
+      text: firstTurn.text || (locale === "zh-TW" ? "請告訴我消費金額或想查詢的內容。" : "Tell me an expense to log or ask a spending question."),
+    });
+  } catch (err) {
+    console.error("[/api/ai/chat] Gemini error:", err);
+    return NextResponse.json(
+      {
+        configured: true,
+        error: err instanceof Error ? err.message : "Gemini request failed",
+      },
+      { status: 500 }
+    );
+  }
+}

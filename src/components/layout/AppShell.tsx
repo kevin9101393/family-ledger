@@ -35,6 +35,7 @@ import {
   deleteExpenseRecord,
   fetchWorkspaceData,
   joinFamilyByCode,
+  updateExpenseRecord,
   updateLedgerSharing,
   updateProfileLocale,
 } from "@/lib/supabase/repository";
@@ -54,6 +55,7 @@ import { AiQuickBar } from "@/components/ai/AiQuickBar";
 import { NewLedgerModal } from "@/components/ledgers/NewLedgerModal";
 import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
 import { FamilyPanel } from "@/components/settings/FamilyPanel";
+import { DonutChart } from "@/components/stats/DonutChart";
 import { cn } from "@/lib/utils";
 
 type TabId = "expenses" | "ledgers" | "stats" | "settings";
@@ -88,6 +90,8 @@ export function AppShell() {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [newLedgerOpen, setNewLedgerOpen] = useState(false);
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [selectedMonth, setSelectedMonth] = useState<string>("all");
 
   const loadLiveWorkspace = useCallback(async () => {
     const supabase = createClient();
@@ -151,12 +155,27 @@ export function AppShell() {
     return [{ id: userId ?? "me", displayName: userEmail.split("@")[0] || "Me" }];
   }, [family, userId, userEmail]);
 
-  const activeExpenses = useMemo(() => {
+  const ledgerExpensesAll = useMemo(() => {
     if (!activeLedger) return [];
     return expenses
       .filter((e) => e.ledgerId === activeLedger.id)
       .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
   }, [expenses, activeLedger]);
+
+  const availableMonths = useMemo(() => {
+    const months = new Set<string>();
+    for (const e of ledgerExpensesAll) {
+      if (e.expenseDate.length >= 7) months.add(e.expenseDate.slice(0, 7));
+    }
+    return Array.from(months).sort((a, b) => b.localeCompare(a));
+  }, [ledgerExpensesAll]);
+
+  const activeExpenses = useMemo(() => {
+    if (!activeLedger || activeLedger.type === "travel" || selectedMonth === "all") {
+      return ledgerExpensesAll;
+    }
+    return ledgerExpensesAll.filter((e) => e.expenseDate.startsWith(selectedMonth));
+  }, [ledgerExpensesAll, activeLedger, selectedMonth]);
 
   const totalBaseAmount = useMemo(
     () => activeExpenses.reduce((sum, item) => sum + item.baseAmount, 0),
@@ -273,8 +292,48 @@ export function AppShell() {
 
   const handleSaveExpense = async (
     proposal: ProposedExpense,
-    source: "manual" | "ai"
+    source: "manual" | "ai",
+    editingId?: string
   ) => {
+    if (editingId) {
+      if (liveMode && userId) {
+        const supabase = createClient();
+        if (supabase) {
+          await updateExpenseRecord(supabase, editingId, {
+            categoryId: proposal.categoryId,
+            paidBy: proposal.paidById ?? userId,
+            amount: proposal.amount,
+            currency: proposal.currency,
+            exchangeRate: proposal.exchangeRate,
+            expenseDate: proposal.expenseDate,
+            note: proposal.note,
+          });
+          await loadLiveWorkspace();
+          return;
+        }
+      }
+
+      setExpenses((prev) =>
+        prev.map((item) =>
+          item.id === editingId
+            ? {
+                ...item,
+                categoryId: proposal.categoryId,
+                amount: proposal.amount,
+                currency: proposal.currency,
+                exchangeRate: proposal.exchangeRate,
+                baseAmount: convertToBase(proposal.amount, proposal.exchangeRate),
+                expenseDate: proposal.expenseDate,
+                note: proposal.note,
+                paidBy: proposal.paidBy,
+                paidById: proposal.paidById,
+              }
+            : item
+        )
+      );
+      return;
+    }
+
     if (liveMode && userId) {
       const supabase = createClient();
       if (supabase) {
@@ -428,7 +487,10 @@ export function AppShell() {
             </Badge>
             <button
               type="button"
-              onClick={() => setAddExpenseOpen(true)}
+              onClick={() => {
+                setEditingExpense(null);
+                setAddExpenseOpen(true);
+              }}
               aria-label={t.expense.addManual}
               className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
             >
@@ -497,7 +559,7 @@ export function AppShell() {
           <>
             {/* Summary Card */}
             <Card className="p-5">
-              <div className="flex items-start justify-between">
+              <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-xs font-medium text-[var(--fl-text-muted)]">
                     {activeLedger.type === "travel" ? t.ledger.totalTrip : t.ledger.totalMonth}
@@ -506,13 +568,26 @@ export function AppShell() {
                     {formatMoney(totalBaseAmount, activeLedger.baseCurrency, locale)}
                   </p>
                 </div>
-                {activeLedger.dateRange && (
+                {activeLedger.type === "travel" && activeLedger.dateRange ? (
                   <Badge variant="accent">{activeLedger.dateRange}</Badge>
+                ) : (
+                  activeLedger.type === "daily" &&
+                  availableMonths.length > 0 && (
+                    <select
+                      value={selectedMonth}
+                      onChange={(e) => setSelectedMonth(e.target.value)}
+                      className="rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--fl-text)] outline-none"
+                    >
+                      <option value="all">{locale === "zh-TW" ? "全部期間" : "All Time"}</option>
+                      {availableMonths.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  )
                 )}
               </div>
-              <p className="mt-3 text-xs text-[var(--fl-text-subtle)]">
-                {liveMode ? t.ai.liveHint : t.ai.demoHint}
-              </p>
             </Card>
 
             {/* Expense Feed Grouped by Date */}
@@ -538,9 +613,16 @@ export function AppShell() {
                         return (
                           <div
                             key={item.id}
-                            className="group flex items-center justify-between gap-3 px-4 py-3.5"
+                            className="group flex items-center justify-between gap-3 px-4 py-3.5 transition hover:bg-[var(--fl-surface-subtle)]/50"
                           >
-                            <div className="flex min-w-0 items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingExpense(item);
+                                setAddExpenseOpen(true);
+                              }}
+                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            >
                               <span
                                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-lg"
                                 style={{ backgroundColor: `${cat.color}18` }}
@@ -562,7 +644,7 @@ export function AppShell() {
                                   )}
                                 </div>
                               </div>
-                            </div>
+                            </button>
                             <div className="flex shrink-0 items-center gap-2">
                               <div className="text-right">
                                 <p className="text-sm font-semibold">
@@ -684,7 +766,19 @@ export function AppShell() {
               </Card>
             ) : (
               <>
-                <Card className="space-y-3.5 p-4">
+                <Card className="space-y-4 p-4">
+                  <DonutChart
+                    slices={statsByCategory.map(({ category, amount }) => ({
+                      id: category.id,
+                      label: locale === "zh-TW" ? category.nameZh : category.nameEn,
+                      value: amount,
+                      color: category.color,
+                    }))}
+                    centerLabel={
+                      activeLedger.type === "travel" ? t.ledger.totalTrip : t.ledger.totalMonth
+                    }
+                    centerValue={formatMoney(totalBaseAmount, activeLedger.baseCurrency, locale)}
+                  />
                   <h2 className="text-sm font-semibold">{t.stats.byCategory}</h2>
                   {statsByCategory.map(({ category, amount, pct }) => (
                     <div key={category.id} className="space-y-1">
@@ -839,8 +933,12 @@ export function AppShell() {
         categories={categories}
         payers={payers}
         currentUserId={userId}
-        onClose={() => setAddExpenseOpen(false)}
-        onSave={(p) => handleSaveExpense(p, "manual")}
+        editingExpense={editingExpense}
+        onClose={() => {
+          setAddExpenseOpen(false);
+          setEditingExpense(null);
+        }}
+        onSave={(p, editingId) => handleSaveExpense(p, "manual", editingId)}
       />
 
       {/* Bottom Tab Navigation */}

@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import { Sparkles, Send, Check, X, HelpCircle } from "lucide-react";
+import { Sparkles, Send, Check, X, HelpCircle, Loader2 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
+import { FALLBACK_RATES_TO_TWD } from "@/lib/rates";
 import type { Category, Expense, Ledger, MemberProfile, ProposedExpense } from "@/types/ledger";
 import { Card } from "@/components/ui/card";
 
@@ -16,24 +17,12 @@ interface AiQuickBarProps {
   onConfirmExpense: (proposal: ProposedExpense) => Promise<void> | void;
 }
 
-const RATES_TO_TWD: Record<string, number> = {
-  TWD: 1,
-  RMB: 4.5,
-  JPY: 0.215,
-  USD: 32.5,
-  EUR: 35.0,
-  KRW: 0.023,
-  GBP: 41.2,
-};
-
 function resolveCategoryId(slugOrHint: string, categories: Category[]): string {
-  const match = categories.find(
-    (c) => c.slug === slugOrHint || c.id === slugOrHint
-  );
+  const match = categories.find((c) => c.slug === slugOrHint || c.id === slugOrHint);
   return match?.id ?? categories[categories.length - 1]?.id ?? "other";
 }
 
-function parsePreviewPrompt(
+function parseFallbackPrompt(
   raw: string,
   activeLedger: Ledger,
   categories: Category[],
@@ -111,7 +100,8 @@ function parsePreviewPrompt(
       categoryId: resolveCategoryId(categorySlug, categories),
       amount,
       currency,
-      exchangeRate: currency === activeLedger.baseCurrency ? 1 : (RATES_TO_TWD[currency] ?? 1),
+      exchangeRate:
+        currency === activeLedger.baseCurrency ? 1 : (FALLBACK_RATES_TO_TWD[currency] ?? 1),
       note: cleanedNote || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
       expenseDate: new Date().toISOString().slice(0, 10),
       paidBy: chosenPayer.displayName,
@@ -130,32 +120,101 @@ export function AiQuickBar({
 }: AiQuickBarProps) {
   const { locale, t } = useI18n();
   const [input, setInput] = useState("");
+  const [thinking, setThinking] = useState(false);
+  const [provider, setProvider] = useState<"gemini" | "local">("local");
   const [proposal, setProposal] = useState<ProposedExpense | null>(null);
   const [answer, setAnswer] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const handleSubmit = (textOverride?: string) => {
-    const query = (textOverride ?? input).trim();
-    if (!query) return;
+  const handleSubmit = async () => {
+    const query = input.trim();
+    if (!query || thinking) return;
 
-    const result = parsePreviewPrompt(
-      query,
-      activeLedger,
-      categories,
-      payers,
-      currentUserId,
-      expenses,
-      locale
-    );
-    if (result.type === "proposal") {
-      setAnswer(null);
-      setProposal(result.proposal);
-    } else {
-      setProposal(null);
-      setAnswer(result.text);
-    }
     setInput("");
+    setErrorMsg(null);
+    setThinking(true);
+
+    try {
+      const res = await fetch("/api/ai/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: query,
+          locale,
+          activeLedger,
+          categories,
+          payers,
+          currentUserId,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        configured?: boolean;
+        fallback?: boolean;
+        provider?: "gemini";
+        type?: "proposal" | "answer";
+        proposal?: ProposedExpense;
+        text?: string;
+        error?: string;
+      };
+
+      if (data.error) {
+        setErrorMsg(data.error);
+        return;
+      }
+
+      if (data.fallback || !data.type) {
+        const localResult = parseFallbackPrompt(
+          query,
+          activeLedger,
+          categories,
+          payers,
+          currentUserId,
+          expenses,
+          locale
+        );
+        setProvider("local");
+        if (localResult.type === "proposal") {
+          setAnswer(null);
+          setProposal(localResult.proposal);
+        } else {
+          setProposal(null);
+          setAnswer(localResult.text);
+        }
+        return;
+      }
+
+      setProvider("gemini");
+      if (data.type === "proposal" && data.proposal) {
+        setAnswer(null);
+        setProposal(data.proposal);
+      } else if (data.type === "answer" && data.text) {
+        setProposal(null);
+        setAnswer(data.text);
+      }
+    } catch {
+      const localResult = parseFallbackPrompt(
+        query,
+        activeLedger,
+        categories,
+        payers,
+        currentUserId,
+        expenses,
+        locale
+      );
+      setProvider("local");
+      if (localResult.type === "proposal") {
+        setAnswer(null);
+        setProposal(localResult.proposal);
+      } else {
+        setProposal(null);
+        setAnswer(localResult.text);
+      }
+    } finally {
+      setThinking(false);
+    }
   };
 
   const handleConfirm = async () => {
@@ -173,6 +232,18 @@ export function AiQuickBar({
 
   return (
     <div className="space-y-2.5">
+      {/* Error Card */}
+      {errorMsg && (
+        <Card className="border-[var(--fl-danger)]/40 bg-[var(--fl-danger-soft)] p-3 text-xs text-[var(--fl-danger)] shadow-[var(--fl-shadow-float)]">
+          <div className="flex items-start justify-between gap-2">
+            <span>{errorMsg}</span>
+            <button type="button" onClick={() => setErrorMsg(null)}>
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </Card>
+      )}
+
       {/* Confirmation Card (Confirm-Before-Save) */}
       {proposal && (
         <Card className="border-[var(--fl-accent)]/40 p-4 shadow-[var(--fl-shadow-float)]">
@@ -180,6 +251,11 @@ export function AiQuickBar({
             <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fl-accent)]">
               <Sparkles className="h-4 w-4" />
               <span>{t.ai.confirmTitle}</span>
+              {provider === "gemini" && (
+                <span className="rounded-full bg-[var(--fl-accent-soft)] px-2 py-0.5 text-[10px] font-semibold">
+                  Gemini
+                </span>
+              )}
             </div>
             <button
               type="button"
@@ -210,6 +286,7 @@ export function AiQuickBar({
               </span>
               <input
                 type="number"
+                step="any"
                 value={proposal.amount}
                 onChange={(e) =>
                   setProposal({ ...proposal, amount: Number(e.target.value) || 0 })
@@ -230,6 +307,40 @@ export function AiQuickBar({
                 {categories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
                     {cat.emoji} {locale === "zh-TW" ? cat.nameZh : cat.nameEn}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-[var(--fl-text-muted)]">{t.expense.date}</span>
+              <input
+                type="date"
+                value={proposal.expenseDate}
+                onChange={(e) => setProposal({ ...proposal, expenseDate: e.target.value })}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-xs outline-none focus:border-[var(--fl-accent)]"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-[var(--fl-text-muted)]">{t.expense.paidBy}</span>
+              <select
+                value={proposal.paidById ?? payers[0]?.id ?? ""}
+                onChange={(e) => {
+                  const chosen = payers.find((p) => p.id === e.target.value);
+                  if (chosen) {
+                    setProposal({
+                      ...proposal,
+                      paidBy: chosen.displayName,
+                      paidById: chosen.id,
+                    });
+                  }
+                }}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-xs outline-none focus:border-[var(--fl-accent)]"
+              >
+                {payers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.displayName}
                   </option>
                 ))}
               </select>
@@ -275,7 +386,14 @@ export function AiQuickBar({
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2.5 text-sm">
               <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--fl-accent)]" />
-              <p className="leading-relaxed text-[var(--fl-text)]">{answer}</p>
+              <div className="space-y-1">
+                {provider === "gemini" && (
+                  <span className="inline-block rounded-full bg-[var(--fl-accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--fl-accent)]">
+                    Gemini
+                  </span>
+                )}
+                <p className="leading-relaxed text-[var(--fl-text)]">{answer}</p>
+              </div>
             </div>
             <button
               type="button"
@@ -308,16 +426,28 @@ export function AiQuickBar({
         <input
           type="text"
           value={input}
+          disabled={thinking}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={t.ai.placeholder}
-          className="w-full bg-transparent text-sm text-[var(--fl-text)] placeholder:text-[var(--fl-text-subtle)] focus:outline-none"
+          placeholder={
+            thinking
+              ? locale === "zh-TW"
+                ? "AI 思考中..."
+                : "Thinking..."
+              : t.ai.placeholder
+          }
+          className="w-full bg-transparent text-sm text-[var(--fl-text)] placeholder:text-[var(--fl-text-subtle)] focus:outline-none disabled:opacity-60"
         />
         <button
           type="submit"
+          disabled={thinking}
           aria-label="Send"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] transition active:scale-95"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] transition active:scale-95 disabled:opacity-60"
         >
-          <Send className="h-4 w-4" />
+          {thinking ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Send className="h-4 w-4" />
+          )}
         </button>
       </form>
     </div>
