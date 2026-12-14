@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ChevronDown,
@@ -105,8 +105,20 @@ export function AppShell() {
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [pendingDeleteExpense, setPendingDeleteExpense] = useState<Expense | null>(null);
-  const [deletingExpense, setDeletingExpense] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<string>("all");
+
+  const inFlightWritesRef = useRef(0);
+  const suppressRealtimeUntilRef = useRef(0);
+  const realtimeTimerRef = useRef<number | null>(null);
+
+  const showSyncError = useCallback(
+    (fallbackZh: string, fallbackEn: string) => {
+      setSyncError(locale === "zh-TW" ? fallbackZh : fallbackEn);
+      window.setTimeout(() => setSyncError(null), 4000);
+    },
+    [locale]
+  );
 
   useEffect(() => {
     try {
@@ -162,25 +174,39 @@ export function AppShell() {
     const supabase = createClient();
     if (!supabase) return;
 
+    const scheduleRealtimeRefresh = () => {
+      if (inFlightWritesRef.current > 0 || Date.now() < suppressRealtimeUntilRef.current) {
+        return;
+      }
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      realtimeTimerRef.current = window.setTimeout(() => {
+        realtimeTimerRef.current = null;
+        if (inFlightWritesRef.current === 0) {
+          void loadLiveWorkspace();
+        }
+      }, 600);
+    };
+
     const channel = supabase
       .channel("family-ledger-realtime")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "expenses" },
-        () => {
-          loadLiveWorkspace();
-        }
+        scheduleRealtimeRefresh
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "ledgers" },
-        () => {
-          loadLiveWorkspace();
-        }
+        scheduleRealtimeRefresh
       )
       .subscribe();
 
     return () => {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
       supabase.removeChannel(channel);
     };
   }, [liveMode, loadLiveWorkspace]);
@@ -318,12 +344,13 @@ export function AppShell() {
     }));
   }, [activeExpenses, totalBaseAmount]);
 
-  const handleToggleLedgerSync = async (ledger: Ledger) => {
+  const handleToggleLedgerSync = (ledger: Ledger) => {
     if (!family) {
       setActiveTab("settings");
       return;
     }
-    const nextShared = !ledger.isShared;
+    const prevShared = ledger.isShared;
+    const nextShared = !prevShared;
     setLedgers((prev) =>
       prev.map((l) => (l.id === ledger.id ? { ...l, isShared: nextShared } : l))
     );
@@ -331,13 +358,23 @@ export function AppShell() {
     if (liveMode) {
       const supabase = createClient();
       if (supabase) {
-        await updateLedgerSharing(supabase, ledger.id, nextShared, family.id);
-        await loadLiveWorkspace();
+        inFlightWritesRef.current += 1;
+        suppressRealtimeUntilRef.current = Date.now() + 2000;
+        updateLedgerSharing(supabase, ledger.id, nextShared, family.id)
+          .catch(() => {
+            setLedgers((prev) =>
+              prev.map((l) => (l.id === ledger.id ? { ...l, isShared: prevShared } : l))
+            );
+            showSyncError("同步狀態更新失敗，已還原。", "Failed to update sync setting.");
+          })
+          .finally(() => {
+            inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          });
       }
     }
   };
 
-  const handleSaveLedger = async (input: LedgerFormValues, editingId?: string) => {
+  const handleSaveLedger = (input: LedgerFormValues, editingId?: string) => {
     const formattedRange =
       input.startDate && input.endDate
         ? `${input.startDate.replaceAll("-", "/")} – ${input.endDate.slice(5).replaceAll("-", "/")}`
@@ -346,24 +383,7 @@ export function AppShell() {
           : undefined;
 
     if (editingId) {
-      if (liveMode) {
-        const supabase = createClient();
-        if (supabase) {
-          await updateLedgerRecord(supabase, editingId, {
-            familyId: family?.id ?? null,
-            name: input.name,
-            icon: input.icon,
-            isShared: input.isShared,
-            defaultEntryCurrency: input.defaultEntryCurrency,
-            color: input.accentColor,
-            startDate: input.startDate,
-            endDate: input.endDate,
-          });
-          await loadLiveWorkspace();
-          return;
-        }
-      }
-
+      const previous = ledgers.find((l) => l.id === editingId);
       setLedgers((prev) =>
         prev.map((l) =>
           l.id === editingId
@@ -382,34 +402,41 @@ export function AppShell() {
             : l
         )
       );
+
+      if (liveMode && !editingId.startsWith("temp-")) {
+        const supabase = createClient();
+        if (supabase) {
+          inFlightWritesRef.current += 1;
+          suppressRealtimeUntilRef.current = Date.now() + 2000;
+          updateLedgerRecord(supabase, editingId, {
+            familyId: family?.id ?? null,
+            name: input.name,
+            icon: input.icon,
+            isShared: input.isShared,
+            defaultEntryCurrency: input.defaultEntryCurrency,
+            color: input.accentColor,
+            startDate: input.startDate,
+            endDate: input.endDate,
+          })
+            .catch(() => {
+              if (previous) {
+                setLedgers((prev) => prev.map((l) => (l.id === editingId ? previous : l)));
+              }
+              showSyncError("更新帳本失敗，已還原。", "Failed to update ledger.");
+            })
+            .finally(() => {
+              inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+            });
+        }
+      }
       return;
     }
 
-    if (liveMode && userId) {
-      const supabase = createClient();
-      if (supabase) {
-        const created = await createLedgerRecord(supabase, {
-          ownerId: userId,
-          familyId: family?.id ?? null,
-          name: input.name,
-          icon: input.icon,
-          isShared: input.isShared,
-          baseCurrency: "TWD",
-          defaultEntryCurrency: input.defaultEntryCurrency,
-          color: input.accentColor,
-          startDate: input.startDate,
-          endDate: input.endDate,
-        });
-        await loadLiveWorkspace();
-        setActiveLedgerId(created.id);
-        setSelectedMonth("all");
-        setActiveTab("expenses");
-        return;
-      }
-    }
-
-    const newLedger: Ledger = {
-      id: `ledger-${Date.now()}`,
+    const tempId = `temp-ledger-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const optimisticLedger: Ledger = {
+      id: tempId,
+      ownerId: userId,
+      familyId: input.isShared ? (family?.id ?? null) : null,
       nameZh: input.name,
       nameEn: input.name,
       type: input.startDate || input.endDate ? "travel" : "daily",
@@ -422,36 +449,56 @@ export function AppShell() {
       endDate: input.endDate ?? null,
       dateRange: formattedRange,
     };
-    setLedgers((prev) => [...prev, newLedger]);
-    setActiveLedgerId(newLedger.id);
+
+    setLedgers((prev) => [...prev, optimisticLedger]);
+    setActiveLedgerId(tempId);
     setSelectedMonth("all");
     setActiveTab("expenses");
+
+    if (liveMode && userId) {
+      const supabase = createClient();
+      if (supabase) {
+        inFlightWritesRef.current += 1;
+        suppressRealtimeUntilRef.current = Date.now() + 2500;
+        createLedgerRecord(supabase, {
+          ownerId: userId,
+          familyId: family?.id ?? null,
+          name: input.name,
+          icon: input.icon,
+          isShared: input.isShared,
+          baseCurrency: "TWD",
+          defaultEntryCurrency: input.defaultEntryCurrency,
+          color: input.accentColor,
+          startDate: input.startDate,
+          endDate: input.endDate,
+        })
+          .then((created) => {
+            setLedgers((prev) =>
+              prev.map((l) => (l.id === tempId ? { ...l, id: created.id } : l))
+            );
+            setActiveLedgerId((prev) => (prev === tempId ? created.id : prev));
+          })
+          .catch(() => {
+            setLedgers((prev) => prev.filter((l) => l.id !== tempId));
+            setActiveLedgerId((prev) => (prev === tempId ? CENTRAL_LEDGER_ID : prev));
+            showSyncError("建立帳本失敗，請重試。", "Failed to create ledger.");
+          })
+          .finally(() => {
+            inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          });
+      }
+    }
   };
 
-  const handleSaveExpense = async (
+  const handleSaveExpense = (
     proposal: ProposedExpense,
     source: "manual" | "ai",
     editingId?: string
   ) => {
-    if (editingId) {
-      if (liveMode && userId) {
-        const supabase = createClient();
-        if (supabase) {
-          await updateExpenseRecord(supabase, editingId, {
-            ledgerId: proposal.ledgerId,
-            categoryId: proposal.categoryId,
-            paidBy: proposal.paidById ?? userId,
-            amount: proposal.amount,
-            currency: proposal.currency,
-            exchangeRate: proposal.exchangeRate,
-            expenseDate: proposal.expenseDate,
-            note: proposal.note,
-          });
-          await loadLiveWorkspace();
-          return;
-        }
-      }
+    const computedBase = convertToBase(proposal.amount, proposal.exchangeRate);
 
+    if (editingId) {
+      const previous = expenses.find((item) => item.id === editingId);
       setExpenses((prev) =>
         prev.map((item) =>
           item.id === editingId
@@ -462,7 +509,7 @@ export function AppShell() {
                 amount: proposal.amount,
                 currency: proposal.currency,
                 exchangeRate: proposal.exchangeRate,
-                baseAmount: convertToBase(proposal.amount, proposal.exchangeRate),
+                baseAmount: computedBase,
                 expenseDate: proposal.expenseDate,
                 note: proposal.note,
                 paidBy: proposal.paidBy,
@@ -471,13 +518,63 @@ export function AppShell() {
             : item
         )
       );
+
+      if (liveMode && userId && !editingId.startsWith("temp-")) {
+        const supabase = createClient();
+        if (supabase) {
+          inFlightWritesRef.current += 1;
+          suppressRealtimeUntilRef.current = Date.now() + 2000;
+          updateExpenseRecord(supabase, editingId, {
+            ledgerId: proposal.ledgerId,
+            categoryId: proposal.categoryId,
+            paidBy: proposal.paidById ?? userId,
+            amount: proposal.amount,
+            currency: proposal.currency,
+            exchangeRate: proposal.exchangeRate,
+            expenseDate: proposal.expenseDate,
+            note: proposal.note,
+          })
+            .catch(() => {
+              if (previous) {
+                setExpenses((prev) =>
+                  prev.map((item) => (item.id === editingId ? previous : item))
+                );
+              }
+              showSyncError("更新消費失敗，已還原。", "Failed to update expense.");
+            })
+            .finally(() => {
+              inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+            });
+        }
+      }
       return;
     }
+
+    const tempId = `temp-exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const optimisticExpense: Expense = {
+      id: tempId,
+      ledgerId: proposal.ledgerId,
+      categoryId: proposal.categoryId,
+      amount: proposal.amount,
+      currency: proposal.currency,
+      exchangeRate: proposal.exchangeRate,
+      baseAmount: computedBase,
+      expenseDate: proposal.expenseDate,
+      note: proposal.note,
+      paidBy: proposal.paidBy,
+      paidById: proposal.paidById,
+      source,
+    };
+
+    // Optimistic UI: appear immediately with 0ms wait
+    setExpenses((prev) => [optimisticExpense, ...prev]);
 
     if (liveMode && userId) {
       const supabase = createClient();
       if (supabase) {
-        await createExpenseRecord(supabase, {
+        inFlightWritesRef.current += 1;
+        suppressRealtimeUntilRef.current = Date.now() + 2500;
+        createExpenseRecord(supabase, {
           ledgerId: proposal.ledgerId,
           categoryId: proposal.categoryId,
           createdBy: userId,
@@ -488,44 +585,45 @@ export function AppShell() {
           expenseDate: proposal.expenseDate,
           note: proposal.note,
           source,
-        });
-        await loadLiveWorkspace();
-        return;
+        })
+          .then((created) => {
+            setExpenses((prev) =>
+              prev.map((item) =>
+                item.id === tempId ? { ...item, id: created.id } : item
+              )
+            );
+          })
+          .catch(() => {
+            setExpenses((prev) => prev.filter((item) => item.id !== tempId));
+            showSyncError("儲存消費失敗，請確認網路後重試。", "Failed to save expense. Rolled back.");
+          })
+          .finally(() => {
+            inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          });
       }
     }
-
-    const newExpense: Expense = {
-      id: `exp-${Date.now()}`,
-      ledgerId: proposal.ledgerId,
-      categoryId: proposal.categoryId,
-      amount: proposal.amount,
-      currency: proposal.currency,
-      exchangeRate: proposal.exchangeRate,
-      baseAmount: convertToBase(proposal.amount, proposal.exchangeRate),
-      expenseDate: proposal.expenseDate,
-      note: proposal.note,
-      paidBy: proposal.paidBy,
-      paidById: proposal.paidById,
-      source,
-    };
-    setExpenses((prev) => [newExpense, ...prev]);
   };
 
-  const handleConfirmDeleteExpense = async () => {
+  const handleConfirmDeleteExpense = () => {
     if (!pendingDeleteExpense) return;
-    const targetId = pendingDeleteExpense.id;
-    setDeletingExpense(true);
-    try {
-      setExpenses((prev) => prev.filter((e) => e.id !== targetId));
-      if (liveMode) {
-        const supabase = createClient();
-        if (supabase) {
-          await deleteExpenseRecord(supabase, targetId);
-        }
+    const removed = pendingDeleteExpense;
+    setPendingDeleteExpense(null);
+    setExpenses((prev) => prev.filter((e) => e.id !== removed.id));
+
+    if (liveMode && !removed.id.startsWith("temp-")) {
+      const supabase = createClient();
+      if (supabase) {
+        inFlightWritesRef.current += 1;
+        suppressRealtimeUntilRef.current = Date.now() + 2000;
+        deleteExpenseRecord(supabase, removed.id)
+          .catch(() => {
+            setExpenses((prev) => [removed, ...prev]);
+            showSyncError("刪除消費失敗，已還原。", "Failed to delete expense. Restored.");
+          })
+          .finally(() => {
+            inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          });
       }
-      setPendingDeleteExpense(null);
-    } finally {
-      setDeletingExpense(false);
     }
   };
 
@@ -774,6 +872,14 @@ export function AppShell() {
 
       {/* Main Content Area */}
       <main className="flex-1 space-y-4 px-4 pt-4 pb-36">
+        {syncError && (
+          <div className="flex items-center justify-between gap-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-danger)]/40 bg-[var(--fl-danger-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--fl-danger)]">
+            <span>{syncError}</span>
+            <button type="button" onClick={() => setSyncError(null)} className="font-bold">
+              ✕
+            </button>
+          </div>
+        )}
         {activeTab === "expenses" && (
           <>
             {/* Summary Card */}
@@ -1286,7 +1392,6 @@ export function AppShell() {
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
                 type="button"
-                disabled={deletingExpense}
                 onClick={() => setPendingDeleteExpense(null)}
                 className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
               >
@@ -1294,11 +1399,10 @@ export function AppShell() {
               </button>
               <button
                 type="button"
-                disabled={deletingExpense}
                 onClick={handleConfirmDeleteExpense}
-                className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98] disabled:opacity-50"
+                className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98]"
               >
-                {deletingExpense ? "..." : t.expense.deleteConfirmAction}
+                {t.expense.deleteConfirmAction}
               </button>
             </div>
           </div>
