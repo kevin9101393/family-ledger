@@ -1,14 +1,23 @@
 "use client";
 
 import React, { useState } from "react";
-import { X, BookOpen, Plane } from "lucide-react";
+import { X, BookOpen, Plane, Palette } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import type { LedgerType } from "@/types/ledger";
 import type { CurrencyCode } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 
 const CURRENCIES: CurrencyCode[] = ["TWD", "RMB", "JPY", "USD", "EUR", "KRW", "GBP"];
-const ACCENT_COLORS = ["#2563eb", "#0f766e", "#6366f1", "#ea580c", "#db2777", "#059669"];
+const ACCENT_COLORS = [
+  "#2563eb",
+  "#0f766e",
+  "#6366f1",
+  "#ea580c",
+  "#db2777",
+  "#059669",
+  "#d97706",
+  "#475569",
+];
 
 interface NewLedgerModalProps {
   open: boolean;
@@ -31,7 +40,7 @@ export function NewLedgerModal({
   onClose,
   onSubmit,
 }: NewLedgerModalProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [name, setName] = useState("");
   const [type, setType] = useState<LedgerType>("travel");
   const [currency, setCurrency] = useState<CurrencyCode>("JPY");
@@ -122,41 +131,81 @@ export function NewLedgerModal({
             />
           </label>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-                {t.ledger.currencyLabel}
-              </span>
-              <select
-                value={currency}
-                onChange={(e) => setCurrency(e.target.value)}
-                className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2.5 text-sm outline-none focus:border-[var(--fl-accent)]"
-              >
-                {CURRENCIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <label className="block space-y-1">
+            <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+              {t.ledger.currencyLabel}
+            </span>
+            <select
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2.5 text-sm outline-none focus:border-[var(--fl-accent)]"
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
 
-            <div className="space-y-1">
-              <span className="text-xs font-medium text-[var(--fl-text-muted)]">Color</span>
-              <div className="flex items-center gap-2 pt-2">
-                {ACCENT_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setAccentColor(c)}
-                    className={cn(
-                      "h-6 w-6 rounded-full transition",
-                      accentColor === c ? "ring-2 ring-[var(--fl-text)] ring-offset-2" : ""
-                    )}
-                    style={{ backgroundColor: c }}
-                    aria-label={c}
-                  />
-                ))}
-              </div>
+          {/* Color Preset Swatches + Full Custom Color Palette */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+                {locale === "zh-TW" ? "帳本顏色" : "Color"}
+              </span>
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase text-[var(--fl-text-muted)]">
+                <span
+                  className="inline-block h-3 w-3 rounded-full border border-black/10"
+                  style={{ backgroundColor: accentColor }}
+                />
+                {accentColor}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {ACCENT_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setAccentColor(c)}
+                  className={cn(
+                    "h-7 w-7 rounded-full transition",
+                    accentColor.toLowerCase() === c.toLowerCase()
+                      ? "ring-2 ring-[var(--fl-text)] ring-offset-2 ring-offset-[var(--fl-surface)]"
+                      : "hover:scale-105"
+                  )}
+                  style={{ backgroundColor: c }}
+                  aria-label={c}
+                />
+              ))}
+
+              {/* Custom Full-Spectrum Color Picker */}
+              <label
+                title={locale === "zh-TW" ? "自訂任意顏色" : "Pick any color"}
+                className={cn(
+                  "relative flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--fl-border)] px-2.5 text-xs font-medium transition hover:border-[var(--fl-accent)]",
+                  !ACCENT_COLORS.some((c) => c.toLowerCase() === accentColor.toLowerCase())
+                    ? "ring-2 ring-[var(--fl-text)] ring-offset-2 ring-offset-[var(--fl-surface)]"
+                    : ""
+                )}
+                style={{
+                  background:
+                    "conic-gradient(from 90deg, #ef4444, #f59e0b, #10b981, #3b82f6, #8b5cf6, #ec4899, #ef4444)",
+                }}
+              >
+                <span className="flex items-center gap-1 rounded-full bg-[var(--fl-surface)]/90 px-1.5 py-0.5 text-[11px] font-semibold text-[var(--fl-text)]">
+                  <Palette className="h-3 w-3" />
+                  {locale === "zh-TW" ? "調色盤" : "Palette"}
+                </span>
+                <input
+                  type="color"
+                  value={accentColor}
+                  onChange={(e) => setAccentColor(e.target.value)}
+                  aria-label={locale === "zh-TW" ? "自訂任意顏色" : "Pick any color"}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+              </label>
             </div>
           </div>
 
