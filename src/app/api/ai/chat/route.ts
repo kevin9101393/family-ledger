@@ -9,12 +9,15 @@ interface ChatRequestPayload {
   message?: string;
   locale: Locale;
   activeLedger: Ledger;
+  isCentral?: boolean;
+  allLedgers?: Ledger[];
+  includedLedgerIds?: string[];
   categories: Category[];
   payers: MemberProfile[];
   currentUserId?: string;
 }
 
-const MAX_AUDIO_BYTES = 4 * 1024 * 1024; // 4 MB safety limit (~30s clip is ~100-350 KB)
+const MAX_AUDIO_BYTES = 4 * 1024 * 1024; // 4 MB safety limit
 
 function getTodayTaipei(): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -80,7 +83,7 @@ const functionDeclarations: FunctionDeclaration[] = [
               currency: {
                 type: Type.STRING,
                 description:
-                  "Currency code: TWD, RMB, JPY, USD, EUR, KRW, GBP. Default to the active ledger's default entry currency if unspecified.",
+                  "Currency code: TWD, RMB, JPY, USD, EUR, KRW, GBP. Default to the chosen ledger's default entry currency if unspecified.",
               },
               category_slug: {
                 type: Type.STRING,
@@ -100,6 +103,11 @@ const functionDeclarations: FunctionDeclaration[] = [
                 description:
                   "Name of the family member who paid if mentioned (e.g. a spouse or family member name). Leave empty to default to the current user.",
               },
+              target_ledger_name: {
+                type: Type.STRING,
+                description:
+                  "When in the Centralized All Ledgers view (or when the user explicitly names a ledger), pick the best matching ledger name from the user's available ledgers.",
+              },
             },
             required: ["amount", "category_slug", "note", "expense_date"],
           },
@@ -111,7 +119,7 @@ const functionDeclarations: FunctionDeclaration[] = [
   {
     name: "query_expenses",
     description:
-      "Use this when the user asks a question about their spending, totals, breakdowns, or who paid more (e.g. '這個月餐飲花了多少？', '這趟旅行總共花多少？', 'How much did we spend this week?').",
+      "Use this when the user asks a question about their spending, totals, breakdowns, ledger comparisons, or who paid more (e.g. '這個月餐飲花了多少？', '全部帳本總共花多少？', 'How much did we spend this week?').",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -131,15 +139,36 @@ const functionDeclarations: FunctionDeclaration[] = [
           type: Type.STRING,
           description: "Optional payer display name filter.",
         },
+        ledger_name: {
+          type: Type.STRING,
+          description: "Optional specific ledger name filter when querying from All Ledgers view.",
+        },
       },
     },
   },
 ];
 
+function matchLedgerByName(name: string | undefined, ledgers: Ledger[]): Ledger | undefined {
+  if (!name || ledgers.length === 0) return undefined;
+  const q = name.trim().toLowerCase();
+  if (!q) return undefined;
+  return (
+    ledgers.find(
+      (l) => l.nameZh.toLowerCase() === q || l.nameEn.toLowerCase() === q
+    ) ??
+    ledgers.find(
+      (l) => l.nameZh.toLowerCase().includes(q) || l.nameEn.toLowerCase().includes(q) || q.includes(l.nameZh.toLowerCase())
+    )
+  );
+}
+
 function buildProposalFromRaw(
   raw: Record<string, unknown>,
   ctx: {
     activeLedger: Ledger;
+    isCentral: boolean;
+    allLedgers: Ledger[];
+    includedLedgerIds: string[];
     categories: Category[];
     payers: MemberProfile[];
     authUserId?: string;
@@ -148,13 +177,26 @@ function buildProposalFromRaw(
     fallbackNote: string;
   }
 ): ProposedExpense {
+  const targetName =
+    typeof raw.target_ledger_name === "string" ? raw.target_ledger_name : undefined;
+  const matchedLedger = matchLedgerByName(targetName, ctx.allLedgers);
+
+  const fallbackLedger =
+    ctx.allLedgers.find((l) => ctx.includedLedgerIds.includes(l.id)) ??
+    ctx.allLedgers[0] ??
+    ctx.activeLedger;
+
+  const chosenLedger = ctx.isCentral
+    ? (matchedLedger ?? fallbackLedger)
+    : (matchedLedger ?? ctx.activeLedger);
+
   const amount = Number(raw.amount) || 0;
   const currency = normalizeCurrency(
     typeof raw.currency === "string" ? raw.currency : undefined,
-    ctx.activeLedger.defaultEntryCurrency
+    chosenLedger.defaultEntryCurrency
   );
   const exchangeRate =
-    currency === ctx.activeLedger.baseCurrency
+    currency === chosenLedger.baseCurrency
       ? 1
       : (ctx.ratesToBase[currency] ?? 1);
 
@@ -183,7 +225,7 @@ function buildProposalFromRaw(
   }
 
   return {
-    ledgerId: ctx.activeLedger.id,
+    ledgerId: chosenLedger.id,
     categoryId: matchedCategory?.id ?? "other",
     amount,
     currency,
@@ -281,6 +323,10 @@ export async function POST(request: Request) {
   const today = getTodayTaipei();
   const locale = body.locale === "en" ? "en" : "zh-TW";
   const activeLedger = body.activeLedger;
+  const isCentral = Boolean(body.isCentral);
+  const allLedgers = body.allLedgers?.length ? body.allLedgers : [activeLedger];
+  const includedLedgerIds =
+    body.includedLedgerIds ?? allLedgers.map((l) => l.id);
   const categories = body.categories ?? [];
   const payers = body.payers ?? [];
 
@@ -288,10 +334,24 @@ export async function POST(request: Request) {
     .map((c) => `- ${c.slug || c.id}: ${c.nameZh} / ${c.nameEn}`)
     .join("\n");
   const payerListText = payers.map((p) => `- ${p.displayName}`).join("\n");
+  const ledgerListText = allLedgers
+    .map(
+      (l) =>
+        `- ${l.nameZh} (default currency: ${l.defaultEntryCurrency}${
+          isCentral ? `, included in overview: ${includedLedgerIds.includes(l.id) ? "yes" : "no"}` : ""
+        })`
+    )
+    .join("\n");
+
+  const activeScopeLine = isCentral
+    ? `Active view: CENTRALIZED ALL LEDGERS OVERVIEW (aggregating currently included ledgers). When calling propose_expenses, ALWAYS set target_ledger_name to the single best matching ledger from Available ledgers.`
+    : `Active ledger: "${activeLedger.nameZh}" (base currency: ${activeLedger.baseCurrency}, default entry currency: ${activeLedger.defaultEntryCurrency})`;
 
   const systemInstruction = `You are a concise, helpful family expense-tracking assistant inside the Family Ledger app.
 Today's date (Asia/Taipei): ${today}
-Active ledger: "${activeLedger.nameZh}" (type: ${activeLedger.type}, base currency: ${activeLedger.baseCurrency}, default entry currency: ${activeLedger.defaultEntryCurrency})
+${activeScopeLine}
+Available ledgers:
+${ledgerListText}
 Available categories:
 ${categoryListText}
 Family members:
@@ -299,7 +359,7 @@ ${payerListText}
 
 Rules:
 1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Never merge separate items into one total.
-2. If the user asks about spending totals, categories, or who paid, ALWAYS call the query_expenses tool.
+2. If the user asks about spending totals, categories, ledgers, or who paid, ALWAYS call the query_expenses tool.
 3. If an audio clip is silent, unclear, or contains no expense/question, politely ask the user to repeat it.
 4. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep answers concise (1-3 sentences).`;
 
@@ -328,7 +388,7 @@ Rules:
 
     const fnCalls = firstTurn.functionCalls ?? [];
 
-    // Branch A: One or multiple Expense Proposals (Confirm-Before-Save — never writes to DB here)
+    // Branch A: One or multiple Expense Proposals (Confirm-Before-Save)
     const proposalCalls = fnCalls.filter(
       (c) => c.name === "propose_expenses" || c.name === "propose_expense"
     );
@@ -353,6 +413,9 @@ Rules:
         .map((raw) =>
           buildProposalFromRaw(raw, {
             activeLedger,
+            isCentral,
+            allLedgers,
+            includedLedgerIds,
             categories,
             payers,
             authUserId,
@@ -384,43 +447,69 @@ Rules:
         typeof args.category_slug === "string" ? args.category_slug.toLowerCase() : undefined;
       const paidByName =
         typeof args.paid_by_name === "string" ? args.paid_by_name.trim() : undefined;
+      const ledgerNameFilter =
+        typeof args.ledger_name === "string" ? args.ledger_name.trim() : undefined;
 
       if (!supabase) {
         return NextResponse.json({ configured: true, fallback: true });
       }
 
-      let query = supabase
-        .from("expenses")
-        .select("amount, currency, base_amount, expense_date, note, category_id, paid_by")
-        .eq("ledger_id", activeLedger.id);
-
-      if (dateFrom) query = query.gte("expense_date", dateFrom);
-      if (dateTo) query = query.lte("expense_date", dateTo);
-
-      if (categorySlug) {
-        const cat = categories.find((c) => c.slug === categorySlug || c.id === categorySlug);
-        if (cat) query = query.eq("category_id", cat.id);
+      let targetLedgerIds: string[];
+      if (ledgerNameFilter) {
+        const matched = matchLedgerByName(ledgerNameFilter, allLedgers);
+        targetLedgerIds = matched ? [matched.id] : includedLedgerIds;
+      } else if (isCentral) {
+        targetLedgerIds = includedLedgerIds;
+      } else {
+        targetLedgerIds = [activeLedger.id];
       }
 
-      if (paidByName) {
-        const directPayer = payers.find(
-          (p) => p.displayName.toLowerCase() === paidByName.toLowerCase()
-        );
-        if (directPayer) query = query.eq("paid_by", directPayer.id);
+      let list: {
+        ledger_id: string;
+        amount: number;
+        currency: string;
+        base_amount: number;
+        expense_date: string;
+        note: string;
+        category_id: string | null;
+        paid_by: string;
+      }[] = [];
+
+      if (targetLedgerIds.length > 0) {
+        let query = supabase
+          .from("expenses")
+          .select("ledger_id, amount, currency, base_amount, expense_date, note, category_id, paid_by")
+          .in("ledger_id", targetLedgerIds);
+
+        if (dateFrom) query = query.gte("expense_date", dateFrom);
+        if (dateTo) query = query.lte("expense_date", dateTo);
+
+        if (categorySlug) {
+          const cat = categories.find((c) => c.slug === categorySlug || c.id === categorySlug);
+          if (cat) query = query.eq("category_id", cat.id);
+        }
+
+        if (paidByName) {
+          const directPayer = payers.find(
+            (p) => p.displayName.toLowerCase() === paidByName.toLowerCase()
+          );
+          if (directPayer) query = query.eq("paid_by", directPayer.id);
+        }
+
+        const { data: rows, error } = await query
+          .order("expense_date", { ascending: false })
+          .limit(800);
+        if (error) {
+          throw error;
+        }
+        list = rows ?? [];
       }
 
-      const { data: rows, error } = await query
-        .order("expense_date", { ascending: false })
-        .limit(500);
-      if (error) {
-        throw error;
-      }
-
-      const list = rows ?? [];
       const totalBase = list.reduce((sum, r) => sum + Number(r.base_amount || 0), 0);
 
       const catMap = new Map<string, number>();
       const payerMap = new Map<string, number>();
+      const ledgerMap = new Map<string, number>();
       for (const r of list) {
         const catObj = categories.find((c) => c.id === r.category_id);
         const catLabel = catObj ? (locale === "zh-TW" ? catObj.nameZh : catObj.nameEn) : "Other";
@@ -429,17 +518,26 @@ Rules:
         const pObj = payers.find((p) => p.id === r.paid_by);
         const pLabel = pObj?.displayName ?? "Member";
         payerMap.set(pLabel, (payerMap.get(pLabel) ?? 0) + Number(r.base_amount || 0));
+
+        const lObj = allLedgers.find((l) => l.id === r.ledger_id);
+        const lLabel = lObj ? (locale === "zh-TW" ? lObj.nameZh : lObj.nameEn) : "Ledger";
+        ledgerMap.set(lLabel, (ledgerMap.get(lLabel) ?? 0) + Number(r.base_amount || 0));
       }
 
       const toolResult = {
-        ledger: activeLedger.nameZh,
+        scope: isCentral
+          ? locale === "zh-TW"
+            ? "總覽帳本（已納入之帳本）"
+            : "All Ledgers Overview (included ledgers)"
+          : activeLedger.nameZh,
         base_currency: activeLedger.baseCurrency,
         count: list.length,
         total_base_amount: Math.round(totalBase * 100) / 100,
         formatted_total: formatMoney(totalBase, activeLedger.baseCurrency, locale),
+        by_ledger: Object.fromEntries(ledgerMap),
         by_category: Object.fromEntries(catMap),
         by_payer: Object.fromEntries(payerMap),
-        filters_applied: { dateFrom, dateTo, categorySlug, paidByName },
+        filters_applied: { dateFrom, dateTo, categorySlug, paidByName, ledgerNameFilter },
       };
 
       const secondTurn = await ai.models.generateContent({

@@ -14,7 +14,11 @@ import { convertToBase } from "@/lib/currency";
 export interface WorkspaceSnapshot {
   userId: string;
   userEmail: string;
-  profile: MemberProfile & { preferredLocale: Locale; defaultCurrency: CurrencyCode };
+  profile: MemberProfile & {
+    preferredLocale: Locale;
+    defaultCurrency: CurrencyCode;
+    excludedLedgerIds: string[];
+  };
   family: FamilyInfo | null;
   ledgers: Ledger[];
   categories: Category[];
@@ -148,6 +152,11 @@ export async function fetchWorkspaceData(
     }));
   }
 
+  const rawExcluded = profileRow?.excluded_ledger_ids;
+  const excludedLedgerIds: string[] = Array.isArray(rawExcluded)
+    ? rawExcluded.filter((v): v is string => typeof v === "string")
+    : [];
+
   return {
     userId: user.id,
     userEmail: user.email ?? "",
@@ -156,6 +165,7 @@ export async function fetchWorkspaceData(
       displayName,
       preferredLocale: profileRow?.preferred_locale === "en" ? "en" : "zh-TW",
       defaultCurrency: profileRow?.default_currency || "TWD",
+      excludedLedgerIds,
     },
     family,
     ledgers,
@@ -309,6 +319,7 @@ export async function updateExpenseRecord(
   supabase: SupabaseClient,
   expenseId: string,
   input: {
+    ledgerId?: string;
     categoryId: string;
     paidBy: string;
     amount: number;
@@ -319,18 +330,22 @@ export async function updateExpenseRecord(
   }
 ) {
   const baseAmount = convertToBase(input.amount, input.exchangeRate);
+  const payload: Record<string, unknown> = {
+    category_id: input.categoryId,
+    paid_by: input.paidBy,
+    amount: input.amount,
+    currency: input.currency,
+    exchange_rate: input.exchangeRate,
+    base_amount: baseAmount,
+    expense_date: input.expenseDate,
+    note: input.note,
+  };
+  if (input.ledgerId) {
+    payload.ledger_id = input.ledgerId;
+  }
   const { data, error } = await supabase
     .from("expenses")
-    .update({
-      category_id: input.categoryId,
-      paid_by: input.paidBy,
-      amount: input.amount,
-      currency: input.currency,
-      exchange_rate: input.exchangeRate,
-      base_amount: baseAmount,
-      expense_date: input.expenseDate,
-      note: input.note,
-    })
+    .update(payload)
     .eq("id", expenseId)
     .select("*")
     .single();
@@ -360,6 +375,18 @@ export async function updateProfileDisplayName(
   await supabase.auth.updateUser({
     data: { display_name: trimmed },
   });
+}
+
+export async function updateProfileExcludedLedgers(
+  supabase: SupabaseClient,
+  userId: string,
+  excludedLedgerIds: string[]
+) {
+  const { error } = await supabase
+    .from("profiles")
+    .update({ excluded_ledger_ids: excludedLedgerIds })
+    .eq("id", userId);
+  if (error) throw error;
 }
 
 export async function updateProfileLocale(

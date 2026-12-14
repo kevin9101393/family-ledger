@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Sparkles, Trash2 } from "lucide-react";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
-import type { Category, Expense, Locale } from "@/types/ledger";
+import type { Category, Expense, Ledger, Locale } from "@/types/ledger";
 
 const ACTION_WIDTH = 84;
 const OPEN_THRESHOLD = 40;
@@ -11,6 +11,7 @@ const OPEN_THRESHOLD = 40;
 interface SwipeableExpenseRowProps {
   item: Expense;
   category: Category;
+  sourceLedger?: Ledger;
   baseCurrency: CurrencyCode;
   locale: Locale;
   deleteLabel: string;
@@ -23,6 +24,7 @@ interface SwipeableExpenseRowProps {
 export function SwipeableExpenseRow({
   item,
   category,
+  sourceLedger,
   baseCurrency,
   locale,
   deleteLabel,
@@ -154,7 +156,16 @@ export function SwipeableExpenseRow({
             <p className="truncate text-sm font-medium text-[var(--fl-text)]">
               {item.note}
             </p>
-            <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--fl-text-muted)]">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--fl-text-muted)]">
+              {sourceLedger && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--fl-surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--fl-text)]">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: sourceLedger.accentColor }}
+                  />
+                  {locale === "zh-TW" ? sourceLedger.nameZh : sourceLedger.nameEn}
+                </span>
+              )}
               <span>{locale === "zh-TW" ? category.nameZh : category.nameEn}</span>
               <span>·</span>
               <span>{item.paidBy}</span>

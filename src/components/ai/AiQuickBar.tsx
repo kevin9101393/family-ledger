@@ -10,6 +10,9 @@ import { Card } from "@/components/ui/card";
 
 interface AiQuickBarProps {
   activeLedger: Ledger;
+  isCentral?: boolean;
+  allLedgers: Ledger[];
+  includedLedgerIds: string[];
   categories: Category[];
   payers: MemberProfile[];
   currentUserId?: string;
@@ -141,6 +144,9 @@ function parseFallbackPrompt(
 
 export function AiQuickBar({
   activeLedger,
+  isCentral = false,
+  allLedgers,
+  includedLedgerIds,
   categories,
   payers,
   currentUserId,
@@ -278,6 +284,9 @@ export function AiQuickBar({
         JSON.stringify({
           locale,
           activeLedger,
+          isCentral,
+          allLedgers,
+          includedLedgerIds,
           categories,
           payers,
           currentUserId,
@@ -427,6 +436,9 @@ export function AiQuickBar({
           message: query,
           locale,
           activeLedger,
+          isCentral,
+          allLedgers,
+          includedLedgerIds,
           categories,
           payers,
           currentUserId,
@@ -519,6 +531,25 @@ export function AiQuickBar({
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 text-sm">
+            {(isCentral || allLedgers.length > 1) && (
+              <label className="col-span-2 flex flex-col gap-1">
+                <span className="text-xs text-[var(--fl-text-muted)]">
+                  {t.ledger.targetLedger} <span className="text-[var(--fl-danger)]">*</span>
+                </span>
+                <select
+                  value={currentProposal.ledgerId}
+                  onChange={(e) => updateCurrentProposal({ ledgerId: e.target.value })}
+                  className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-sm font-medium outline-none focus:border-[var(--fl-accent)]"
+                >
+                  {allLedgers.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {locale === "zh-TW" ? l.nameZh : l.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             <label className="col-span-2 flex flex-col gap-1">
               <span className="text-xs text-[var(--fl-text-muted)]">
                 {locale === "zh-TW" ? "品項 / 備註" : "Note"}

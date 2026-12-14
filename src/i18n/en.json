@@ -21,6 +21,13 @@
     "settings": "Settings"
   },
   "ledger": {
+    "centralName": "All Ledgers",
+    "centralBadge": "Overview",
+    "centralIncluded": "Included",
+    "centralTapHint": "Tap any ledger chip to include or exclude it",
+    "targetLedger": "Ledger",
+    "selectLedgerPlaceholder": "Select target ledger",
+    "noIncludedLedgers": "No ledgers included. Tap a chip above to include one.",
     "daily": "Daily Ledger",
     "travel": "Travel Ledger",
     "shared": "Synced with Family",

@@ -21,6 +21,13 @@
     "settings": "設定"
   },
   "ledger": {
+    "centralName": "總覽帳本",
+    "centralBadge": "綜合總覽",
+    "centralIncluded": "已包含",
+    "centralTapHint": "點擊帳本標籤可切換是否納入總覽",
+    "targetLedger": "所屬帳本",
+    "selectLedgerPlaceholder": "請選擇要記帳的帳本",
+    "noIncludedLedgers": "尚未選取任何帳本，請點擊上方標籤納入帳本。",
     "daily": "日常帳本",
     "travel": "旅遊帳本",
     "shared": "家人同步中",

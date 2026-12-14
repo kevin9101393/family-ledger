@@ -16,6 +16,8 @@ import {
   LogOut,
   Cloud,
   Pencil,
+  Layers,
+  Check,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import {
@@ -38,6 +40,7 @@ import {
   updateLedgerRecord,
   updateLedgerSharing,
   updateProfileDisplayName,
+  updateProfileExcludedLedgers,
   updateProfileLocale,
 } from "@/lib/supabase/repository";
 import type {
@@ -60,6 +63,9 @@ import { DonutChart } from "@/components/stats/DonutChart";
 import { cn } from "@/lib/utils";
 
 type TabId = "expenses" | "ledgers" | "stats" | "settings";
+
+const CENTRAL_LEDGER_ID = "__all__";
+const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
 
 const PREVIEW_FAMILY: FamilyInfo = {
   id: "preview-family",
@@ -88,9 +94,8 @@ export function AppShell() {
   const [family, setFamily] = useState<FamilyInfo | null>(liveMode ? null : PREVIEW_FAMILY);
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [ledgers, setLedgers] = useState<Ledger[]>(liveMode ? [] : INITIAL_LEDGERS);
-  const [activeLedgerId, setActiveLedgerId] = useState<string>(
-    liveMode ? "" : INITIAL_LEDGERS[0].id
-  );
+  const [activeLedgerId, setActiveLedgerId] = useState<string>(CENTRAL_LEDGER_ID);
+  const [excludedLedgerIds, setExcludedLedgerIds] = useState<string[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>(liveMode ? [] : INITIAL_EXPENSES);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -102,6 +107,20 @@ export function AppShell() {
   const [pendingDeleteExpense, setPendingDeleteExpense] = useState<Expense | null>(null);
   const [deletingExpense, setDeletingExpense] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>("all");
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(EXCLUDED_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setExcludedLedgerIds(parsed.filter((v): v is string => typeof v === "string"));
+        }
+      }
+    } catch {
+      // ignore localStorage read errors
+    }
+  }, []);
 
   const loadLiveWorkspace = useCallback(async () => {
     const supabase = createClient();
@@ -119,10 +138,19 @@ export function AppShell() {
     if (snapshot.categories.length > 0) setCategories(snapshot.categories);
     setLedgers(snapshot.ledgers);
     setExpenses(snapshot.expenses);
+    setExcludedLedgerIds(snapshot.profile.excludedLedgerIds);
+    try {
+      window.localStorage.setItem(
+        EXCLUDED_STORAGE_KEY,
+        JSON.stringify(snapshot.profile.excludedLedgerIds)
+      );
+    } catch {
+      // ignore
+    }
     setActiveLedgerId((prev) =>
-      snapshot.ledgers.some((l) => l.id === prev)
+      prev === CENTRAL_LEDGER_ID || snapshot.ledgers.some((l) => l.id === prev)
         ? prev
-        : (snapshot.ledgers[0]?.id ?? "")
+        : CENTRAL_LEDGER_ID
     );
     setLoading(false);
   }, [router]);
@@ -157,10 +185,37 @@ export function AppShell() {
     };
   }, [liveMode, loadLiveWorkspace]);
 
-  const activeLedger = useMemo(
-    () => ledgers.find((l) => l.id === activeLedgerId) ?? ledgers[0],
-    [ledgers, activeLedgerId]
+  const isCentral = activeLedgerId === CENTRAL_LEDGER_ID;
+
+  const centralLedger: Ledger = useMemo(
+    () => ({
+      id: CENTRAL_LEDGER_ID,
+      nameZh: t.ledger.centralName,
+      nameEn: t.ledger.centralName,
+      type: "daily",
+      icon: "layers",
+      isShared: false,
+      baseCurrency: "TWD",
+      defaultEntryCurrency: "TWD",
+      accentColor: "#0f172a",
+    }),
+    [t.ledger.centralName]
   );
+
+  const ledgerById = useMemo(
+    () => new Map(ledgers.map((l) => [l.id, l])),
+    [ledgers]
+  );
+
+  const includedLedgerIds = useMemo(
+    () => ledgers.filter((l) => !excludedLedgerIds.includes(l.id)).map((l) => l.id),
+    [ledgers, excludedLedgerIds]
+  );
+
+  const activeLedger = useMemo(() => {
+    if (isCentral) return centralLedger;
+    return ledgers.find((l) => l.id === activeLedgerId) ?? ledgers[0] ?? centralLedger;
+  }, [isCentral, centralLedger, ledgers, activeLedgerId]);
 
   const payers: MemberProfile[] = useMemo(() => {
     if (family && family.members.length > 0) return family.members;
@@ -168,11 +223,41 @@ export function AppShell() {
   }, [family, userId, userEmail]);
 
   const ledgerExpensesAll = useMemo(() => {
+    if (isCentral) {
+      const includedSet = new Set(includedLedgerIds);
+      return expenses
+        .filter((e) => includedSet.has(e.ledgerId))
+        .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
+    }
     if (!activeLedger) return [];
     return expenses
       .filter((e) => e.ledgerId === activeLedger.id)
       .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
-  }, [expenses, activeLedger]);
+  }, [expenses, activeLedger, isCentral, includedLedgerIds]);
+
+  const handleToggleLedgerInCentral = async (ledgerId: string) => {
+    const nextExcluded = excludedLedgerIds.includes(ledgerId)
+      ? excludedLedgerIds.filter((id) => id !== ledgerId)
+      : [...excludedLedgerIds, ledgerId];
+
+    setExcludedLedgerIds(nextExcluded);
+    try {
+      window.localStorage.setItem(EXCLUDED_STORAGE_KEY, JSON.stringify(nextExcluded));
+    } catch {
+      // ignore
+    }
+
+    if (liveMode && userId) {
+      const supabase = createClient();
+      if (supabase) {
+        try {
+          await updateProfileExcludedLedgers(supabase, userId, nextExcluded);
+        } catch {
+          // Graceful fallback to localStorage if SQL migration 0003 hasn't been run yet
+        }
+      }
+    }
+  };
 
   const availableMonths = useMemo(() => {
     const months = new Set<string>();
@@ -353,6 +438,7 @@ export function AppShell() {
         const supabase = createClient();
         if (supabase) {
           await updateExpenseRecord(supabase, editingId, {
+            ledgerId: proposal.ledgerId,
             categoryId: proposal.categoryId,
             paidBy: proposal.paidById ?? userId,
             amount: proposal.amount,
@@ -371,6 +457,7 @@ export function AppShell() {
           item.id === editingId
             ? {
                 ...item,
+                ledgerId: proposal.ledgerId,
                 categoryId: proposal.categoryId,
                 amount: proposal.amount,
                 currency: proposal.currency,
@@ -553,9 +640,17 @@ export function AppShell() {
           >
             <span
               className="flex h-7 w-7 items-center justify-center rounded-full text-white"
-              style={{ backgroundColor: activeLedger.accentColor }}
+              style={
+                isCentral
+                  ? { background: "linear-gradient(135deg, #0f172a, #2563eb)" }
+                  : { backgroundColor: activeLedger.accentColor }
+              }
             >
-              <LedgerIcon name={activeLedger.icon} className="h-3.5 w-3.5" />
+              {isCentral ? (
+                <Layers className="h-3.5 w-3.5" />
+              ) : (
+                <LedgerIcon name={activeLedger.icon} className="h-3.5 w-3.5" />
+              )}
             </span>
             <span className="max-w-[150px] truncate text-sm font-semibold">
               {ledgerName(activeLedger)}
@@ -564,19 +659,26 @@ export function AppShell() {
           </button>
 
           <div className="flex items-center gap-1.5">
-            <Badge variant={activeLedger.isShared ? "success" : "muted"}>
-              {activeLedger.isShared ? (
-                <>
-                  <Users className="h-3 w-3" />
-                  {t.ledger.shared}
-                </>
-              ) : (
-                <>
-                  <Lock className="h-3 w-3" />
-                  {t.ledger.private}
-                </>
-              )}
-            </Badge>
+            {isCentral ? (
+              <Badge variant="accent">
+                <Layers className="h-3 w-3" />
+                {includedLedgerIds.length}/{ledgers.length}
+              </Badge>
+            ) : (
+              <Badge variant={activeLedger.isShared ? "success" : "muted"}>
+                {activeLedger.isShared ? (
+                  <>
+                    <Users className="h-3 w-3" />
+                    {t.ledger.shared}
+                  </>
+                ) : (
+                  <>
+                    <Lock className="h-3 w-3" />
+                    {t.ledger.private}
+                  </>
+                )}
+              </Badge>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -611,8 +713,35 @@ export function AppShell() {
                 {t.ledger.newLedger}
               </button>
             </div>
+
+            {/* Pinned Centralized All Ledgers Option */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveLedgerId(CENTRAL_LEDGER_ID);
+                setSelectedMonth("all");
+                setSwitcherOpen(false);
+              }}
+              className={cn(
+                "flex w-full items-center justify-between rounded-[var(--fl-radius-sm)] px-2.5 py-2 text-left text-sm transition",
+                isCentral
+                  ? "bg-[var(--fl-accent-soft)] font-semibold text-[var(--fl-accent)]"
+                  : "hover:bg-[var(--fl-surface-subtle)]"
+              )}
+            >
+              <span className="flex items-center gap-2">
+                <Layers className="h-4 w-4" />
+                <span>{t.ledger.centralName}</span>
+              </span>
+              <span className="text-xs text-[var(--fl-text-muted)]">
+                {includedLedgerIds.length}/{ledgers.length}
+              </span>
+            </button>
+
+            <div className="my-1 border-t border-[var(--fl-border)]" />
+
             {ledgers.map((l) => {
-              const selected = l.id === activeLedger.id;
+              const selected = !isCentral && l.id === activeLedger.id;
               return (
                 <button
                   key={l.id}
@@ -661,7 +790,7 @@ export function AppShell() {
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1.5">
-                  {activeLedger.dateRange && (
+                  {!isCentral && activeLedger.dateRange && (
                     <Badge variant="accent">{activeLedger.dateRange}</Badge>
                   )}
                   {availableMonths.length > 0 && (
@@ -680,12 +809,48 @@ export function AppShell() {
                   )}
                 </div>
               </div>
+
+              {/* 1-Tap Ledger Include/Exclude Chips in Central Ledger */}
+              {isCentral && ledgers.length > 0 && (
+                <div className="mt-4 border-t border-[var(--fl-border)] pt-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {ledgers.map((l) => {
+                      const included = !excludedLedgerIds.includes(l.id);
+                      return (
+                        <button
+                          key={l.id}
+                          type="button"
+                          onClick={() => handleToggleLedgerInCentral(l.id)}
+                          className={cn(
+                            "inline-flex items-center gap-1.5 rounded-[var(--fl-radius-full)] border px-2.5 py-1 text-xs font-medium transition active:scale-95",
+                            included
+                              ? "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text)]"
+                              : "border-transparent bg-transparent text-[var(--fl-text-subtle)] line-through opacity-55"
+                          )}
+                        >
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: l.accentColor }}
+                          />
+                          <span>{ledgerName(l)}</span>
+                          {included && <Check className="h-3 w-3 text-[var(--fl-success)]" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-2 text-[11px] text-[var(--fl-text-subtle)]">
+                    {t.ledger.centralTapHint}
+                  </p>
+                </div>
+              )}
             </Card>
 
             {/* Expense Feed Grouped by Date */}
             {groupedByDate.length === 0 ? (
               <Card className="p-8 text-center text-sm text-[var(--fl-text-muted)]">
-                {t.expense.empty}
+                {isCentral && includedLedgerIds.length === 0
+                  ? t.ledger.noIncludedLedgers
+                  : t.expense.empty}
               </Card>
             ) : (
               groupedByDate.map(([date, items]) => {
@@ -707,6 +872,7 @@ export function AppShell() {
                             key={item.id}
                             item={item}
                             category={cat}
+                            sourceLedger={isCentral ? ledgerById.get(item.ledgerId) : undefined}
                             baseCurrency={activeLedger.baseCurrency}
                             locale={locale}
                             deleteLabel={t.expense.delete}
@@ -746,6 +912,35 @@ export function AppShell() {
                 {t.ledger.newLedger}
               </button>
             </div>
+
+            {/* Centralized Overview Card in Ledgers Tab */}
+            <Card className="border-[var(--fl-accent)]/30 p-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveLedgerId(CENTRAL_LEDGER_ID);
+                  setSelectedMonth("all");
+                  setActiveTab("expenses");
+                }}
+                className="flex w-full items-center justify-between gap-3 text-left"
+              >
+                <div className="flex items-center gap-3">
+                  <span
+                    className="flex h-11 w-11 items-center justify-center rounded-2xl text-white"
+                    style={{ background: "linear-gradient(135deg, #0f172a, #2563eb)" }}
+                  >
+                    <Layers className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold">{t.ledger.centralName}</p>
+                    <p className="text-xs text-[var(--fl-text-muted)]">
+                      {t.ledger.centralIncluded} {includedLedgerIds.length} / {ledgers.length}
+                    </p>
+                  </div>
+                </div>
+                <Badge variant="accent">{t.ledger.centralBadge}</Badge>
+              </button>
+            </Card>
 
             {ledgers.map((l) => {
               const isOwner = !liveMode || !l.ownerId || l.ownerId === userId;
@@ -1024,6 +1219,9 @@ export function AppShell() {
           <div className="pointer-events-auto">
             <AiQuickBar
               activeLedger={activeLedger}
+              isCentral={isCentral}
+              allLedgers={ledgers}
+              includedLedgerIds={includedLedgerIds}
               categories={categories}
               payers={payers}
               currentUserId={userId}
@@ -1049,6 +1247,8 @@ export function AppShell() {
       <AddExpenseModal
         open={addExpenseOpen}
         activeLedger={activeLedger}
+        ledgers={ledgers}
+        requireLedgerSelection={isCentral}
         categories={categories}
         payers={payers}
         currentUserId={userId}
