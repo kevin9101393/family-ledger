@@ -57,6 +57,9 @@
     "notePlaceholder": "例如：中餐便當、一蘭拉麵",
     "save": "儲存消費",
     "delete": "刪除",
+    "deleteConfirmTitle": "確認刪除這筆消費？",
+    "deleteConfirmDesc": "刪除後將無法復原。",
+    "deleteConfirmAction": "確認刪除",
     "empty": "目前還沒有紀錄，試試點右上角 ＋ 或底下的 AI 助手吧！"
   },
   "ai": {

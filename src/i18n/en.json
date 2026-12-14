@@ -57,6 +57,9 @@
     "notePlaceholder": "e.g., Lunch, Ramen",
     "save": "Save Expense",
     "delete": "Delete",
+    "deleteConfirmTitle": "Delete this expense?",
+    "deleteConfirmDesc": "This action cannot be undone.",
+    "deleteConfirmAction": "Delete",
     "empty": "No expenses yet. Tap + above or try the AI bar below!"
   },
   "ai": {

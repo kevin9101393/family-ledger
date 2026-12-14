@@ -10,11 +10,9 @@ import {
   Settings,
   Users,
   Lock,
-  Sparkles,
   Globe,
   Smartphone,
   Plus,
-  Trash2,
   LogOut,
   Cloud,
   Pencil,
@@ -56,6 +54,7 @@ import { Badge } from "@/components/ui/badge";
 import { AiQuickBar } from "@/components/ai/AiQuickBar";
 import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewLedgerModal";
 import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
+import { SwipeableExpenseRow } from "@/components/expenses/SwipeableExpenseRow";
 import { FamilyPanel } from "@/components/settings/FamilyPanel";
 import { DonutChart } from "@/components/stats/DonutChart";
 import { cn } from "@/lib/utils";
@@ -99,6 +98,9 @@ export function AppShell() {
   const [editingLedger, setEditingLedger] = useState<Ledger | null>(null);
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
+  const [pendingDeleteExpense, setPendingDeleteExpense] = useState<Expense | null>(null);
+  const [deletingExpense, setDeletingExpense] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>("all");
 
   const loadLiveWorkspace = useCallback(async () => {
@@ -422,13 +424,21 @@ export function AppShell() {
     setExpenses((prev) => [newExpense, ...prev]);
   };
 
-  const handleDeleteExpense = async (expenseId: string) => {
-    setExpenses((prev) => prev.filter((e) => e.id !== expenseId));
-    if (liveMode) {
-      const supabase = createClient();
-      if (supabase) {
-        await deleteExpenseRecord(supabase, expenseId);
+  const handleConfirmDeleteExpense = async () => {
+    if (!pendingDeleteExpense) return;
+    const targetId = pendingDeleteExpense.id;
+    setDeletingExpense(true);
+    try {
+      setExpenses((prev) => prev.filter((e) => e.id !== targetId));
+      if (liveMode) {
+        const supabase = createClient();
+        if (supabase) {
+          await deleteExpenseRecord(supabase, targetId);
+        }
       }
+      setPendingDeleteExpense(null);
+    } finally {
+      setDeletingExpense(false);
     }
   };
 
@@ -693,61 +703,23 @@ export function AppShell() {
                           categories[categories.length - 1] ??
                           DEFAULT_CATEGORIES[6];
                         return (
-                          <div
+                          <SwipeableExpenseRow
                             key={item.id}
-                            className="group flex items-center justify-between gap-3 px-4 py-3.5 transition hover:bg-[var(--fl-surface-subtle)]/50"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingExpense(item);
-                                setAddExpenseOpen(true);
-                              }}
-                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                            >
-                              <span
-                                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-lg"
-                                style={{ backgroundColor: `${cat.color}18` }}
-                              >
-                                {cat.emoji}
-                              </span>
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-medium text-[var(--fl-text)]">
-                                  {item.note}
-                                </p>
-                                <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--fl-text-muted)]">
-                                  <span>{locale === "zh-TW" ? cat.nameZh : cat.nameEn}</span>
-                                  <span>·</span>
-                                  <span>{item.paidBy}</span>
-                                  {item.source === "ai" && (
-                                    <span className="inline-flex items-center gap-0.5 text-[var(--fl-accent)]">
-                                      <Sparkles className="h-3 w-3" /> AI
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </button>
-                            <div className="flex shrink-0 items-center gap-2">
-                              <div className="text-right">
-                                <p className="text-sm font-semibold">
-                                  -{formatMoney(item.baseAmount, activeLedger.baseCurrency, locale)}
-                                </p>
-                                {item.currency !== activeLedger.baseCurrency && (
-                                  <p className="text-[11px] text-[var(--fl-text-muted)]">
-                                    {formatMoney(item.amount, item.currency, locale)}
-                                  </p>
-                                )}
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteExpense(item.id)}
-                                aria-label={t.expense.delete}
-                                className="rounded-full p-1.5 text-[var(--fl-text-subtle)] opacity-60 transition hover:bg-[var(--fl-danger-soft)] hover:text-[var(--fl-danger)] hover:opacity-100"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
+                            item={item}
+                            category={cat}
+                            baseCurrency={activeLedger.baseCurrency}
+                            locale={locale}
+                            deleteLabel={t.expense.delete}
+                            isOpen={openSwipeId === item.id}
+                            onOpenChange={(open) =>
+                              setOpenSwipeId(open ? item.id : openSwipeId === item.id ? null : openSwipeId)
+                            }
+                            onEdit={(expense) => {
+                              setEditingExpense(expense);
+                              setAddExpenseOpen(true);
+                            }}
+                            onRequestDelete={(expense) => setPendingDeleteExpense(expense)}
+                          />
                         );
                       })}
                     </Card>
@@ -1087,6 +1059,51 @@ export function AppShell() {
         }}
         onSave={(p, editingId) => handleSaveExpense(p, "manual", editingId)}
       />
+
+      {/* Delete Expense Confirmation Modal */}
+      {pendingDeleteExpense && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]">
+          <div className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
+            <h2 className="text-base font-bold text-[var(--fl-text)]">
+              {t.expense.deleteConfirmTitle}
+            </h2>
+            <div className="mt-3 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm">
+              <p className="font-medium text-[var(--fl-text)]">
+                {pendingDeleteExpense.note}
+              </p>
+              <p className="mt-0.5 text-xs text-[var(--fl-text-muted)]">
+                {pendingDeleteExpense.expenseDate} ·{" "}
+                {formatMoney(
+                  pendingDeleteExpense.baseAmount,
+                  activeLedger.baseCurrency,
+                  locale
+                )}
+              </p>
+            </div>
+            <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
+              {t.expense.deleteConfirmDesc}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingExpense}
+                onClick={() => setPendingDeleteExpense(null)}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+              >
+                {t.ai.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={deletingExpense}
+                onClick={handleConfirmDeleteExpense}
+                className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98] disabled:opacity-50"
+              >
+                {deletingExpense ? "..." : t.expense.deleteConfirmAction}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Tab Navigation */}
       <nav className="pb-safe fixed right-0 bottom-0 left-0 z-40 mx-auto max-w-[460px] border-t border-[var(--fl-border)] bg-[var(--fl-surface)]/95 px-2 pt-2 backdrop-blur-md">
