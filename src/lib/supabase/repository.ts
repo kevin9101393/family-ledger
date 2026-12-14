@@ -7,6 +7,7 @@ import type {
   LedgerType,
   Locale,
   MemberProfile,
+  PaymentMethodItem,
 } from "@/types/ledger";
 import type { CurrencyCode } from "@/lib/currency";
 import { convertToBase } from "@/lib/currency";
@@ -18,6 +19,7 @@ export interface WorkspaceSnapshot {
     preferredLocale: Locale;
     defaultCurrency: CurrencyCode;
     excludedLedgerIds: string[];
+    paymentMethods: PaymentMethodItem[];
   };
   family: FamilyInfo | null;
   ledgers: Ledger[];
@@ -135,26 +137,45 @@ export async function fetchWorkspaceData(
       .order("created_at", { ascending: false })
       .limit(300);
 
-    expenses = (expenseRows ?? []).map((row) => ({
-      id: row.id,
-      ledgerId: row.ledger_id,
-      categoryId: row.category_id ?? categories[categories.length - 1]?.id ?? "other",
-      amount: Number(row.amount),
-      currency: row.currency,
-      exchangeRate: Number(row.exchange_rate),
-      baseAmount: Number(row.base_amount),
-      expenseDate: row.expense_date,
-      note: row.note || "",
-      paidBy: profileNameMap.get(row.paid_by) ?? "Member",
-      paidById: row.paid_by,
-      paymentMethod: row.payment_method ?? undefined,
-      source: row.source === "ai" ? "ai" : "manual",
-    }));
+    expenses = (expenseRows ?? []).map((row) => {
+      const hasTitle = typeof row.title === "string" && row.title.trim().length > 0;
+      return {
+        id: row.id,
+        ledgerId: row.ledger_id,
+        categoryId: row.category_id ?? categories[categories.length - 1]?.id ?? "other",
+        amount: Number(row.amount),
+        currency: row.currency,
+        exchangeRate: Number(row.exchange_rate),
+        baseAmount: Number(row.base_amount),
+        expenseDate: row.expense_date,
+        title: hasTitle ? row.title : row.note || "",
+        note: hasTitle ? row.note || "" : "",
+        location: typeof row.location === "string" ? row.location : "",
+        paymentMethod:
+          typeof row.payment_method === "string" && row.payment_method.trim()
+            ? row.payment_method
+            : "cash",
+        paidBy: profileNameMap.get(row.paid_by) ?? "Member",
+        paidById: row.paid_by,
+        source: row.source === "ai" ? "ai" : "manual",
+      };
+    });
   }
 
   const rawExcluded = profileRow?.excluded_ledger_ids;
   const excludedLedgerIds: string[] = Array.isArray(rawExcluded)
     ? rawExcluded.filter((v): v is string => typeof v === "string")
+    : [];
+
+  const rawMethods = profileRow?.payment_methods;
+  const paymentMethods: PaymentMethodItem[] = Array.isArray(rawMethods)
+    ? rawMethods.filter(
+        (m): m is PaymentMethodItem =>
+          typeof m === "object" &&
+          m !== null &&
+          typeof (m as PaymentMethodItem).id === "string" &&
+          typeof (m as PaymentMethodItem).name === "string"
+      )
     : [];
 
   return {
@@ -166,6 +187,7 @@ export async function fetchWorkspaceData(
       preferredLocale: profileRow?.preferred_locale === "en" ? "en" : "zh-TW",
       defaultCurrency: profileRow?.default_currency || "TWD",
       excludedLedgerIds,
+      paymentMethods,
     },
     family,
     ledgers,
@@ -289,7 +311,10 @@ export async function createExpenseRecord(
     currency: CurrencyCode;
     exchangeRate: number;
     expenseDate: string;
+    title: string;
     note: string;
+    location: string;
+    paymentMethod: string;
     source: "manual" | "ai";
   }
 ) {
@@ -306,7 +331,10 @@ export async function createExpenseRecord(
       exchange_rate: input.exchangeRate,
       base_amount: baseAmount,
       expense_date: input.expenseDate,
+      title: input.title,
       note: input.note,
+      location: input.location,
+      payment_method: input.paymentMethod || "cash",
       source: input.source,
     })
     .select("*")
@@ -326,7 +354,10 @@ export async function updateExpenseRecord(
     currency: CurrencyCode;
     exchangeRate: number;
     expenseDate: string;
+    title: string;
     note: string;
+    location: string;
+    paymentMethod: string;
   }
 ) {
   const baseAmount = convertToBase(input.amount, input.exchangeRate);
@@ -338,7 +369,10 @@ export async function updateExpenseRecord(
     exchange_rate: input.exchangeRate,
     base_amount: baseAmount,
     expense_date: input.expenseDate,
+    title: input.title,
     note: input.note,
+    location: input.location,
+    payment_method: input.paymentMethod || "cash",
   };
   if (input.ledgerId) {
     payload.ledger_id = input.ledgerId;
@@ -385,6 +419,18 @@ export async function updateProfileExcludedLedgers(
   const { error } = await supabase
     .from("profiles")
     .update({ excluded_ledger_ids: excludedLedgerIds })
+    .eq("id", userId);
+  if (error) throw error;
+}
+
+export async function updateProfilePaymentMethods(
+  supabase: SupabaseClient,
+  userId: string,
+  paymentMethods: PaymentMethodItem[]
+) {
+  const { error } = await supabase
+    .from("profiles")
+    .update({ payment_methods: paymentMethods })
     .eq("id", userId);
   if (error) throw error;
 }

@@ -2,6 +2,13 @@ import type { CurrencyCode } from "@/lib/currency";
 
 export type Locale = "zh-TW" | "en";
 export type LedgerType = "daily" | "travel";
+export type PaymentMethodType = "credit_card" | "ewallet" | "bank" | "other";
+
+export interface PaymentMethodItem {
+  id: string;
+  name: string;
+  type: PaymentMethodType;
+}
 
 export interface MemberProfile {
   id: string;
@@ -51,10 +58,12 @@ export interface Expense {
   exchangeRate: number;
   baseAmount: number;
   expenseDate: string; // YYYY-MM-DD
-  note: string;
+  title: string; // What was bought (花費內容)
+  note: string; // Optional extra note (備註)
+  location: string; // Where it happened (地點)
+  paymentMethod: string; // "cash" or custom card/method name
   paidBy: string; // Display name for UI
   paidById?: string; // User UUID in Supabase mode
-  paymentMethod?: string;
   source: "manual" | "ai";
 }
 
@@ -64,7 +73,10 @@ export interface ProposedExpense {
   amount: number;
   currency: CurrencyCode;
   exchangeRate: number;
+  title: string;
   note: string;
+  location: string;
+  paymentMethod: string;
   expenseDate: string;
   paidBy: string;
   paidById?: string;

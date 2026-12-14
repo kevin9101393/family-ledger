@@ -42,6 +42,7 @@ import {
   updateProfileDisplayName,
   updateProfileExcludedLedgers,
   updateProfileLocale,
+  updateProfilePaymentMethods,
 } from "@/lib/supabase/repository";
 import type {
   Category,
@@ -50,6 +51,8 @@ import type {
   Ledger,
   Locale,
   MemberProfile,
+  PaymentMethodItem,
+  PaymentMethodType,
   ProposedExpense,
 } from "@/types/ledger";
 import { Card } from "@/components/ui/card";
@@ -59,6 +62,7 @@ import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewL
 import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
 import { SwipeableExpenseRow } from "@/components/expenses/SwipeableExpenseRow";
 import { FamilyPanel } from "@/components/settings/FamilyPanel";
+import { PaymentMethodsPanel } from "@/components/settings/PaymentMethodsPanel";
 import { DonutChart } from "@/components/stats/DonutChart";
 import { cn } from "@/lib/utils";
 
@@ -66,6 +70,7 @@ type TabId = "expenses" | "ledgers" | "stats" | "settings";
 
 const CENTRAL_LEDGER_ID = "__all__";
 const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
+const PAYMENT_METHODS_STORAGE_KEY = "fl-payment-methods";
 
 const PREVIEW_FAMILY: FamilyInfo = {
   id: "preview-family",
@@ -96,6 +101,7 @@ export function AppShell() {
   const [ledgers, setLedgers] = useState<Ledger[]>(liveMode ? [] : INITIAL_LEDGERS);
   const [activeLedgerId, setActiveLedgerId] = useState<string>(CENTRAL_LEDGER_ID);
   const [excludedLedgerIds, setExcludedLedgerIds] = useState<string[]>([]);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>(liveMode ? [] : INITIAL_EXPENSES);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -130,6 +136,13 @@ export function AppShell() {
           setExcludedLedgerIds(parsed.filter((v): v is string => typeof v === "string"));
         }
       }
+      const savedMethods = window.localStorage.getItem(PAYMENT_METHODS_STORAGE_KEY);
+      if (savedMethods) {
+        const parsed = JSON.parse(savedMethods);
+        if (Array.isArray(parsed)) {
+          setPaymentMethods(parsed);
+        }
+      }
     } catch {
       // ignore localStorage read errors
     }
@@ -152,10 +165,15 @@ export function AppShell() {
     setLedgers(snapshot.ledgers);
     setExpenses(snapshot.expenses);
     setExcludedLedgerIds(snapshot.profile.excludedLedgerIds);
+    setPaymentMethods(snapshot.profile.paymentMethods);
     try {
       window.localStorage.setItem(
         EXCLUDED_STORAGE_KEY,
         JSON.stringify(snapshot.profile.excludedLedgerIds)
+      );
+      window.localStorage.setItem(
+        PAYMENT_METHODS_STORAGE_KEY,
+        JSON.stringify(snapshot.profile.paymentMethods)
       );
     } catch {
       // ignore
@@ -512,7 +530,10 @@ export function AppShell() {
                 exchangeRate: proposal.exchangeRate,
                 baseAmount: computedBase,
                 expenseDate: proposal.expenseDate,
+                title: proposal.title,
                 note: proposal.note,
+                location: proposal.location,
+                paymentMethod: proposal.paymentMethod || "cash",
                 paidBy: proposal.paidBy,
                 paidById: proposal.paidById,
               }
@@ -533,7 +554,10 @@ export function AppShell() {
             currency: proposal.currency,
             exchangeRate: proposal.exchangeRate,
             expenseDate: proposal.expenseDate,
+            title: proposal.title,
             note: proposal.note,
+            location: proposal.location,
+            paymentMethod: proposal.paymentMethod || "cash",
           })
             .catch(() => {
               if (previous) {
@@ -561,7 +585,10 @@ export function AppShell() {
       exchangeRate: proposal.exchangeRate,
       baseAmount: computedBase,
       expenseDate: proposal.expenseDate,
+      title: proposal.title,
       note: proposal.note,
+      location: proposal.location,
+      paymentMethod: proposal.paymentMethod || "cash",
       paidBy: proposal.paidBy,
       paidById: proposal.paidById,
       source,
@@ -601,7 +628,10 @@ export function AppShell() {
           currency: proposal.currency,
           exchangeRate: proposal.exchangeRate,
           expenseDate: proposal.expenseDate,
+          title: proposal.title,
           note: proposal.note,
+          location: proposal.location,
+          paymentMethod: proposal.paymentMethod || "cash",
           source,
         })
           .then((created) => {
@@ -713,6 +743,36 @@ export function AppShell() {
     } finally {
       setSavingName(false);
     }
+  };
+
+  const persistPaymentMethods = (next: PaymentMethodItem[]) => {
+    setPaymentMethods(next);
+    try {
+      window.localStorage.setItem(PAYMENT_METHODS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    if (liveMode && userId) {
+      const supabase = createClient();
+      if (supabase) {
+        updateProfilePaymentMethods(supabase, userId, next).catch(() => {
+          // Graceful localStorage fallback if SQL migration 0004 hasn't been run yet
+        });
+      }
+    }
+  };
+
+  const handleAddPaymentMethod = (name: string, type: PaymentMethodType) => {
+    const item: PaymentMethodItem = {
+      id: `pm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      type,
+    };
+    persistPaymentMethods([...paymentMethods, item]);
+  };
+
+  const handleRemovePaymentMethod = (id: string) => {
+    persistPaymentMethods(paymentMethods.filter((m) => m.id !== id));
   };
 
   const handleLanguageChange = async (next: Locale) => {
@@ -1002,6 +1062,7 @@ export function AppShell() {
                             item={item}
                             category={cat}
                             sourceLedger={isCentral ? ledgerById.get(item.ledgerId) : undefined}
+                            paymentMethods={paymentMethods}
                             baseCurrency={activeLedger.baseCurrency}
                             locale={locale}
                             deleteLabel={t.expense.delete}
@@ -1286,6 +1347,13 @@ export function AppShell() {
               )}
             </Card>
 
+            {/* Payment Methods & Credit Cards Panel */}
+            <PaymentMethodsPanel
+              methods={paymentMethods}
+              onAdd={handleAddPaymentMethod}
+              onRemove={handleRemovePaymentMethod}
+            />
+
             {/* Family Group Pairing Panel */}
             <FamilyPanel
               family={family}
@@ -1351,6 +1419,7 @@ export function AppShell() {
               isCentral={isCentral}
               allLedgers={ledgers}
               includedLedgerIds={includedLedgerIds}
+              paymentMethods={paymentMethods}
               categories={categories}
               payers={payers}
               currentUserId={userId}
@@ -1380,6 +1449,7 @@ export function AppShell() {
         requireLedgerSelection={isCentral}
         categories={categories}
         payers={payers}
+        paymentMethods={paymentMethods}
         currentUserId={userId}
         editingExpense={editingExpense}
         onClose={() => {
@@ -1398,7 +1468,7 @@ export function AppShell() {
             </h2>
             <div className="mt-3 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm">
               <p className="font-medium text-[var(--fl-text)]">
-                {pendingDeleteExpense.note}
+                {pendingDeleteExpense.title}
               </p>
               <p className="mt-0.5 text-xs text-[var(--fl-text-muted)]">
                 {pendingDeleteExpense.expenseDate} ·{" "}

@@ -3,7 +3,14 @@ import { GoogleGenAI, Type, type FunctionDeclaration, type Part } from "@google/
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getRatesToBase } from "@/lib/rates";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
-import type { Category, Ledger, Locale, MemberProfile, ProposedExpense } from "@/types/ledger";
+import type {
+  Category,
+  Ledger,
+  Locale,
+  MemberProfile,
+  PaymentMethodItem,
+  ProposedExpense,
+} from "@/types/ledger";
 
 interface ChatRequestPayload {
   message?: string;
@@ -12,6 +19,7 @@ interface ChatRequestPayload {
   isCentral?: boolean;
   allLedgers?: Ledger[];
   includedLedgerIds?: string[];
+  paymentMethods?: PaymentMethodItem[];
   categories: Category[];
   payers: MemberProfile[];
   currentUserId?: string;
@@ -90,9 +98,23 @@ const functionDeclarations: FunctionDeclaration[] = [
                 description:
                   "Best matching category slug from the provided category list (e.g. food, coffee, groceries, transport, shopping, hotel, tickets, bills, health, other).",
               },
+              title: {
+                type: Type.STRING,
+                description: "Short clean expense item name / what was bought (e.g. '中餐便當', '拉麵', '油漆工程').",
+              },
+              location: {
+                type: Type.STRING,
+                description: "Where the expense happened if mentioned (e.g. '全聯', '7-11', '新宿'). Empty string if not mentioned.",
+              },
+              payment_method: {
+                type: Type.STRING,
+                description:
+                  "Payment method or credit card used if mentioned (match from user's configured payment methods, or 'cash' if cash or unspecified).",
+              },
               note: {
                 type: Type.STRING,
-                description: "Short clean description of this specific item (in the user's language).",
+                description:
+                  "Optional extra remarks or details ONLY if the user mentioned additional context beyond the item name and location. Leave empty string otherwise.",
               },
               expense_date: {
                 type: Type.STRING,
@@ -109,7 +131,7 @@ const functionDeclarations: FunctionDeclaration[] = [
                   "When in the Centralized All Ledgers view (or when the user explicitly names a ledger), pick the best matching ledger name from the user's available ledgers.",
               },
             },
-            required: ["amount", "category_slug", "note", "expense_date"],
+            required: ["amount", "category_slug", "title", "expense_date"],
           },
         },
       },
@@ -143,6 +165,14 @@ const functionDeclarations: FunctionDeclaration[] = [
           type: Type.STRING,
           description: "Optional specific ledger name filter when querying from All Ledgers view.",
         },
+        payment_method: {
+          type: Type.STRING,
+          description: "Optional payment method or credit card filter (e.g. 'cash' or card name).",
+        },
+        location: {
+          type: Type.STRING,
+          description: "Optional location substring filter (e.g. '全聯', 'Costco').",
+        },
       },
     },
   },
@@ -162,6 +192,21 @@ function matchLedgerByName(name: string | undefined, ledgers: Ledger[]): Ledger 
   );
 }
 
+function matchPaymentMethod(
+  raw: string | undefined,
+  paymentMethods: PaymentMethodItem[]
+): string {
+  const q = (raw ?? "").trim();
+  if (!q || /^cash$|現金/i.test(q)) return "cash";
+  const lower = q.toLowerCase();
+  const exact = paymentMethods.find((m) => m.name.toLowerCase() === lower);
+  if (exact) return exact.name;
+  const partial = paymentMethods.find(
+    (m) => m.name.toLowerCase().includes(lower) || lower.includes(m.name.toLowerCase())
+  );
+  return partial ? partial.name : q;
+}
+
 function buildProposalFromRaw(
   raw: Record<string, unknown>,
   ctx: {
@@ -169,12 +214,13 @@ function buildProposalFromRaw(
     isCentral: boolean;
     allLedgers: Ledger[];
     includedLedgerIds: string[];
+    paymentMethods: PaymentMethodItem[];
     categories: Category[];
     payers: MemberProfile[];
     authUserId?: string;
     ratesToBase: Record<string, number>;
     today: string;
-    fallbackNote: string;
+    fallbackTitle: string;
   }
 ): ProposedExpense {
   const targetName =
@@ -224,16 +270,22 @@ function buildProposalFromRaw(
     }
   }
 
+  const rawTitle = typeof raw.title === "string" ? raw.title.trim() : "";
+  const rawNote = typeof raw.note === "string" ? raw.note.trim() : "";
+  const rawLocation = typeof raw.location === "string" ? raw.location.trim() : "";
+  const rawPayment =
+    typeof raw.payment_method === "string" ? raw.payment_method.trim() : "";
+
   return {
     ledgerId: chosenLedger.id,
     categoryId: matchedCategory?.id ?? "other",
     amount,
     currency,
     exchangeRate,
-    note:
-      typeof raw.note === "string" && raw.note.trim()
-        ? raw.note.trim()
-        : ctx.fallbackNote,
+    title: rawTitle || rawNote || ctx.fallbackTitle,
+    note: rawTitle ? rawNote : "",
+    location: rawLocation,
+    paymentMethod: matchPaymentMethod(rawPayment, ctx.paymentMethods),
     expenseDate:
       typeof raw.expense_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.expense_date)
         ? raw.expense_date
@@ -327,6 +379,7 @@ export async function POST(request: Request) {
   const allLedgers = body.allLedgers?.length ? body.allLedgers : [activeLedger];
   const includedLedgerIds =
     body.includedLedgerIds ?? allLedgers.map((l) => l.id);
+  const paymentMethods = body.paymentMethods ?? [];
   const categories = body.categories ?? [];
   const payers = body.payers ?? [];
 
@@ -334,6 +387,10 @@ export async function POST(request: Request) {
     .map((c) => `- ${c.slug || c.id}: ${c.nameZh} / ${c.nameEn}`)
     .join("\n");
   const payerListText = payers.map((p) => `- ${p.displayName}`).join("\n");
+  const paymentListText = [
+    "- cash (現金 / default)",
+    ...paymentMethods.map((m) => `- ${m.name} (${m.type})`),
+  ].join("\n");
   const ledgerListText = allLedgers
     .map(
       (l) =>
@@ -354,12 +411,14 @@ Available ledgers:
 ${ledgerListText}
 Available categories:
 ${categoryListText}
+Available payment methods:
+${paymentListText}
 Family members:
 ${payerListText}
 
 Rules:
-1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Never merge separate items into one total.
-2. If the user asks about spending totals, categories, ledgers, or who paid, ALWAYS call the query_expenses tool.
+1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Put the item name in "title", store/place in "location" if mentioned, matched card/method in "payment_method" (default "cash"), and ONLY extra remarks in "note". Never merge separate items into one total.
+2. If the user asks about spending totals, categories, ledgers, payment methods, locations, or who paid, ALWAYS call the query_expenses tool.
 3. If an audio clip is silent, unclear, or contains no expense/question, politely ask the user to repeat it.
 4. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep answers concise (1-3 sentences).`;
 
@@ -416,12 +475,13 @@ Rules:
             isCentral,
             allLedgers,
             includedLedgerIds,
+            paymentMethods,
             categories,
             payers,
             authUserId,
             ratesToBase: ratesData.ratesToBase,
             today,
-            fallbackNote: message || (locale === "zh-TW" ? "語音消費紀錄" : "Voice expense"),
+            fallbackTitle: message || (locale === "zh-TW" ? "語音消費紀錄" : "Voice expense"),
           })
         )
         .filter((p) => p.amount > 0);
@@ -449,6 +509,10 @@ Rules:
         typeof args.paid_by_name === "string" ? args.paid_by_name.trim() : undefined;
       const ledgerNameFilter =
         typeof args.ledger_name === "string" ? args.ledger_name.trim() : undefined;
+      const paymentFilter =
+        typeof args.payment_method === "string" ? args.payment_method.trim() : undefined;
+      const locationFilter =
+        typeof args.location === "string" ? args.location.trim() : undefined;
 
       if (!supabase) {
         return NextResponse.json({ configured: true, fallback: true });
@@ -470,7 +534,10 @@ Rules:
         currency: string;
         base_amount: number;
         expense_date: string;
+        title?: string;
         note: string;
+        location?: string;
+        payment_method?: string | null;
         category_id: string | null;
         paid_by: string;
       }[] = [];
@@ -478,7 +545,9 @@ Rules:
       if (targetLedgerIds.length > 0) {
         let query = supabase
           .from("expenses")
-          .select("ledger_id, amount, currency, base_amount, expense_date, note, category_id, paid_by")
+          .select(
+            "ledger_id, amount, currency, base_amount, expense_date, title, note, location, payment_method, category_id, paid_by"
+          )
           .in("ledger_id", targetLedgerIds);
 
         if (dateFrom) query = query.gte("expense_date", dateFrom);
@@ -496,6 +565,15 @@ Rules:
           if (directPayer) query = query.eq("paid_by", directPayer.id);
         }
 
+        if (paymentFilter) {
+          const matchedPm = matchPaymentMethod(paymentFilter, paymentMethods);
+          query = query.ilike("payment_method", `%${matchedPm}%`);
+        }
+
+        if (locationFilter) {
+          query = query.ilike("location", `%${locationFilter}%`);
+        }
+
         const { data: rows, error } = await query
           .order("expense_date", { ascending: false })
           .limit(800);
@@ -510,6 +588,7 @@ Rules:
       const catMap = new Map<string, number>();
       const payerMap = new Map<string, number>();
       const ledgerMap = new Map<string, number>();
+      const paymentMap = new Map<string, number>();
       for (const r of list) {
         const catObj = categories.find((c) => c.id === r.category_id);
         const catLabel = catObj ? (locale === "zh-TW" ? catObj.nameZh : catObj.nameEn) : "Other";
@@ -522,6 +601,15 @@ Rules:
         const lObj = allLedgers.find((l) => l.id === r.ledger_id);
         const lLabel = lObj ? (locale === "zh-TW" ? lObj.nameZh : lObj.nameEn) : "Ledger";
         ledgerMap.set(lLabel, (ledgerMap.get(lLabel) ?? 0) + Number(r.base_amount || 0));
+
+        const pmRaw = r.payment_method || "cash";
+        const pmLabel =
+          pmRaw.toLowerCase() === "cash"
+            ? locale === "zh-TW"
+              ? "現金"
+              : "Cash"
+            : pmRaw;
+        paymentMap.set(pmLabel, (paymentMap.get(pmLabel) ?? 0) + Number(r.base_amount || 0));
       }
 
       const toolResult = {
@@ -536,8 +624,17 @@ Rules:
         formatted_total: formatMoney(totalBase, activeLedger.baseCurrency, locale),
         by_ledger: Object.fromEntries(ledgerMap),
         by_category: Object.fromEntries(catMap),
+        by_payment_method: Object.fromEntries(paymentMap),
         by_payer: Object.fromEntries(payerMap),
-        filters_applied: { dateFrom, dateTo, categorySlug, paidByName, ledgerNameFilter },
+        filters_applied: {
+          dateFrom,
+          dateTo,
+          categorySlug,
+          paidByName,
+          ledgerNameFilter,
+          paymentFilter,
+          locationFilter,
+        },
       };
 
       const secondTurn = await ai.models.generateContent({

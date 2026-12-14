@@ -1,9 +1,19 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Sparkles, Trash2 } from "lucide-react";
+import { MapPin, Sparkles, Trash2 } from "lucide-react";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
-import type { Category, Expense, Ledger, Locale } from "@/types/ledger";
+import {
+  formatPaymentMethodLabel,
+  getPaymentMethodEmoji,
+} from "@/lib/payment-methods";
+import type {
+  Category,
+  Expense,
+  Ledger,
+  Locale,
+  PaymentMethodItem,
+} from "@/types/ledger";
 
 const ACTION_WIDTH = 84;
 const OPEN_THRESHOLD = 40;
@@ -12,6 +22,7 @@ interface SwipeableExpenseRowProps {
   item: Expense;
   category: Category;
   sourceLedger?: Ledger;
+  paymentMethods: PaymentMethodItem[];
   baseCurrency: CurrencyCode;
   locale: Locale;
   deleteLabel: string;
@@ -25,6 +36,7 @@ export function SwipeableExpenseRow({
   item,
   category,
   sourceLedger,
+  paymentMethods,
   baseCurrency,
   locale,
   deleteLabel,
@@ -75,7 +87,6 @@ export function SwipeableExpenseRow({
     if (lockRef.current !== "horizontal") return;
 
     const raw = startOffsetRef.current + dx;
-    // Clamp between slight overscroll left and 0 right
     const clamped = Math.min(0, Math.max(-ACTION_WIDTH - 16, raw));
     setOffsetX(clamped);
   };
@@ -104,6 +115,9 @@ export function SwipeableExpenseRow({
     }
     onEdit(item);
   };
+
+  const paymentEmoji = getPaymentMethodEmoji(item.paymentMethod, paymentMethods);
+  const paymentLabel = formatPaymentMethodLabel(item.paymentMethod, locale);
 
   return (
     <div className="relative overflow-hidden select-none">
@@ -154,7 +168,7 @@ export function SwipeableExpenseRow({
           </span>
           <div className="min-w-0">
             <p className="truncate text-sm font-medium text-[var(--fl-text)]">
-              {item.note}
+              {item.title}
             </p>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--fl-text-muted)]">
               {sourceLedger && (
@@ -168,6 +182,19 @@ export function SwipeableExpenseRow({
               )}
               <span>{locale === "zh-TW" ? category.nameZh : category.nameEn}</span>
               <span>·</span>
+              <span>
+                {paymentEmoji} {paymentLabel}
+              </span>
+              {item.location && (
+                <>
+                  <span>·</span>
+                  <span className="inline-flex items-center gap-0.5">
+                    <MapPin className="h-3 w-3 shrink-0" />
+                    {item.location}
+                  </span>
+                </>
+              )}
+              <span>·</span>
               <span>{item.paidBy}</span>
               {item.source === "ai" && (
                 <span className="inline-flex items-center gap-0.5 text-[var(--fl-accent)]">
@@ -175,6 +202,11 @@ export function SwipeableExpenseRow({
                 </span>
               )}
             </div>
+            {item.note && (
+              <p className="mt-0.5 truncate text-[11px] text-[var(--fl-text-subtle)]">
+                {item.note}
+              </p>
+            )}
           </div>
         </div>
 

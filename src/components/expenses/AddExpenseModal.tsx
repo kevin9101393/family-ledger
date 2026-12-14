@@ -4,12 +4,17 @@ import React, { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
+import {
+  DEFAULT_PAYMENT_METHOD,
+  getPaymentMethodEmoji,
+} from "@/lib/payment-methods";
 import { FALLBACK_RATES_TO_TWD } from "@/lib/rates";
 import type {
   Category,
   Expense,
   Ledger,
   MemberProfile,
+  PaymentMethodItem,
   ProposedExpense,
 } from "@/types/ledger";
 import { cn } from "@/lib/utils";
@@ -23,6 +28,7 @@ interface AddExpenseModalProps {
   requireLedgerSelection?: boolean;
   categories: Category[];
   payers: MemberProfile[];
+  paymentMethods: PaymentMethodItem[];
   currentUserId?: string;
   editingExpense?: Expense | null;
   onClose: () => void;
@@ -36,6 +42,7 @@ export function AddExpenseModal({
   requireLedgerSelection = false,
   categories,
   payers,
+  paymentMethods,
   currentUserId,
   editingExpense,
   onClose,
@@ -51,6 +58,9 @@ export function AddExpenseModal({
   const [rate, setRate] = useState<string>("1");
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "food");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [title, setTitle] = useState("");
+  const [location, setLocation] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<string>(DEFAULT_PAYMENT_METHOD);
   const [note, setNote] = useState("");
   const [paidById, setPaidById] = useState(currentUserId ?? payers[0]?.id ?? "kevin");
   const [saving, setSaving] = useState(false);
@@ -93,7 +103,10 @@ export function AddExpenseModal({
       setRate(String(editingExpense.exchangeRate));
       setCategoryId(editingExpense.categoryId);
       setDate(editingExpense.expenseDate);
-      setNote(editingExpense.note);
+      setTitle(editingExpense.title);
+      setLocation(editingExpense.location || "");
+      setPaymentMethod(editingExpense.paymentMethod || DEFAULT_PAYMENT_METHOD);
+      setNote(editingExpense.note || "");
       const matchedPayer =
         payers.find((p) => p.id === editingExpense.paidById || p.displayName === editingExpense.paidBy) ??
         payers[0];
@@ -111,6 +124,9 @@ export function AddExpenseModal({
         setCategoryId(categories[0].id);
       }
       setDate(new Date().toISOString().slice(0, 10));
+      setTitle("");
+      setLocation("");
+      setPaymentMethod(DEFAULT_PAYMENT_METHOD);
       setNote("");
       if (currentUserId) {
         setPaidById(currentUserId);
@@ -124,6 +140,10 @@ export function AddExpenseModal({
   const numericAmount = parseFloat(amount) || 0;
   const numericRate = parseFloat(rate) || 1;
   const basePreview = convertToBase(numericAmount, numericRate);
+
+  const hasCustomOrLegacyMethod =
+    paymentMethod !== DEFAULT_PAYMENT_METHOD &&
+    !paymentMethods.some((m) => m.name === paymentMethod);
 
   const handleLedgerSelect = (nextLedgerId: string) => {
     setSelectedLedgerId(nextLedgerId);
@@ -150,7 +170,9 @@ export function AddExpenseModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetLedgerId = requireLedgerSelection ? selectedLedgerId : (selectedLedgerId || activeLedger.id);
+    const targetLedgerId = requireLedgerSelection
+      ? selectedLedgerId
+      : selectedLedgerId || activeLedger.id;
     if (!targetLedgerId || numericAmount <= 0) return;
 
     setSaving(true);
@@ -163,7 +185,10 @@ export function AddExpenseModal({
           amount: numericAmount,
           currency,
           exchangeRate: currency === effectiveLedger.baseCurrency ? 1 : numericRate,
-          note: note.trim() || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
+          title: title.trim() || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
+          note: note.trim(),
+          location: location.trim(),
+          paymentMethod: paymentMethod || DEFAULT_PAYMENT_METHOD,
           expenseDate: date,
           paidBy: payer?.displayName ?? "Me",
           paidById: payer?.id,
@@ -178,7 +203,7 @@ export function AddExpenseModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:items-center">
-      <div className="max-h-[90dvh] w-full max-w-[440px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
+      <div className="max-h-[92dvh] w-full max-w-[440px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-bold">
             {editingExpense
@@ -196,7 +221,7 @@ export function AddExpenseModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           {/* Required Target Ledger Selector (in Central Ledger or Edit Mode) */}
           {(requireLedgerSelection || Boolean(editingExpense)) && (
             <label className="block space-y-1">
@@ -221,6 +246,7 @@ export function AddExpenseModal({
             </label>
           )}
 
+          {/* Amount + Currency */}
           <div className="grid grid-cols-3 gap-2.5">
             <label className="col-span-2 block space-y-1">
               <span className="text-xs font-medium text-[var(--fl-text-muted)]">
@@ -282,6 +308,21 @@ export function AddExpenseModal({
             </div>
           )}
 
+          {/* Expense Content / Item Name */}
+          <label className="block space-y-1">
+            <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+              {t.expense.title}
+            </span>
+            <input
+              type="text"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={t.expense.titlePlaceholder}
+              className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3.5 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
+            />
+          </label>
+
           {/* Category Grid */}
           <div className="space-y-1.5">
             <span className="text-xs font-medium text-[var(--fl-text-muted)]">
@@ -309,6 +350,44 @@ export function AddExpenseModal({
             </div>
           </div>
 
+          {/* Payment Method + Where */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+                {t.expense.paymentMethod}
+              </span>
+              <select
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+                className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
+              >
+                <option value={DEFAULT_PAYMENT_METHOD}>💵 {t.expense.cash}</option>
+                {paymentMethods.map((m) => (
+                  <option key={m.id} value={m.name}>
+                    {getPaymentMethodEmoji(m.name, paymentMethods)} {m.name}
+                  </option>
+                ))}
+                {hasCustomOrLegacyMethod && (
+                  <option value={paymentMethod}>💳 {paymentMethod}</option>
+                )}
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+                {t.expense.location}
+              </span>
+              <input
+                type="text"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                placeholder={t.expense.locationPlaceholder}
+                className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
+              />
+            </label>
+          </div>
+
+          {/* Date + Paid By */}
           <div className="grid grid-cols-2 gap-2.5">
             <label className="block space-y-1">
               <span className="text-xs font-medium text-[var(--fl-text-muted)]">
@@ -340,6 +419,7 @@ export function AddExpenseModal({
             </label>
           </div>
 
+          {/* Optional Extra Note */}
           <label className="block space-y-1">
             <span className="text-xs font-medium text-[var(--fl-text-muted)]">
               {t.expense.note}

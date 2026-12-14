@@ -4,8 +4,19 @@ import React, { useEffect, useRef, useState } from "react";
 import { Sparkles, Send, Check, X, HelpCircle, Loader2, Mic, Square } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
+import {
+  DEFAULT_PAYMENT_METHOD,
+  getPaymentMethodEmoji,
+} from "@/lib/payment-methods";
 import { FALLBACK_RATES_TO_TWD } from "@/lib/rates";
-import type { Category, Expense, Ledger, MemberProfile, ProposedExpense } from "@/types/ledger";
+import type {
+  Category,
+  Expense,
+  Ledger,
+  MemberProfile,
+  PaymentMethodItem,
+  ProposedExpense,
+} from "@/types/ledger";
 import { Card } from "@/components/ui/card";
 
 interface AiQuickBarProps {
@@ -13,6 +24,7 @@ interface AiQuickBarProps {
   isCentral?: boolean;
   allLedgers: Ledger[];
   includedLedgerIds: string[];
+  paymentMethods: PaymentMethodItem[];
   categories: Category[];
   payers: MemberProfile[];
   currentUserId?: string;
@@ -133,7 +145,10 @@ function parseFallbackPrompt(
         currency,
         exchangeRate:
           currency === activeLedger.baseCurrency ? 1 : (FALLBACK_RATES_TO_TWD[currency] ?? 1),
-        note: cleanedNote || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
+        title: cleanedNote || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
+        note: "",
+        location: "",
+        paymentMethod: DEFAULT_PAYMENT_METHOD,
         expenseDate: new Date().toISOString().slice(0, 10),
         paidBy: chosenPayer.displayName,
         paidById: chosenPayer.id,
@@ -147,6 +162,7 @@ export function AiQuickBar({
   isCentral = false,
   allLedgers,
   includedLedgerIds,
+  paymentMethods,
   categories,
   payers,
   currentUserId,
@@ -287,6 +303,7 @@ export function AiQuickBar({
           isCentral,
           allLedgers,
           includedLedgerIds,
+          paymentMethods,
           categories,
           payers,
           currentUserId,
@@ -439,6 +456,7 @@ export function AiQuickBar({
           isCentral,
           allLedgers,
           includedLedgerIds,
+          paymentMethods,
           categories,
           payers,
           currentUserId,
@@ -559,12 +577,12 @@ export function AiQuickBar({
 
             <label className="col-span-2 flex flex-col gap-1">
               <span className="text-xs text-[var(--fl-text-muted)]">
-                {locale === "zh-TW" ? "品項 / 備註" : "Note"}
+                {t.expense.title}
               </span>
               <input
                 type="text"
-                value={currentProposal.note}
-                onChange={(e) => updateCurrentProposal({ note: e.target.value })}
+                value={currentProposal.title}
+                onChange={(e) => updateCurrentProposal({ title: e.target.value })}
                 className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
               />
             </label>
@@ -602,6 +620,44 @@ export function AiQuickBar({
             </label>
 
             <label className="flex flex-col gap-1">
+              <span className="text-xs text-[var(--fl-text-muted)]">
+                {t.expense.paymentMethod}
+              </span>
+              <select
+                value={currentProposal.paymentMethod || DEFAULT_PAYMENT_METHOD}
+                onChange={(e) => updateCurrentProposal({ paymentMethod: e.target.value })}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-xs outline-none focus:border-[var(--fl-accent)]"
+              >
+                <option value={DEFAULT_PAYMENT_METHOD}>💵 {t.expense.cash}</option>
+                {paymentMethods.map((m) => (
+                  <option key={m.id} value={m.name}>
+                    {getPaymentMethodEmoji(m.name, paymentMethods)} {m.name}
+                  </option>
+                ))}
+                {currentProposal.paymentMethod &&
+                  currentProposal.paymentMethod !== DEFAULT_PAYMENT_METHOD &&
+                  !paymentMethods.some((m) => m.name === currentProposal.paymentMethod) && (
+                    <option value={currentProposal.paymentMethod}>
+                      💳 {currentProposal.paymentMethod}
+                    </option>
+                  )}
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-[var(--fl-text-muted)]">
+                {t.expense.location}
+              </span>
+              <input
+                type="text"
+                value={currentProposal.location}
+                onChange={(e) => updateCurrentProposal({ location: e.target.value })}
+                placeholder={t.expense.locationPlaceholder}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-xs outline-none focus:border-[var(--fl-accent)]"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
               <span className="text-xs text-[var(--fl-text-muted)]">{t.expense.date}</span>
               <input
                 type="date"
@@ -632,6 +688,17 @@ export function AiQuickBar({
                   </option>
                 ))}
               </select>
+            </label>
+
+            <label className="col-span-2 flex flex-col gap-1">
+              <span className="text-xs text-[var(--fl-text-muted)]">{t.expense.note}</span>
+              <input
+                type="text"
+                value={currentProposal.note}
+                onChange={(e) => updateCurrentProposal({ note: e.target.value })}
+                placeholder={t.expense.notePlaceholder}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-1.5 text-xs outline-none focus:border-[var(--fl-accent)]"
+              />
             </label>
           </div>
 
