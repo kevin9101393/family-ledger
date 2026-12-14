@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { MapPin, Sparkles, Trash2 } from "lucide-react";
+import { MapPin, Trash2 } from "lucide-react";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
   formatPaymentMethodLabel,
@@ -196,11 +196,6 @@ export function SwipeableExpenseRow({
               )}
               <span>·</span>
               <span>{item.paidBy}</span>
-              {item.source === "ai" && (
-                <span className="inline-flex items-center gap-0.5 text-[var(--fl-accent)]">
-                  <Sparkles className="h-3 w-3" /> AI
-                </span>
-              )}
             </div>
             {item.note && (
               <p className="mt-0.5 truncate text-[11px] text-[var(--fl-text-subtle)]">
