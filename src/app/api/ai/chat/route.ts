@@ -98,7 +98,7 @@ const functionDeclarations: FunctionDeclaration[] = [
               paid_by_name: {
                 type: Type.STRING,
                 description:
-                  "Name of the family member who paid if mentioned (e.g. 'Wife', 'Kevin', '老婆'). Leave empty to default to the current user.",
+                  "Name of the family member who paid if mentioned (e.g. a spouse or family member name). Leave empty to default to the current user.",
               },
             },
             required: ["amount", "category_slug", "note", "expense_date"],
@@ -176,7 +176,7 @@ function buildProposalFromRaw(
     );
     if (directMatch) {
       chosenPayer = directMatch;
-    } else if (/老婆|太太|wife|partner/i.test(rawPayer)) {
+    } else if (/老婆|太太|老公|先生|wife|husband|partner/i.test(rawPayer)) {
       const other = ctx.payers.find((p) => p.id !== defaultPayer.id);
       if (other) chosenPayer = other;
     }

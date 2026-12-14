@@ -120,7 +120,7 @@ export default function LoginPage() {
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Kevin"
+                placeholder={t.auth.displayNamePlaceholder}
                 className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3.5 py-2.5 text-sm outline-none focus:border-[var(--fl-accent)]"
               />
             </label>

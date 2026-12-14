@@ -37,6 +37,7 @@ import {
   joinFamilyByCode,
   updateExpenseRecord,
   updateLedgerSharing,
+  updateProfileDisplayName,
   updateProfileLocale,
 } from "@/lib/supabase/repository";
 import type {
@@ -79,6 +80,11 @@ export function AppShell() {
   const [loading, setLoading] = useState(liveMode);
   const [userId, setUserId] = useState<string | undefined>(liveMode ? undefined : "kevin");
   const [userEmail, setUserEmail] = useState<string>(liveMode ? "" : "preview@local");
+  const [displayName, setDisplayName] = useState<string>(liveMode ? "" : "Member");
+  const [displayNameDraft, setDisplayNameDraft] = useState<string>(liveMode ? "" : "Member");
+  const [savingName, setSavingName] = useState(false);
+  const [nameSavedToast, setNameSavedToast] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [family, setFamily] = useState<FamilyInfo | null>(liveMode ? null : PREVIEW_FAMILY);
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [ledgers, setLedgers] = useState<Ledger[]>(liveMode ? [] : INITIAL_LEDGERS);
@@ -103,6 +109,8 @@ export function AppShell() {
     }
     setUserId(snapshot.userId);
     setUserEmail(snapshot.userEmail);
+    setDisplayName(snapshot.profile.displayName);
+    setDisplayNameDraft(snapshot.profile.displayName);
     setFamily(snapshot.family);
     if (snapshot.categories.length > 0) setCategories(snapshot.categories);
     setLedgers(snapshot.ledgers);
@@ -414,6 +422,41 @@ export function AppShell() {
         { id: "wife", displayName: "Wife", role: "member" },
       ],
     });
+  };
+
+  const handleSaveDisplayName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = displayNameDraft.trim();
+    if (!trimmed || trimmed === displayName) return;
+    setNameError(null);
+    setSavingName(true);
+    try {
+      if (liveMode && userId) {
+        const supabase = createClient();
+        if (supabase) {
+          await updateProfileDisplayName(supabase, userId, trimmed);
+          await loadLiveWorkspace();
+        }
+      } else {
+        setDisplayName(trimmed);
+        setFamily((prev) =>
+          prev
+            ? {
+                ...prev,
+                members: prev.members.map((m) =>
+                  m.id === userId ? { ...m, displayName: trimmed } : m
+                ),
+              }
+            : prev
+        );
+      }
+      setNameSavedToast(true);
+      window.setTimeout(() => setNameSavedToast(false), 2000);
+    } catch (err) {
+      setNameError(err instanceof Error ? err.message : "Failed to update display name");
+    } finally {
+      setSavingName(false);
+    }
   };
 
   const handleLanguageChange = async (next: Locale) => {
@@ -832,6 +875,51 @@ export function AppShell() {
                   {liveMode ? t.settings.modeLive : t.settings.modePreview}
                 </Badge>
               </div>
+
+              <form
+                onSubmit={handleSaveDisplayName}
+                className="space-y-1.5 border-t border-[var(--fl-border)] pt-3"
+              >
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="settings-display-name"
+                    className="text-xs font-medium text-[var(--fl-text-muted)]"
+                  >
+                    {t.settings.displayName}
+                  </label>
+                  {nameSavedToast && (
+                    <span className="text-xs font-semibold text-[var(--fl-success)]">
+                      ✓ {t.settings.nameSaved}
+                    </span>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    id="settings-display-name"
+                    type="text"
+                    required
+                    value={displayNameDraft}
+                    onChange={(e) => setDisplayNameDraft(e.target.value)}
+                    placeholder={t.auth.displayNamePlaceholder}
+                    className="flex-1 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      savingName ||
+                      !displayNameDraft.trim() ||
+                      displayNameDraft.trim() === displayName
+                    }
+                    className="shrink-0 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] disabled:opacity-40"
+                  >
+                    {savingName ? "..." : t.settings.saveName}
+                  </button>
+                </div>
+                {nameError && (
+                  <p className="text-xs font-medium text-[var(--fl-danger)]">{nameError}</p>
+                )}
+              </form>
+
               {liveMode && (
                 <div className="flex items-center justify-between border-t border-[var(--fl-border)] pt-3 text-xs">
                   <span className="truncate text-[var(--fl-text-muted)]">{userEmail}</span>

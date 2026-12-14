@@ -306,6 +306,25 @@ export async function deleteExpenseRecord(supabase: SupabaseClient, expenseId: s
   if (error) throw error;
 }
 
+export async function updateProfileDisplayName(
+  supabase: SupabaseClient,
+  userId: string,
+  displayName: string
+) {
+  const trimmed = displayName.trim();
+  if (!trimmed) throw new Error("Display name cannot be empty");
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({ display_name: trimmed })
+    .eq("id", userId);
+  if (error) throw error;
+
+  await supabase.auth.updateUser({
+    data: { display_name: trimmed },
+  });
+}
+
 export async function updateProfileLocale(
   supabase: SupabaseClient,
   userId: string,
