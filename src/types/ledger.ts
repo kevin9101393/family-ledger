@@ -23,6 +23,7 @@ export interface Ledger {
   nameZh: string;
   nameEn: string;
   type: LedgerType;
+  icon: string;
   isShared: boolean;
   baseCurrency: CurrencyCode;
   defaultEntryCurrency: CurrencyCode;

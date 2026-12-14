@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import {
   ChevronDown,
   BookOpen,
-  Plane,
   ReceiptText,
   PieChart,
   Settings,
@@ -18,6 +17,7 @@ import {
   Trash2,
   LogOut,
   Cloud,
+  Pencil,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import {
@@ -25,7 +25,8 @@ import {
   INITIAL_EXPENSES,
   INITIAL_LEDGERS,
 } from "@/lib/mock-data";
-import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
+import { convertToBase, formatMoney } from "@/lib/currency";
+import { LedgerIcon } from "@/lib/ledger-icons";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
@@ -36,6 +37,7 @@ import {
   fetchWorkspaceData,
   joinFamilyByCode,
   updateExpenseRecord,
+  updateLedgerRecord,
   updateLedgerSharing,
   updateProfileDisplayName,
   updateProfileLocale,
@@ -45,7 +47,6 @@ import type {
   Expense,
   FamilyInfo,
   Ledger,
-  LedgerType,
   Locale,
   MemberProfile,
   ProposedExpense,
@@ -53,7 +54,7 @@ import type {
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AiQuickBar } from "@/components/ai/AiQuickBar";
-import { NewLedgerModal } from "@/components/ledgers/NewLedgerModal";
+import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewLedgerModal";
 import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
 import { FamilyPanel } from "@/components/settings/FamilyPanel";
 import { DonutChart } from "@/components/stats/DonutChart";
@@ -95,6 +96,7 @@ export function AppShell() {
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [newLedgerOpen, setNewLedgerOpen] = useState(false);
+  const [editingLedger, setEditingLedger] = useState<Ledger | null>(null);
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<string>("all");
@@ -179,7 +181,7 @@ export function AppShell() {
   }, [ledgerExpensesAll]);
 
   const activeExpenses = useMemo(() => {
-    if (!activeLedger || activeLedger.type === "travel" || selectedMonth === "all") {
+    if (!activeLedger || selectedMonth === "all") {
       return ledgerExpensesAll;
     }
     return ledgerExpensesAll.filter((e) => e.expenseDate.startsWith(selectedMonth));
@@ -248,15 +250,54 @@ export function AppShell() {
     }
   };
 
-  const handleCreateLedger = async (input: {
-    name: string;
-    type: LedgerType;
-    isShared: boolean;
-    defaultEntryCurrency: CurrencyCode;
-    accentColor: string;
-    startDate?: string;
-    endDate?: string;
-  }) => {
+  const handleSaveLedger = async (input: LedgerFormValues, editingId?: string) => {
+    const formattedRange =
+      input.startDate && input.endDate
+        ? `${input.startDate.replaceAll("-", "/")} – ${input.endDate.slice(5).replaceAll("-", "/")}`
+        : input.startDate
+          ? input.startDate.replaceAll("-", "/")
+          : undefined;
+
+    if (editingId) {
+      if (liveMode) {
+        const supabase = createClient();
+        if (supabase) {
+          await updateLedgerRecord(supabase, editingId, {
+            familyId: family?.id ?? null,
+            name: input.name,
+            icon: input.icon,
+            isShared: input.isShared,
+            defaultEntryCurrency: input.defaultEntryCurrency,
+            color: input.accentColor,
+            startDate: input.startDate,
+            endDate: input.endDate,
+          });
+          await loadLiveWorkspace();
+          return;
+        }
+      }
+
+      setLedgers((prev) =>
+        prev.map((l) =>
+          l.id === editingId
+            ? {
+                ...l,
+                nameZh: input.name,
+                nameEn: input.name,
+                icon: input.icon,
+                isShared: input.isShared,
+                defaultEntryCurrency: input.defaultEntryCurrency,
+                accentColor: input.accentColor,
+                startDate: input.startDate ?? null,
+                endDate: input.endDate ?? null,
+                dateRange: formattedRange,
+              }
+            : l
+        )
+      );
+      return;
+    }
+
     if (liveMode && userId) {
       const supabase = createClient();
       if (supabase) {
@@ -264,7 +305,7 @@ export function AppShell() {
           ownerId: userId,
           familyId: family?.id ?? null,
           name: input.name,
-          type: input.type,
+          icon: input.icon,
           isShared: input.isShared,
           baseCurrency: "TWD",
           defaultEntryCurrency: input.defaultEntryCurrency,
@@ -274,6 +315,7 @@ export function AppShell() {
         });
         await loadLiveWorkspace();
         setActiveLedgerId(created.id);
+        setSelectedMonth("all");
         setActiveTab("expenses");
         return;
       }
@@ -283,18 +325,19 @@ export function AppShell() {
       id: `ledger-${Date.now()}`,
       nameZh: input.name,
       nameEn: input.name,
-      type: input.type,
+      type: input.startDate || input.endDate ? "travel" : "daily",
+      icon: input.icon,
       isShared: input.isShared,
       baseCurrency: "TWD",
       defaultEntryCurrency: input.defaultEntryCurrency,
       accentColor: input.accentColor,
-      dateRange:
-        input.startDate && input.endDate
-          ? `${input.startDate.replaceAll("-", "/")} – ${input.endDate.slice(5).replaceAll("-", "/")}`
-          : undefined,
+      startDate: input.startDate ?? null,
+      endDate: input.endDate ?? null,
+      dateRange: formattedRange,
     };
     setLedgers((prev) => [...prev, newLedger]);
     setActiveLedgerId(newLedger.id);
+    setSelectedMonth("all");
     setActiveTab("expenses");
   };
 
@@ -502,11 +545,7 @@ export function AppShell() {
               className="flex h-7 w-7 items-center justify-center rounded-full text-white"
               style={{ backgroundColor: activeLedger.accentColor }}
             >
-              {activeLedger.type === "travel" ? (
-                <Plane className="h-3.5 w-3.5" />
-              ) : (
-                <BookOpen className="h-3.5 w-3.5" />
-              )}
+              <LedgerIcon name={activeLedger.icon} className="h-3.5 w-3.5" />
             </span>
             <span className="max-w-[150px] truncate text-sm font-semibold">
               {ledgerName(activeLedger)}
@@ -553,6 +592,7 @@ export function AppShell() {
                 type="button"
                 onClick={() => {
                   setSwitcherOpen(false);
+                  setEditingLedger(null);
                   setNewLedgerOpen(true);
                 }}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--fl-accent)]"
@@ -569,6 +609,7 @@ export function AppShell() {
                   type="button"
                   onClick={() => {
                     setActiveLedgerId(l.id);
+                    setSelectedMonth("all");
                     setSwitcherOpen(false);
                   }}
                   className={cn(
@@ -579,11 +620,7 @@ export function AppShell() {
                   )}
                 >
                   <span className="flex items-center gap-2">
-                    {l.type === "travel" ? (
-                      <Plane className="h-4 w-4" />
-                    ) : (
-                      <BookOpen className="h-4 w-4" />
-                    )}
+                    <LedgerIcon name={l.icon} className="h-4 w-4" />
                     <span>{ledgerName(l)}</span>
                   </span>
                   <span className="text-xs text-[var(--fl-text-muted)]">
@@ -605,17 +642,19 @@ export function AppShell() {
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-xs font-medium text-[var(--fl-text-muted)]">
-                    {activeLedger.type === "travel" ? t.ledger.totalTrip : t.ledger.totalMonth}
+                    {selectedMonth === "all"
+                      ? t.ledger.totalSpending
+                      : `${selectedMonth} ${t.ledger.totalSpending}`}
                   </p>
                   <p className="mt-1 text-3xl font-bold tracking-tight">
                     {formatMoney(totalBaseAmount, activeLedger.baseCurrency, locale)}
                   </p>
                 </div>
-                {activeLedger.type === "travel" && activeLedger.dateRange ? (
-                  <Badge variant="accent">{activeLedger.dateRange}</Badge>
-                ) : (
-                  activeLedger.type === "daily" &&
-                  availableMonths.length > 0 && (
+                <div className="flex flex-col items-end gap-1.5">
+                  {activeLedger.dateRange && (
+                    <Badge variant="accent">{activeLedger.dateRange}</Badge>
+                  )}
+                  {availableMonths.length > 0 && (
                     <select
                       value={selectedMonth}
                       onChange={(e) => setSelectedMonth(e.target.value)}
@@ -628,8 +667,8 @@ export function AppShell() {
                         </option>
                       ))}
                     </select>
-                  )
-                )}
+                  )}
+                </div>
               </div>
             </Card>
 
@@ -725,7 +764,10 @@ export function AppShell() {
               <h1 className="text-lg font-bold">{t.nav.ledgers}</h1>
               <button
                 type="button"
-                onClick={() => setNewLedgerOpen(true)}
+                onClick={() => {
+                  setEditingLedger(null);
+                  setNewLedgerOpen(true);
+                }}
                 className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] bg-[var(--fl-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -742,6 +784,7 @@ export function AppShell() {
                       type="button"
                       onClick={() => {
                         setActiveLedgerId(l.id);
+                        setSelectedMonth("all");
                         setActiveTab("expenses");
                       }}
                       className="flex items-center gap-3 text-left"
@@ -750,24 +793,34 @@ export function AppShell() {
                         className="flex h-11 w-11 items-center justify-center rounded-2xl text-white"
                         style={{ backgroundColor: l.accentColor }}
                       >
-                        {l.type === "travel" ? (
-                          <Plane className="h-5 w-5" />
-                        ) : (
-                          <BookOpen className="h-5 w-5" />
-                        )}
+                        <LedgerIcon name={l.icon} className="h-5 w-5" />
                       </span>
                       <div>
                         <p className="text-sm font-semibold">{ledgerName(l)}</p>
                         <p className="text-xs text-[var(--fl-text-muted)]">
-                          {l.type === "travel" ? t.ledger.travel : t.ledger.daily} ·{" "}
                           {l.defaultEntryCurrency}
                           {l.dateRange ? ` · ${l.dateRange}` : ""}
                         </p>
                       </div>
                     </button>
-                    <Badge variant={l.isShared ? "success" : "muted"}>
-                      {l.isShared ? t.ledger.shared : t.ledger.private}
-                    </Badge>
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant={l.isShared ? "success" : "muted"}>
+                        {l.isShared ? t.ledger.shared : t.ledger.private}
+                      </Badge>
+                      {isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingLedger(l);
+                            setNewLedgerOpen(true);
+                          }}
+                          aria-label={t.ledger.editLedger}
+                          className="rounded-full p-1.5 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)] hover:text-[var(--fl-text)]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {isOwner && (
@@ -818,7 +871,9 @@ export function AppShell() {
                       color: category.color,
                     }))}
                     centerLabel={
-                      activeLedger.type === "travel" ? t.ledger.totalTrip : t.ledger.totalMonth
+                      selectedMonth === "all"
+                        ? t.ledger.totalSpending
+                        : selectedMonth
                     }
                     centerValue={formatMoney(totalBaseAmount, activeLedger.baseCurrency, locale)}
                   />
@@ -1011,8 +1066,12 @@ export function AppShell() {
       <NewLedgerModal
         open={newLedgerOpen}
         hasFamily={Boolean(family)}
-        onClose={() => setNewLedgerOpen(false)}
-        onSubmit={handleCreateLedger}
+        editingLedger={editingLedger}
+        onClose={() => {
+          setNewLedgerOpen(false);
+          setEditingLedger(null);
+        }}
+        onSubmit={handleSaveLedger}
       />
 
       <AddExpenseModal

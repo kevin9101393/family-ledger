@@ -100,6 +100,7 @@ export async function fetchWorkspaceData(
     nameZh: row.name,
     nameEn: row.name,
     type: row.type as LedgerType,
+    icon: row.icon || (row.type === "travel" ? "plane" : "book"),
     isShared: Boolean(row.is_shared),
     baseCurrency: row.base_currency || "TWD",
     defaultEntryCurrency: row.default_entry_currency || "TWD",
@@ -185,7 +186,7 @@ export async function createLedgerRecord(
     ownerId: string;
     familyId: string | null;
     name: string;
-    type: LedgerType;
+    icon: string;
     isShared: boolean;
     baseCurrency: CurrencyCode;
     defaultEntryCurrency: CurrencyCode;
@@ -194,21 +195,57 @@ export async function createLedgerRecord(
     endDate?: string;
   }
 ) {
+  const inferredType: LedgerType = input.startDate || input.endDate ? "travel" : "daily";
   const { data, error } = await supabase
     .from("ledgers")
     .insert({
       owner_id: input.ownerId,
       family_id: input.isShared ? input.familyId : null,
       name: input.name,
-      type: input.type,
+      type: inferredType,
       is_shared: input.isShared && Boolean(input.familyId),
       base_currency: input.baseCurrency,
       default_entry_currency: input.defaultEntryCurrency,
-      icon: input.type === "travel" ? "plane" : "book",
+      icon: input.icon || "book",
       color: input.color,
       start_date: input.startDate || null,
       end_date: input.endDate || null,
     })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function updateLedgerRecord(
+  supabase: SupabaseClient,
+  ledgerId: string,
+  input: {
+    familyId: string | null;
+    name: string;
+    icon: string;
+    isShared: boolean;
+    defaultEntryCurrency: CurrencyCode;
+    color: string;
+    startDate?: string;
+    endDate?: string;
+  }
+) {
+  const inferredType: LedgerType = input.startDate || input.endDate ? "travel" : "daily";
+  const { data, error } = await supabase
+    .from("ledgers")
+    .update({
+      name: input.name,
+      type: inferredType,
+      icon: input.icon || "book",
+      color: input.color,
+      default_entry_currency: input.defaultEntryCurrency,
+      is_shared: input.isShared && Boolean(input.familyId),
+      family_id: input.isShared ? input.familyId : null,
+      start_date: input.startDate || null,
+      end_date: input.endDate || null,
+    })
+    .eq("id", ledgerId)
     .select("*")
     .single();
   if (error) throw error;

@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
-import { X, BookOpen, Plane, Palette } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { X, Palette } from "lucide-react";
 import { useI18n } from "@/i18n/context";
-import type { LedgerType } from "@/types/ledger";
+import { LEDGER_ICONS } from "@/lib/ledger-icons";
+import type { Ledger } from "@/types/ledger";
 import type { CurrencyCode } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 
@@ -19,36 +20,61 @@ const ACCENT_COLORS = [
   "#475569",
 ];
 
+export interface LedgerFormValues {
+  name: string;
+  icon: string;
+  isShared: boolean;
+  defaultEntryCurrency: CurrencyCode;
+  accentColor: string;
+  startDate?: string;
+  endDate?: string;
+}
+
 interface NewLedgerModalProps {
   open: boolean;
   hasFamily: boolean;
+  editingLedger?: Ledger | null;
   onClose: () => void;
-  onSubmit: (input: {
-    name: string;
-    type: LedgerType;
-    isShared: boolean;
-    defaultEntryCurrency: CurrencyCode;
-    accentColor: string;
-    startDate?: string;
-    endDate?: string;
-  }) => Promise<void> | void;
+  onSubmit: (values: LedgerFormValues, editingId?: string) => Promise<void> | void;
 }
 
 export function NewLedgerModal({
   open,
   hasFamily,
+  editingLedger,
   onClose,
   onSubmit,
 }: NewLedgerModalProps) {
   const { locale, t } = useI18n();
   const [name, setName] = useState("");
-  const [type, setType] = useState<LedgerType>("travel");
-  const [currency, setCurrency] = useState<CurrencyCode>("JPY");
+  const [icon, setIcon] = useState("book");
+  const [currency, setCurrency] = useState<CurrencyCode>("TWD");
   const [isShared, setIsShared] = useState<boolean>(hasFamily);
-  const [accentColor, setAccentColor] = useState("#0f766e");
+  const [accentColor, setAccentColor] = useState("#2563eb");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    if (editingLedger) {
+      setName(locale === "zh-TW" ? editingLedger.nameZh : editingLedger.nameEn);
+      setIcon(editingLedger.icon || "book");
+      setCurrency(editingLedger.defaultEntryCurrency || "TWD");
+      setIsShared(editingLedger.isShared);
+      setAccentColor(editingLedger.accentColor || "#2563eb");
+      setStartDate(editingLedger.startDate || "");
+      setEndDate(editingLedger.endDate || "");
+    } else {
+      setName("");
+      setIcon("book");
+      setCurrency("TWD");
+      setIsShared(hasFamily);
+      setAccentColor("#2563eb");
+      setStartDate("");
+      setEndDate("");
+    }
+  }, [open, editingLedger, hasFamily, locale]);
 
   if (!open) return null;
 
@@ -57,18 +83,18 @@ export function NewLedgerModal({
     if (!name.trim()) return;
     setSubmitting(true);
     try {
-      await onSubmit({
-        name: name.trim(),
-        type,
-        isShared: hasFamily && isShared,
-        defaultEntryCurrency: currency,
-        accentColor,
-        startDate: type === "travel" ? startDate || undefined : undefined,
-        endDate: type === "travel" ? endDate || undefined : undefined,
-      });
-      setName("");
-      setStartDate("");
-      setEndDate("");
+      await onSubmit(
+        {
+          name: name.trim(),
+          icon,
+          isShared: hasFamily && isShared,
+          defaultEntryCurrency: currency,
+          accentColor,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+        },
+        editingLedger?.id
+      );
       onClose();
     } finally {
       setSubmitting(false);
@@ -77,9 +103,11 @@ export function NewLedgerModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:items-center">
-      <div className="w-full max-w-[440px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
+      <div className="max-h-[90dvh] w-full max-w-[440px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-bold">{t.ledger.newLedger}</h2>
+          <h2 className="text-base font-bold">
+            {editingLedger ? t.ledger.editLedger : t.ledger.newLedger}
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -90,40 +118,15 @@ export function NewLedgerModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Type Switch */}
-          <div className="grid grid-cols-2 gap-2">
-            {(["travel", "daily"] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                onClick={() => {
-                  setType(item);
-                  setCurrency(item === "travel" ? "JPY" : "TWD");
-                }}
-                className={cn(
-                  "flex items-center justify-center gap-2 rounded-[var(--fl-radius-sm)] border py-2.5 text-sm font-medium transition",
-                  type === item
-                    ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
-                    : "border-[var(--fl-border)] text-[var(--fl-text-muted)]"
-                )}
-              >
-                {item === "travel" ? (
-                  <Plane className="h-4 w-4" />
-                ) : (
-                  <BookOpen className="h-4 w-4" />
-                )}
-                {item === "travel" ? t.ledger.travel : t.ledger.daily}
-              </button>
-            ))}
-          </div>
-
+          {/* Ledger Name */}
           <label className="block space-y-1">
             <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-              {t.ledger.newLedger}
+              {t.ledger.nameLabel}
             </span>
             <input
               type="text"
               required
+              autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t.ledger.namePlaceholder}
@@ -131,22 +134,36 @@ export function NewLedgerModal({
             />
           </label>
 
-          <label className="block space-y-1">
+          {/* Icon Picker */}
+          <div className="space-y-1.5">
             <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-              {t.ledger.currencyLabel}
+              {t.ledger.iconLabel}
             </span>
-            <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2.5 text-sm outline-none focus:border-[var(--fl-accent)]"
-            >
-              {CURRENCIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </label>
+            <div className="grid grid-cols-5 gap-1.5">
+              {LEDGER_ICONS.map(({ id, labelZh, labelEn, Icon }) => {
+                const selected = icon === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setIcon(id)}
+                    className={cn(
+                      "flex flex-col items-center gap-1 rounded-[var(--fl-radius-sm)] border py-2 text-[11px] font-medium transition",
+                      selected
+                        ? "border-transparent text-white shadow-sm"
+                        : "border-[var(--fl-border)] bg-[var(--fl-bg)] text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+                    )}
+                    style={selected ? { backgroundColor: accentColor } : undefined}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span className="truncate px-1">
+                      {locale === "zh-TW" ? labelZh : labelEn}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           {/* Color Preset Swatches + Full Custom Color Palette */}
           <div className="space-y-2">
@@ -209,10 +226,32 @@ export function NewLedgerModal({
             </div>
           </div>
 
-          {type === "travel" && (
+          {/* Default Entry Currency */}
+          <label className="block space-y-1">
+            <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+              {t.ledger.currencyLabel}
+            </span>
+            <select
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2.5 text-sm outline-none focus:border-[var(--fl-accent)]"
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Optional Date Range */}
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+              {t.ledger.dateRangeOptional}
+            </span>
             <div className="grid grid-cols-2 gap-3">
               <label className="block space-y-1">
-                <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+                <span className="text-[11px] text-[var(--fl-text-subtle)]">
                   {t.ledger.startDate}
                 </span>
                 <input
@@ -223,7 +262,7 @@ export function NewLedgerModal({
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+                <span className="text-[11px] text-[var(--fl-text-subtle)]">
                   {t.ledger.endDate}
                 </span>
                 <input
@@ -234,7 +273,7 @@ export function NewLedgerModal({
                 />
               </label>
             </div>
-          )}
+          </div>
 
           {/* Per-ledger Family Sync Switch */}
           <div className="flex items-center justify-between rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3.5 py-2.5">
@@ -271,7 +310,11 @@ export function NewLedgerModal({
             disabled={submitting}
             className="w-full rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] py-2.5 text-sm font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-[0.99] disabled:opacity-50"
           >
-            {submitting ? "..." : t.ledger.create}
+            {submitting
+              ? "..."
+              : editingLedger
+                ? t.ledger.saveChanges
+                : t.ledger.create}
           </button>
         </form>
       </div>
