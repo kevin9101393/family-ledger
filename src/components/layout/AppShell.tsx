@@ -806,8 +806,9 @@ export function AppShell() {
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-[460px] flex-col bg-[var(--fl-bg)] sm:border-x sm:border-[var(--fl-border)]">
-      {/* Top Bar with 1-Tap Ledger Switcher */}
-      <header className="sticky top-0 z-30 border-b border-[var(--fl-border)] bg-[var(--fl-surface)]/90 px-4 py-3 backdrop-blur-md">
+      {/* Top Bar with 1-Tap Ledger Switcher (hidden on Settings tab) */}
+      {activeTab !== "settings" && (
+        <header className="sticky top-0 z-30 border-b border-[var(--fl-border)] bg-[var(--fl-surface)]/90 px-4 py-3 backdrop-blur-md">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
@@ -947,6 +948,7 @@ export function AppShell() {
           </div>
         )}
       </header>
+      )}
 
       {/* Main Content Area */}
       <main className="flex-1 space-y-4 px-4 pt-4 pb-36">
