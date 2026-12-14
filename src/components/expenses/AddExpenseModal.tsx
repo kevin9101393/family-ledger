@@ -246,6 +246,22 @@ export function AddExpenseModal({
             </label>
           )}
 
+          {/* Expense Content / Item Name */}
+          <label className="block space-y-1">
+            <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+              {t.expense.title}
+            </span>
+            <input
+              type="text"
+              required
+              autoFocus={!requireLedgerSelection}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={t.expense.titlePlaceholder}
+              className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3.5 py-2.5 text-sm outline-none focus:border-[var(--fl-accent)]"
+            />
+          </label>
+
           {/* Amount + Currency */}
           <div className="grid grid-cols-3 gap-2.5">
             <label className="col-span-2 block space-y-1">
@@ -257,7 +273,6 @@ export function AddExpenseModal({
                 inputMode="decimal"
                 step="any"
                 required
-                autoFocus={!requireLedgerSelection}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="200"
@@ -307,21 +322,6 @@ export function AddExpenseModal({
               </span>
             </div>
           )}
-
-          {/* Expense Content / Item Name */}
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-              {t.expense.title}
-            </span>
-            <input
-              type="text"
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={t.expense.titlePlaceholder}
-              className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3.5 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
-            />
-          </label>
 
           {/* Category Grid */}
           <div className="space-y-1.5">
