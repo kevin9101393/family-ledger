@@ -472,17 +472,24 @@ export function AiQuickBar({
     if (!currentProposal) return;
     setSaving(true);
     try {
+      const targetLedger =
+        allLedgers.find((l) => l.id === currentProposal.ledgerId) ?? activeLedger;
+      const targetName =
+        locale === "zh-TW" ? targetLedger.nameZh : targetLedger.nameEn;
+      const savedText =
+        locale === "zh-TW" ? `已儲存到「${targetName}」` : `Saved to ${targetName}`;
+
       await onConfirmExpense(currentProposal);
       const remainingAfter = proposalQueue.length - 1;
       popQueue();
       setToast(
         remainingAfter > 0
           ? locale === "zh-TW"
-            ? `${t.ai.saved}（還有 ${remainingAfter} 筆待確認）`
-            : `${t.ai.saved} (${remainingAfter} left to confirm)`
-          : t.ai.saved
+            ? `${savedText}（還有 ${remainingAfter} 筆待確認）`
+            : `${savedText} (${remainingAfter} left to confirm)`
+          : savedText
       );
-      window.setTimeout(() => setToast(null), 2200);
+      window.setTimeout(() => setToast(null), 2400);
     } finally {
       setSaving(false);
     }
