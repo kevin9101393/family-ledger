@@ -44,8 +44,28 @@ export function RubberBandScroll({
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2;
 
+    const isInsideNestedScroller = (target: EventTarget | null): boolean => {
+      let node = target instanceof HTMLElement ? target : null;
+      while (node && node !== el) {
+        const style = window.getComputedStyle(node);
+        const overflowY = style.overflowY;
+        if (
+          (overflowY === "auto" || overflowY === "scroll") &&
+          node.scrollHeight > node.clientHeight + 1
+        ) {
+          return true;
+        }
+        node = node.parentElement;
+      }
+      return false;
+    };
+
+    const ignoreTouchRef = { current: false };
+
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
+      ignoreTouchRef.current = isInsideNestedScroller(e.target);
+      if (ignoreTouchRef.current) return;
       startXRef.current = e.touches[0].clientX;
       startYRef.current = e.touches[0].clientY;
       anchorYRef.current = e.touches[0].clientY;
@@ -54,7 +74,7 @@ export function RubberBandScroll({
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return;
+      if (ignoreTouchRef.current || e.touches.length !== 1) return;
       const clientX = e.touches[0].clientX;
       const clientY = e.touches[0].clientY;
       const dx = clientX - startXRef.current;
@@ -111,6 +131,7 @@ export function RubberBandScroll({
     };
 
     const onTouchEnd = () => {
+      ignoreTouchRef.current = false;
       if (activeBoundaryRef.current !== null) {
         activeBoundaryRef.current = null;
         setStretching(false);
@@ -138,6 +159,18 @@ export function RubberBandScroll({
   // Subtle stiff wheel/trackpad boundary bounce for desktop browsers
   const handleWheel = (e: React.WheelEvent) => {
     if (!enabled) return;
+    const el = containerRef.current;
+    let node = e.target instanceof HTMLElement ? e.target : null;
+    while (node && node !== el) {
+      const overflowY = window.getComputedStyle(node).overflowY;
+      if (
+        (overflowY === "auto" || overflowY === "scroll") &&
+        node.scrollHeight > node.clientHeight + 1
+      ) {
+        return;
+      }
+      node = node.parentElement;
+    }
     const atTop = window.scrollY <= 1;
     const atBottom =
       window.scrollY + window.innerHeight >=
@@ -179,7 +212,7 @@ export function RubberBandScroll({
           transform:
             stretchY !== 0
               ? `translate3d(0, ${stretchY}px, 0) scaleY(${scaleY})`
-              : "translate3d(0, 0, 0) scaleY(1)",
+              : undefined,
           transformOrigin: stretchY >= 0 ? "top center" : "bottom center",
           transition: stretching
             ? "none"

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Calendar, ChevronDown, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { cn } from "@/lib/utils";
@@ -121,7 +122,7 @@ function WheelColumn<T extends number>({
       ref={scrollerRef}
       onScroll={handleScroll}
       aria-label={ariaLabel}
-      style={{ height: ITEM_HEIGHT * VISIBLE_ITEMS }}
+      style={{ height: ITEM_HEIGHT * VISIBLE_ITEMS, touchAction: "pan-y" }}
       className="no-scrollbar relative flex-1 snap-y snap-mandatory overflow-y-auto overscroll-contain select-none"
     >
       <div style={{ height: SPACER_HEIGHT }} />
@@ -191,6 +192,21 @@ export function MonthWheelPicker({
 
   const [draftYear, setDraftYear] = useState<number>(() => parseValue(value).y);
   const [draftMonth, setDraftMonth] = useState<number>(() => parseValue(value).m);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  // Prevent background page scroll while picker modal is open
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open]);
 
   const handleOpen = () => {
     const { y, m } = parseValue(value);
@@ -206,6 +222,121 @@ export function MonthWheelPicker({
       ? t.expense.periodAllTime
       : value;
 
+  const modalContent =
+    open && mounted
+      ? createPortal(
+          <div
+            onClick={() => setOpen(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[380px] overflow-hidden rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]"
+            >
+              {/* Header */}
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-base font-bold text-[var(--fl-text)]">
+                  {t.expense.periodPickerTitle}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="rounded-full p-1 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+                  aria-label="Close"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Quick Action Chips */}
+              <div className="mb-3 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange("all");
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    "flex-1 rounded-[var(--fl-radius-full)] border py-1.5 text-xs font-semibold transition active:scale-95",
+                    value === "all"
+                      ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
+                      : "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)]"
+                  )}
+                >
+                  {t.expense.periodAllTime}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftYear(currentYear);
+                    setDraftMonth(currentMonth);
+                  }}
+                  className="flex-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] py-1.5 text-xs font-semibold text-[var(--fl-text)] transition hover:border-[var(--fl-accent)]/50 active:scale-95"
+                >
+                  {t.expense.periodThisMonth} ({currentYear}-{String(currentMonth).padStart(2, "0")})
+                </button>
+              </div>
+
+              {/* Dual Spin-Wheel Drum */}
+              <div className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2">
+                {/* Center Selection Highlight Lens */}
+                <div
+                  style={{
+                    top: SPACER_HEIGHT,
+                    height: ITEM_HEIGHT,
+                  }}
+                  className="pointer-events-none absolute right-2 left-2 z-10 rounded-[var(--fl-radius-sm)] border border-[var(--fl-accent)]/30 bg-[var(--fl-accent-soft)]/55"
+                />
+
+                {/* Top & Bottom Fade Masks */}
+                <div
+                  style={{ height: SPACER_HEIGHT }}
+                  className="pointer-events-none absolute top-0 right-0 left-0 z-20 bg-gradient-to-b from-[var(--fl-bg)] via-[var(--fl-bg)]/80 to-transparent"
+                />
+                <div
+                  style={{ height: SPACER_HEIGHT }}
+                  className="pointer-events-none absolute right-0 bottom-0 left-0 z-20 bg-gradient-to-t from-[var(--fl-bg)] via-[var(--fl-bg)]/80 to-transparent"
+                />
+
+                <div className="relative z-15 flex items-center divide-x divide-[var(--fl-border)]/50">
+                  <WheelColumn
+                    items={years}
+                    value={draftYear}
+                    onChange={setDraftYear}
+                    ariaLabel={locale === "zh-TW" ? "年份" : "Year"}
+                    formatLabel={(y) => (locale === "zh-TW" ? `${y} 年` : `${y}`)}
+                  />
+                  <WheelColumn
+                    items={months}
+                    value={draftMonth}
+                    onChange={setDraftMonth}
+                    ariaLabel={locale === "zh-TW" ? "月份" : "Month"}
+                    formatLabel={(m) =>
+                      locale === "zh-TW"
+                        ? `${m} 月`
+                        : `${String(m).padStart(2, "0")} · ${EN_MONTHS[m - 1]}`
+                    }
+                  />
+                </div>
+              </div>
+
+              {/* Apply Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(formattedDraft);
+                  setOpen(false);
+                }}
+                className="mt-4 w-full rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] py-2.5 text-sm font-semibold text-[var(--fl-accent-fg)] shadow-sm transition active:scale-[0.99]"
+              >
+                {t.expense.periodApply} {formattedDraft}
+              </button>
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
     <>
       <button
@@ -218,116 +349,7 @@ export function MonthWheelPicker({
         <ChevronDown className="h-3.5 w-3.5 text-[var(--fl-text-muted)]" />
       </button>
 
-      {open && (
-        <div
-          onClick={() => setOpen(false)}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:items-center"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[400px] overflow-hidden rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]"
-          >
-            {/* Header */}
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-base font-bold text-[var(--fl-text)]">
-                {t.expense.periodPickerTitle}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="rounded-full p-1 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
-                aria-label="Close"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {/* Quick Action Chips */}
-            <div className="mb-3 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onChange("all");
-                  setOpen(false);
-                }}
-                className={cn(
-                  "flex-1 rounded-[var(--fl-radius-full)] border py-1.5 text-xs font-semibold transition active:scale-95",
-                  value === "all"
-                    ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
-                    : "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)]"
-                )}
-              >
-                {t.expense.periodAllTime}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDraftYear(currentYear);
-                  setDraftMonth(currentMonth);
-                }}
-                className="flex-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] py-1.5 text-xs font-semibold text-[var(--fl-text)] transition hover:border-[var(--fl-accent)]/50 active:scale-95"
-              >
-                {t.expense.periodThisMonth} ({currentYear}-{String(currentMonth).padStart(2, "0")})
-              </button>
-            </div>
-
-            {/* Dual Spin-Wheel Drum */}
-            <div className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2">
-              {/* Center Selection Highlight Lens */}
-              <div
-                style={{
-                  top: SPACER_HEIGHT,
-                  height: ITEM_HEIGHT,
-                }}
-                className="pointer-events-none absolute right-2 left-2 z-10 rounded-[var(--fl-radius-sm)] border border-[var(--fl-accent)]/30 bg-[var(--fl-accent-soft)]/55"
-              />
-
-              {/* Top & Bottom Fade Masks */}
-              <div
-                style={{ height: SPACER_HEIGHT }}
-                className="pointer-events-none absolute top-0 right-0 left-0 z-20 bg-gradient-to-b from-[var(--fl-bg)] via-[var(--fl-bg)]/80 to-transparent"
-              />
-              <div
-                style={{ height: SPACER_HEIGHT }}
-                className="pointer-events-none absolute right-0 bottom-0 left-0 z-20 bg-gradient-to-t from-[var(--fl-bg)] via-[var(--fl-bg)]/80 to-transparent"
-              />
-
-              <div className="relative z-15 flex items-center divide-x divide-[var(--fl-border)]/50">
-                <WheelColumn
-                  items={years}
-                  value={draftYear}
-                  onChange={setDraftYear}
-                  ariaLabel={locale === "zh-TW" ? "年份" : "Year"}
-                  formatLabel={(y) => (locale === "zh-TW" ? `${y} 年` : `${y}`)}
-                />
-                <WheelColumn
-                  items={months}
-                  value={draftMonth}
-                  onChange={setDraftMonth}
-                  ariaLabel={locale === "zh-TW" ? "月份" : "Month"}
-                  formatLabel={(m) =>
-                    locale === "zh-TW"
-                      ? `${m} 月`
-                      : `${String(m).padStart(2, "0")} · ${EN_MONTHS[m - 1]}`
-                  }
-                />
-              </div>
-            </div>
-
-            {/* Apply Button */}
-            <button
-              type="button"
-              onClick={() => {
-                onChange(formattedDraft);
-                setOpen(false);
-              }}
-              className="mt-4 w-full rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] py-2.5 text-sm font-semibold text-[var(--fl-accent-fg)] shadow-sm transition active:scale-[0.99]"
-            >
-              {t.expense.periodApply} {formattedDraft}
-            </button>
-          </div>
-        </div>
-      )}
+      {modalContent}
     </>
   );
 }
