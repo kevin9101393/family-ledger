@@ -19,6 +19,7 @@ import {
   Camera,
   Image as ImageIcon,
   Trash2,
+  RefreshCw,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import {
@@ -63,6 +64,7 @@ import { Card } from "@/components/ui/card";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 import { UserAvatar } from "@/components/ui/user-avatar";
+import { RubberBandScroll } from "@/components/ui/rubber-band-scroll";
 import { AiQuickBar } from "@/components/ai/AiQuickBar";
 import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewLedgerModal";
 import { SwipeableLedgerCard } from "@/components/ledgers/SwipeableLedgerCard";
@@ -129,6 +131,7 @@ export function AppShell() {
   const [pendingDeleteExpense, setPendingDeleteExpense] = useState<Expense | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>("all");
 
   const inFlightWritesRef = useRef(0);
@@ -931,6 +934,27 @@ export function AppShell() {
     }
   };
 
+  const handleManualReload = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    const startedAt = Date.now();
+    try {
+      if (liveMode) {
+        await loadLiveWorkspace();
+      }
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 380) {
+        await new Promise((r) => window.setTimeout(r, 380 - elapsed));
+      }
+      setSaveToast(locale === "zh-TW" ? "資料已更新" : "Data refreshed");
+      window.setTimeout(() => setSaveToast(null), 1600);
+    } catch {
+      showSyncError("重新整理失敗，請確認網路連線。", "Failed to refresh data.");
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshing, liveMode, loadLiveWorkspace, locale, showSyncError]);
+
   const handleSignOut = async () => {
     const supabase = createClient();
     if (supabase) {
@@ -1002,6 +1026,16 @@ export function AppShell() {
                 )}
               </Badge>
             )}
+            <button
+              type="button"
+              onClick={handleManualReload}
+              disabled={refreshing}
+              aria-label={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
+              title={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)] transition hover:text-[var(--fl-text)] active:scale-95 disabled:opacity-60"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", refreshing ? "animate-spin text-[var(--fl-accent)]" : "")} />
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1096,8 +1130,15 @@ export function AppShell() {
       </header>
       )}
 
-      {/* Main Content Area */}
-      <main className="flex-1 space-y-4 px-4 pt-4 pb-36">
+      {/* Main Content Area with Rubber-Band Boundary Stretch on Feed, Ledgers & Stats */}
+      <RubberBandScroll
+        enabled={activeTab !== "settings"}
+        refreshing={refreshing}
+        pullHint={locale === "zh-TW" ? "下拉重新整理" : "Pull to refresh"}
+        releaseHint={locale === "zh-TW" ? "放開以重新整理" : "Release to refresh"}
+        onPullRefresh={handleManualReload}
+        className="flex-1 space-y-4 px-4 pt-4 pb-36"
+      >
         {saveToast && (
           <div className="rounded-[var(--fl-radius-full)] bg-[var(--fl-success)] px-4 py-1.5 text-center text-xs font-semibold text-white shadow">
             ✓ {saveToast}
@@ -1597,7 +1638,7 @@ export function AppShell() {
             </CollapsibleCard>
           </section>
         )}
-      </main>
+      </RubberBandScroll>
 
       {/* Floating AI Bar (visible on Feed tab) */}
       {activeTab === "expenses" && (
