@@ -6,6 +6,7 @@ import { useI18n } from "@/i18n/context";
 import type { FamilyInfo } from "@/types/ledger";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
+import { UserAvatar } from "@/components/ui/user-avatar";
 
 interface FamilyPanelProps {
   family: FamilyInfo | null;
@@ -105,8 +106,9 @@ export function FamilyPanel({
             </p>
             <div className="flex flex-wrap gap-1.5">
               {family.members.map((m) => (
-                <Badge key={m.id} variant="accent">
-                  {m.displayName}
+                <Badge key={m.id} variant="accent" className="py-1 pr-2.5 pl-1">
+                  <UserAvatar name={m.displayName} avatarUrl={m.avatarUrl} size="sm" />
+                  <span>{m.displayName}</span>
                 </Badge>
               ))}
             </div>

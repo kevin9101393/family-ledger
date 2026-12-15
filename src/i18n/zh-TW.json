@@ -96,6 +96,11 @@
   "settings": {
     "title": "設定",
     "account": "帳號",
+    "avatar": "個人頭像",
+    "takePhoto": "拍照",
+    "choosePhoto": "相簿選擇",
+    "removePhoto": "移除",
+    "avatarSaved": "頭像已更新",
     "displayName": "顯示名稱",
     "saveName": "儲存",
     "nameSaved": "已更新",

@@ -13,6 +13,7 @@ export interface PaymentMethodItem {
 export interface MemberProfile {
   id: string;
   displayName: string;
+  avatarUrl?: string | null;
   role?: "owner" | "member";
 }
 

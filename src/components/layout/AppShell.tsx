@@ -16,6 +16,9 @@ import {
   Cloud,
   Layers,
   Check,
+  Camera,
+  Image as ImageIcon,
+  Trash2,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import {
@@ -24,6 +27,7 @@ import {
   INITIAL_LEDGERS,
 } from "@/lib/mock-data";
 import { convertToBase, formatMoney } from "@/lib/currency";
+import { compressAvatarFile } from "@/lib/avatar";
 import { LedgerIcon } from "@/lib/ledger-icons";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -38,6 +42,7 @@ import {
   updateExpenseRecord,
   updateLedgerRecord,
   updateLedgerSharing,
+  updateProfileAvatar,
   updateProfileDisplayName,
   updateProfileExcludedLedgers,
   updateProfileLocale,
@@ -57,6 +62,7 @@ import type {
 import { Card } from "@/components/ui/card";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
+import { UserAvatar } from "@/components/ui/user-avatar";
 import { AiQuickBar } from "@/components/ai/AiQuickBar";
 import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewLedgerModal";
 import { SwipeableLedgerCard } from "@/components/ledgers/SwipeableLedgerCard";
@@ -94,9 +100,16 @@ export function AppShell() {
   const [userEmail, setUserEmail] = useState<string>(liveMode ? "" : "preview@local");
   const [displayName, setDisplayName] = useState<string>(liveMode ? "" : "Member");
   const [displayNameDraft, setDisplayNameDraft] = useState<string>(liveMode ? "" : "Member");
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarSavedToast, setAvatarSavedToast] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const [savingName, setSavingName] = useState(false);
   const [nameSavedToast, setNameSavedToast] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
+
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [family, setFamily] = useState<FamilyInfo | null>(liveMode ? null : PREVIEW_FAMILY);
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [ledgers, setLedgers] = useState<Ledger[]>(liveMode ? [] : INITIAL_LEDGERS);
@@ -163,6 +176,7 @@ export function AppShell() {
     setUserEmail(snapshot.userEmail);
     setDisplayName(snapshot.profile.displayName);
     setDisplayNameDraft(snapshot.profile.displayName);
+    setAvatarUrl(snapshot.profile.avatarUrl ?? null);
     setFamily(snapshot.family);
     if (snapshot.categories.length > 0) setCategories(snapshot.categories);
     setLedgers(snapshot.ledgers);
@@ -267,8 +281,27 @@ export function AppShell() {
 
   const payers: MemberProfile[] = useMemo(() => {
     if (family && family.members.length > 0) return family.members;
-    return [{ id: userId ?? "me", displayName: userEmail.split("@")[0] || "Me" }];
-  }, [family, userId, userEmail]);
+    return [
+      {
+        id: userId ?? "me",
+        displayName: displayName || userEmail.split("@")[0] || "Me",
+        avatarUrl,
+      },
+    ];
+  }, [family, userId, displayName, userEmail, avatarUrl]);
+
+  const getAvatarForPayer = useCallback(
+    (paidById?: string, paidByName?: string): string | null => {
+      if (paidById && paidById === userId) return avatarUrl;
+      const byId = paidById ? payers.find((p) => p.id === paidById) : undefined;
+      if (byId?.avatarUrl) return byId.avatarUrl;
+      const byName = paidByName
+        ? payers.find((p) => p.displayName === paidByName)
+        : undefined;
+      return byName?.avatarUrl ?? null;
+    },
+    [payers, userId, avatarUrl]
+  );
 
   const ledgerExpensesAll = useMemo(() => {
     if (isCentral) {
@@ -355,14 +388,19 @@ export function AppShell() {
   }, [activeExpenses, categories, totalBaseAmount]);
 
   const statsByPayer = useMemo(() => {
-    const totals = new Map<string, number>();
+    const totals = new Map<string, { amount: number; paidById?: string }>();
     for (const item of activeExpenses) {
-      totals.set(item.paidBy, (totals.get(item.paidBy) ?? 0) + item.baseAmount);
+      const existing = totals.get(item.paidBy);
+      totals.set(item.paidBy, {
+        amount: (existing?.amount ?? 0) + item.baseAmount,
+        paidById: existing?.paidById ?? item.paidById,
+      });
     }
-    return Array.from(totals.entries()).map(([payer, amount]) => ({
+    return Array.from(totals.entries()).map(([payer, info]) => ({
       payer,
-      amount,
-      pct: totalBaseAmount > 0 ? Math.round((amount / totalBaseAmount) * 100) : 0,
+      paidById: info.paidById,
+      amount: info.amount,
+      pct: totalBaseAmount > 0 ? Math.round((info.amount / totalBaseAmount) * 100) : 0,
     }));
   }, [activeExpenses, totalBaseAmount]);
 
@@ -746,6 +784,78 @@ export function AppShell() {
     });
   };
 
+  const handleAvatarSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setAvatarError(null);
+    setUploadingAvatar(true);
+    const prevAvatar = avatarUrl;
+    try {
+      const dataUrl = await compressAvatarFile(file, 256);
+      setAvatarUrl(dataUrl);
+      setFamily((prev) =>
+        prev
+          ? {
+              ...prev,
+              members: prev.members.map((m) =>
+                m.id === userId ? { ...m, avatarUrl: dataUrl } : m
+              ),
+            }
+          : prev
+      );
+
+      if (liveMode && userId) {
+        const supabase = createClient();
+        if (supabase) {
+          await updateProfileAvatar(supabase, userId, dataUrl);
+        }
+      }
+      setAvatarSavedToast(true);
+      window.setTimeout(() => setAvatarSavedToast(false), 2000);
+    } catch (err) {
+      setAvatarUrl(prevAvatar);
+      setAvatarError(
+        err instanceof Error
+          ? err.message
+          : locale === "zh-TW"
+            ? "頭像上傳失敗，請重試。"
+            : "Failed to upload photo."
+      );
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    const prevAvatar = avatarUrl;
+    setAvatarError(null);
+    setAvatarUrl(null);
+    setFamily((prev) =>
+      prev
+        ? {
+            ...prev,
+            members: prev.members.map((m) =>
+              m.id === userId ? { ...m, avatarUrl: null } : m
+            ),
+          }
+        : prev
+    );
+
+    if (liveMode && userId) {
+      const supabase = createClient();
+      if (supabase) {
+        try {
+          await updateProfileAvatar(supabase, userId, null);
+        } catch {
+          setAvatarUrl(prevAvatar);
+          setAvatarError(locale === "zh-TW" ? "移除頭像失敗。" : "Failed to remove photo.");
+        }
+      }
+    }
+  };
+
   const handleSaveDisplayName = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = displayNameDraft.trim();
@@ -1100,6 +1210,7 @@ export function AppShell() {
                             item={item}
                             category={cat}
                             sourceLedger={isCentral ? ledgerById.get(item.ledgerId) : undefined}
+                            payerAvatarUrl={getAvatarForPayer(item.paidById, item.paidBy)}
                             paymentMethods={paymentMethods}
                             baseCurrency={activeLedger.baseCurrency}
                             locale={locale}
@@ -1254,9 +1365,16 @@ export function AppShell() {
 
                 <Card className="space-y-3 p-4">
                   <h2 className="text-sm font-semibold">{t.stats.byPayer}</h2>
-                  {statsByPayer.map(({ payer, amount, pct }) => (
+                  {statsByPayer.map(({ payer, paidById, amount, pct }) => (
                     <div key={payer} className="flex items-center justify-between text-sm">
-                      <span className="font-medium">{payer}</span>
+                      <span className="flex items-center gap-2 font-medium">
+                        <UserAvatar
+                          name={payer}
+                          avatarUrl={getAvatarForPayer(paidById, payer)}
+                          size="md"
+                        />
+                        <span>{payer}</span>
+                      </span>
                       <span className="text-[var(--fl-text-muted)]">
                         {formatMoney(amount, activeLedger.baseCurrency, locale)} ({pct}%)
                       </span>
@@ -1277,13 +1395,99 @@ export function AppShell() {
               icon={<Cloud className="h-4 w-4 text-[var(--fl-accent)]" />}
               title={t.settings.account}
               summary={
-                <Badge variant={liveMode ? "success" : "muted"}>
-                  {displayName || (liveMode ? t.settings.modeLive : t.settings.modePreview)}
-                </Badge>
+                <span className="inline-flex items-center gap-1.5">
+                  <UserAvatar
+                    name={displayName || userEmail || "Me"}
+                    avatarUrl={avatarUrl}
+                    size="sm"
+                  />
+                  <Badge variant={liveMode ? "success" : "muted"}>
+                    {displayName || (liveMode ? t.settings.modeLive : t.settings.modePreview)}
+                  </Badge>
+                </span>
               }
             >
-              <div className="space-y-3">
-                <form onSubmit={handleSaveDisplayName} className="space-y-1.5">
+              <div className="space-y-4">
+                {/* Profile Picture Uploader (Camera + Photo Library) */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+                      {t.settings.avatar}
+                    </span>
+                    {avatarSavedToast && (
+                      <span className="text-xs font-semibold text-[var(--fl-success)]">
+                        ✓ {t.settings.avatarSaved}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-3.5">
+                    <UserAvatar
+                      name={displayName || userEmail || "Me"}
+                      avatarUrl={avatarUrl}
+                      size="lg"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={uploadingAvatar}
+                        onClick={() => cameraInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-xs font-medium text-[var(--fl-text)] hover:border-[var(--fl-accent)] disabled:opacity-50"
+                      >
+                        <Camera className="h-3.5 w-3.5 text-[var(--fl-accent)]" />
+                        {t.settings.takePhoto}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={uploadingAvatar}
+                        onClick={() => photoInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-xs font-medium text-[var(--fl-text)] hover:border-[var(--fl-accent)] disabled:opacity-50"
+                      >
+                        <ImageIcon className="h-3.5 w-3.5 text-[var(--fl-accent)]" />
+                        {t.settings.choosePhoto}
+                      </button>
+
+                      {avatarUrl && (
+                        <button
+                          type="button"
+                          disabled={uploadingAvatar}
+                          onClick={handleRemoveAvatar}
+                          className="inline-flex items-center gap-1 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-2.5 py-2 text-xs font-medium text-[var(--fl-danger)] hover:bg-[var(--fl-danger-soft)] disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          {t.settings.removePhoto}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Hidden file inputs for Camera & Photo Library */}
+                  <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="user"
+                    onChange={handleAvatarSelected}
+                    className="hidden"
+                  />
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleAvatarSelected}
+                    className="hidden"
+                  />
+
+                  {avatarError && (
+                    <p className="text-xs font-medium text-[var(--fl-danger)]">{avatarError}</p>
+                  )}
+                </div>
+
+                <form
+                  onSubmit={handleSaveDisplayName}
+                  className="space-y-1.5 border-t border-[var(--fl-border)] pt-3"
+                >
                   <div className="flex items-center justify-between">
                     <label
                       htmlFor="settings-display-name"

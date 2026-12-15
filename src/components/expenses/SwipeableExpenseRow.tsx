@@ -7,6 +7,7 @@ import {
   formatPaymentMethodLabel,
   getPaymentMethodEmoji,
 } from "@/lib/payment-methods";
+import { UserAvatar } from "@/components/ui/user-avatar";
 import type {
   Category,
   Expense,
@@ -22,6 +23,7 @@ interface SwipeableExpenseRowProps {
   item: Expense;
   category: Category;
   sourceLedger?: Ledger;
+  payerAvatarUrl?: string | null;
   paymentMethods: PaymentMethodItem[];
   baseCurrency: CurrencyCode;
   locale: Locale;
@@ -36,6 +38,7 @@ export function SwipeableExpenseRow({
   item,
   category,
   sourceLedger,
+  payerAvatarUrl,
   paymentMethods,
   baseCurrency,
   locale,
@@ -195,7 +198,10 @@ export function SwipeableExpenseRow({
                 </>
               )}
               <span>·</span>
-              <span>{item.paidBy}</span>
+              <span className="inline-flex items-center gap-1">
+                <UserAvatar name={item.paidBy} avatarUrl={payerAvatarUrl} size="xs" />
+                <span>{item.paidBy}</span>
+              </span>
             </div>
             {item.note && (
               <p className="mt-0.5 truncate text-[11px] text-[var(--fl-text-subtle)]">

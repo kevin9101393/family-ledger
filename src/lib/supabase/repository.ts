@@ -77,7 +77,7 @@ export async function fetchWorkspaceData(
   if (famObj) {
     const { data: memberRows } = await supabase
       .from("family_members")
-      .select("user_id, role, profiles(id, display_name)")
+      .select("user_id, role, profiles(id, display_name, avatar_url)")
       .eq("family_id", famObj.id);
 
     const members: MemberProfile[] = (memberRows ?? []).map((row) => {
@@ -87,6 +87,7 @@ export async function fetchWorkspaceData(
       return {
         id: row.user_id,
         displayName: name,
+        avatarUrl: p?.avatar_url ?? null,
         role: row.role as "owner" | "member",
       };
     });
@@ -184,6 +185,7 @@ export async function fetchWorkspaceData(
     profile: {
       id: user.id,
       displayName,
+      avatarUrl: profileRow?.avatar_url ?? null,
       preferredLocale: profileRow?.preferred_locale === "en" ? "en" : "zh-TW",
       defaultCurrency: profileRow?.default_currency || "TWD",
       excludedLedgerIds,
@@ -394,6 +396,18 @@ export async function updateExpenseRecord(
 
 export async function deleteExpenseRecord(supabase: SupabaseClient, expenseId: string) {
   const { error } = await supabase.from("expenses").delete().eq("id", expenseId);
+  if (error) throw error;
+}
+
+export async function updateProfileAvatar(
+  supabase: SupabaseClient,
+  userId: string,
+  avatarUrl: string | null
+) {
+  const { error } = await supabase
+    .from("profiles")
+    .update({ avatar_url: avatarUrl })
+    .eq("id", userId);
   if (error) throw error;
 }
 

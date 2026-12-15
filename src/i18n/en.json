@@ -96,6 +96,11 @@
   "settings": {
     "title": "Settings",
     "account": "Account",
+    "avatar": "Profile Picture",
+    "takePhoto": "Camera",
+    "choosePhoto": "Photos",
+    "removePhoto": "Remove",
+    "avatarSaved": "Photo updated",
     "displayName": "Display Name",
     "saveName": "Save",
     "nameSaved": "Saved",
