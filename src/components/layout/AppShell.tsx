@@ -77,7 +77,6 @@ import { cn } from "@/lib/utils";
 
 type TabId = "expenses" | "ledgers" | "stats" | "settings";
 
-const TAB_ORDER: TabId[] = ["expenses", "ledgers", "stats", "settings"];
 const CENTRAL_LEDGER_ID = "__all__";
 const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
 const PAYMENT_METHODS_STORAGE_KEY = "fl-payment-methods";
@@ -1131,31 +1130,9 @@ export function AppShell() {
       </header>
       )}
 
-      {/* Main Content Area with Boundary Stretch & Horizontal Tab Swipe */}
+      {/* Main Content Area with Stiffer Rubber-Band Boundary Stretch on All Pages */}
       <RubberBandScroll
         enabled
-        canSwipeLeft={TAB_ORDER.indexOf(activeTab) < TAB_ORDER.length - 1}
-        canSwipeRight={TAB_ORDER.indexOf(activeTab) > 0}
-        onSwipeLeft={() => {
-          const idx = TAB_ORDER.indexOf(activeTab);
-          if (idx < TAB_ORDER.length - 1) {
-            setSwitcherOpen(false);
-            setOpenSwipeId(null);
-            setOpenLedgerSwipeId(null);
-            setActiveTab(TAB_ORDER[idx + 1]);
-            window.scrollTo({ top: 0 });
-          }
-        }}
-        onSwipeRight={() => {
-          const idx = TAB_ORDER.indexOf(activeTab);
-          if (idx > 0) {
-            setSwitcherOpen(false);
-            setOpenSwipeId(null);
-            setOpenLedgerSwipeId(null);
-            setActiveTab(TAB_ORDER[idx - 1]);
-            window.scrollTo({ top: 0 });
-          }
-        }}
         className="flex-1 space-y-4 px-4 pt-4 pb-36"
       >
         {saveToast && (

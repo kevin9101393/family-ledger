@@ -85,11 +85,7 @@ function SwipeablePaymentRow({
   const typeMeta = PAYMENT_METHOD_TYPES.find((x) => x.id === method.type);
 
   return (
-    <div
-      data-swipeable-row="true"
-      data-swipe-open={isOpen ? "true" : "false"}
-      className="relative overflow-hidden select-none"
-    >
+    <div className="relative overflow-hidden select-none">
       <div
         className="absolute inset-y-0 right-0 flex items-stretch"
         style={{ width: ACTION_WIDTH }}
