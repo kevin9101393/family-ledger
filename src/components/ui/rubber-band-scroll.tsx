@@ -2,8 +2,8 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
-const MAX_TOP_STRETCH = 38;
-const MAX_BOTTOM_STRETCH = 36;
+const MAX_TOP_STRETCH = 48;
+const MAX_BOTTOM_STRETCH = 48;
 
 interface RubberBandScrollProps {
   enabled: boolean;
@@ -19,6 +19,7 @@ export function RubberBandScroll({
   const [stretchY, setStretchY] = useState(0);
   const [stretching, setStretching] = useState(false);
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const startXRef = useRef(0);
   const startYRef = useRef(0);
   const lockRef = useRef<"horizontal" | "vertical" | null>(null);
@@ -34,98 +35,117 @@ export function RubberBandScroll({
   }, [enabled]);
 
   useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !enabled) return;
+
+    const isAtTop = () => window.scrollY <= 1;
+    const isAtBottom = () =>
+      window.scrollY + window.innerHeight >=
+      document.documentElement.scrollHeight - 2;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      startXRef.current = e.touches[0].clientX;
+      startYRef.current = e.touches[0].clientY;
+      lockRef.current = null;
+      activeBoundaryRef.current = null;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const clientX = e.touches[0].clientX;
+      const clientY = e.touches[0].clientY;
+      const dx = clientX - startXRef.current;
+      const dy = clientY - startYRef.current;
+
+      if (lockRef.current === null) {
+        if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+        lockRef.current = Math.abs(dx) > Math.abs(dy) ? "horizontal" : "vertical";
+      }
+
+      if (lockRef.current !== "vertical") return;
+
+      if (activeBoundaryRef.current === null) {
+        if (dy > 0 && isAtTop()) {
+          activeBoundaryRef.current = "top";
+          startYRef.current = clientY;
+        } else if (dy < 0 && isAtBottom()) {
+          activeBoundaryRef.current = "bottom";
+          startYRef.current = clientY;
+        } else {
+          return;
+        }
+      }
+
+      const pullDelta = clientY - startYRef.current;
+
+      if (activeBoundaryRef.current === "top") {
+        if (pullDelta <= 0) {
+          activeBoundaryRef.current = null;
+          setStretching(false);
+          setStretchY(0);
+          return;
+        }
+        if (e.cancelable) e.preventDefault();
+        const damped = Math.min(MAX_TOP_STRETCH, Math.pow(pullDelta, 0.74) * 1.15);
+        setStretching(true);
+        setStretchY(damped);
+      } else if (activeBoundaryRef.current === "bottom") {
+        if (pullDelta >= 0) {
+          activeBoundaryRef.current = null;
+          setStretching(false);
+          setStretchY(0);
+          return;
+        }
+        if (e.cancelable) e.preventDefault();
+        const damped = Math.min(MAX_BOTTOM_STRETCH, Math.pow(-pullDelta, 0.74) * 1.15);
+        setStretching(true);
+        setStretchY(-damped);
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (activeBoundaryRef.current !== null) {
+        activeBoundaryRef.current = null;
+        setStretching(false);
+        setStretchY(0);
+      }
+      lockRef.current = null;
+    };
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+
     return () => {
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
       if (wheelResetTimerRef.current !== null) {
         window.clearTimeout(wheelResetTimerRef.current);
       }
     };
-  }, []);
+  }, [enabled]);
 
-  const isAtTop = () => window.scrollY <= 1;
-  const isAtBottom = () =>
-    window.scrollY + window.innerHeight >=
-    document.documentElement.scrollHeight - 2;
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (!enabled || e.touches.length !== 1) return;
-    startXRef.current = e.touches[0].clientX;
-    startYRef.current = e.touches[0].clientY;
-    lockRef.current = null;
-    activeBoundaryRef.current = null;
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (!enabled || e.touches.length !== 1) return;
-    const dx = e.touches[0].clientX - startXRef.current;
-    const dy = e.touches[0].clientY - startYRef.current;
-
-    if (lockRef.current === null) {
-      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-      lockRef.current = Math.abs(dx) > Math.abs(dy) ? "horizontal" : "vertical";
-    }
-
-    if (lockRef.current !== "vertical") return;
-
-    if (activeBoundaryRef.current === null) {
-      if (dy > 0 && isAtTop()) {
-        activeBoundaryRef.current = "top";
-        startYRef.current = e.touches[0].clientY;
-        return;
-      }
-      if (dy < 0 && isAtBottom()) {
-        activeBoundaryRef.current = "bottom";
-        startYRef.current = e.touches[0].clientY;
-        return;
-      }
-      return;
-    }
-
-    const pullDelta = e.touches[0].clientY - startYRef.current;
-
-    if (activeBoundaryRef.current === "top") {
-      if (pullDelta <= 0) {
-        activeBoundaryRef.current = null;
-        setStretching(false);
-        setStretchY(0);
-        return;
-      }
-      const damped = Math.min(MAX_TOP_STRETCH, Math.pow(pullDelta, 0.68) * 0.9);
-      setStretching(true);
-      setStretchY(damped);
-    } else if (activeBoundaryRef.current === "bottom") {
-      if (pullDelta >= 0) {
-        activeBoundaryRef.current = null;
-        setStretching(false);
-        setStretchY(0);
-        return;
-      }
-      const damped = Math.min(MAX_BOTTOM_STRETCH, Math.pow(-pullDelta, 0.68) * 0.85);
-      setStretching(true);
-      setStretchY(-damped);
-    }
-  };
-
-  const handleTouchEnd = () => {
-    if (!enabled) return;
-    activeBoundaryRef.current = null;
-    lockRef.current = null;
-    setStretching(false);
-    setStretchY(0);
-  };
-
-  // Subtle wheel/trackpad boundary bounce for desktop browsers
+  // Subtle stiff wheel/trackpad boundary bounce for desktop browsers
   const handleWheel = (e: React.WheelEvent) => {
     if (!enabled) return;
-    const pullingTop = e.deltaY < 0 && isAtTop();
-    const pullingBottom = e.deltaY > 0 && isAtBottom();
+    const atTop = window.scrollY <= 1;
+    const atBottom =
+      window.scrollY + window.innerHeight >=
+      document.documentElement.scrollHeight - 2;
+    const pullingTop = e.deltaY < 0 && atTop;
+    const pullingBottom = e.deltaY > 0 && atBottom;
     if (!pullingTop && !pullingBottom) return;
 
     wheelAccumRef.current = Math.max(
-      -90,
-      Math.min(90, wheelAccumRef.current - e.deltaY * 0.3)
+      -100,
+      Math.min(100, wheelAccumRef.current - e.deltaY * 0.35)
     );
     const mag = Math.abs(wheelAccumRef.current);
-    const damped = Math.min(18, Math.pow(mag, 0.68) * 0.6);
+    const damped = Math.min(24, Math.pow(mag, 0.72) * 0.75);
     setStretching(true);
     setStretchY(Math.sign(wheelAccumRef.current) * damped);
 
@@ -136,19 +156,16 @@ export function RubberBandScroll({
       wheelAccumRef.current = 0;
       setStretching(false);
       setStretchY(0);
-    }, 110);
+    }, 120);
   };
 
-  const scaleY = 1 + Math.min(0.012, Math.abs(stretchY) * 0.00025);
+  const scaleY = 1 + Math.min(0.02, Math.abs(stretchY) * 0.0004);
 
   return (
     <div
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      onTouchCancel={handleTouchEnd}
+      ref={containerRef}
       onWheel={handleWheel}
-      className="relative flex flex-1 flex-col"
+      className="relative flex min-h-[calc(100dvh-72px)] flex-1 flex-col"
     >
       <main
         className={className}
