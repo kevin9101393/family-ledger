@@ -369,7 +369,21 @@ export function AppShell() {
         months.add(e.expenseDate.slice(0, 7));
       }
     }
-    return Array.from(months).sort((a, b) => b.localeCompare(a));
+    if (months.size === 0) return [];
+
+    const now = new Date();
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    months.add(currentMonth);
+
+    const all = Array.from(months);
+    const currentAndFuture = all
+      .filter((m) => m >= currentMonth)
+      .sort((a, b) => a.localeCompare(b));
+    const past = all
+      .filter((m) => m < currentMonth)
+      .sort((a, b) => b.localeCompare(a));
+
+    return [...currentAndFuture, ...past];
   }, [ledgerExpensesAll, activeLedger?.baseCurrency]);
 
   const activeDisplayRows: DisplayExpenseRow[] = useMemo(() => {
