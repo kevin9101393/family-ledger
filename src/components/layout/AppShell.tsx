@@ -54,9 +54,14 @@ import {
   createFamilyGroup,
   createLedgerRecord,
   deleteExpenseRecord,
+  deleteFamilyGroup,
   deleteLedgerRecord,
   fetchWorkspaceData,
   joinFamilyByCode,
+  leaveFamilyGroup,
+  regenerateFamilyInviteCode,
+  removeFamilyMember,
+  renameFamilyGroup,
   updateExpenseRecord,
   updateLedgerRecord,
   updateLedgerSharing,
@@ -900,6 +905,69 @@ export function AppShell() {
         { id: "wife", displayName: "Wife", role: "member" },
       ],
     });
+  };
+
+  const handleRenameFamily = async (name: string) => {
+    if (!family) return;
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      await renameFamilyGroup(supabase, family.id, name);
+      await loadLiveWorkspace();
+      return;
+    }
+    setFamily((prev) => (prev ? { ...prev, name } : prev));
+  };
+
+  const handleRegenerateInviteCode = async () => {
+    if (!family) return;
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      const nextCode = await regenerateFamilyInviteCode(supabase, family.id);
+      setFamily((prev) => (prev ? { ...prev, inviteCode: nextCode } : prev));
+      return;
+    }
+    const nextCode = Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, "X");
+    setFamily((prev) => (prev ? { ...prev, inviteCode: nextCode } : prev));
+  };
+
+  const handleRemoveFamilyMember = async (member: MemberProfile) => {
+    if (!family) return;
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      await removeFamilyMember(supabase, family.id, member.id);
+      await loadLiveWorkspace();
+      return;
+    }
+    setFamily((prev) =>
+      prev ? { ...prev, members: prev.members.filter((m) => m.id !== member.id) } : prev
+    );
+  };
+
+  const handleLeaveFamily = async () => {
+    if (!family || !userId) return;
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      await leaveFamilyGroup(supabase, family.id, userId);
+      await loadLiveWorkspace();
+      return;
+    }
+    setFamily(null);
+  };
+
+  const handleDeleteFamily = async () => {
+    if (!family) return;
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      await deleteFamilyGroup(supabase, family.id);
+      await loadLiveWorkspace();
+      return;
+    }
+    setFamily(null);
   };
 
   const handleAvatarSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1917,11 +1985,17 @@ export function AppShell() {
               onRemove={handleRemovePaymentMethod}
             />
 
-            {/* Foldable Family Group Pairing Panel */}
+            {/* Foldable Family Group Pairing & Management Panel */}
             <FamilyPanel
               family={family}
+              currentUserId={userId}
               onCreateFamily={handleCreateFamily}
               onJoinFamily={handleJoinFamily}
+              onRenameFamily={handleRenameFamily}
+              onRegenerateInviteCode={handleRegenerateInviteCode}
+              onRemoveMember={handleRemoveFamilyMember}
+              onLeaveFamily={handleLeaveFamily}
+              onDeleteFamily={handleDeleteFamily}
             />
 
             {/* Foldable Bilingual Language Switch */}

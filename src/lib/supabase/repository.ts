@@ -220,6 +220,80 @@ export async function joinFamilyByCode(supabase: SupabaseClient, code: string) {
   return data;
 }
 
+export async function renameFamilyGroup(
+  supabase: SupabaseClient,
+  familyId: string,
+  name: string
+) {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error("Group name cannot be empty");
+  const { error } = await supabase
+    .from("families")
+    .update({ name: trimmed })
+    .eq("id", familyId);
+  if (error) throw error;
+}
+
+export async function regenerateFamilyInviteCode(
+  supabase: SupabaseClient,
+  familyId: string
+): Promise<string> {
+  const nextCode = Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, "X");
+  const { data, error } = await supabase
+    .from("families")
+    .update({ invite_code: nextCode })
+    .eq("id", familyId)
+    .select("invite_code")
+    .single();
+  if (error) throw error;
+  return (data?.invite_code as string) || nextCode;
+}
+
+export async function removeFamilyMember(
+  supabase: SupabaseClient,
+  familyId: string,
+  memberId: string
+) {
+  const { error } = await supabase.rpc("remove_family_member", {
+    p_family_id: familyId,
+    p_member_id: memberId,
+  });
+  if (error) throw error;
+}
+
+export async function leaveFamilyGroup(
+  supabase: SupabaseClient,
+  familyId: string,
+  userId: string
+) {
+  const { error } = await supabase.rpc("leave_family_group", {
+    p_family_id: familyId,
+  });
+  if (error) {
+    // Graceful fallback if 0009_family_management.sql hasn't been run yet
+    if (error.message?.includes("leave_family_group")) {
+      const { error: delErr } = await supabase
+        .from("family_members")
+        .delete()
+        .eq("family_id", familyId)
+        .eq("user_id", userId);
+      if (delErr) throw delErr;
+      return;
+    }
+    throw error;
+  }
+}
+
+export async function deleteFamilyGroup(
+  supabase: SupabaseClient,
+  familyId: string
+) {
+  const { error } = await supabase.rpc("delete_family_group", {
+    p_family_id: familyId,
+  });
+  if (error) throw error;
+}
+
 export async function createLedgerRecord(
   supabase: SupabaseClient,
   input: {
