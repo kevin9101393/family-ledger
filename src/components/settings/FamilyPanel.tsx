@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { Users, Copy, Check } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import type { FamilyInfo } from "@/types/ledger";
-import { Card } from "@/components/ui/card";
+import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 
 interface FamilyPanelProps {
@@ -72,16 +72,13 @@ export function FamilyPanel({
   };
 
   return (
-    <Card className="space-y-4 p-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Users className="h-4 w-4 text-[var(--fl-success)]" />
-          <span>{t.settings.familySync}</span>
-        </div>
-        {family && <Badge variant="success">{family.name}</Badge>}
-      </div>
-
-      {family ? (
+    <CollapsibleCard
+      icon={<Users className="h-4 w-4 text-[var(--fl-success)]" />}
+      title={t.settings.familySync}
+      summary={family ? <Badge variant="success">{family.name}</Badge> : undefined}
+    >
+      <div className="space-y-4">
+        {family ? (
         <div className="space-y-3">
           <div className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] p-3">
             <p className="text-[11px] text-[var(--fl-text-muted)]">
@@ -170,6 +167,7 @@ export function FamilyPanel({
           {error}
         </p>
       )}
-    </Card>
+      </div>
+    </CollapsibleCard>
   );
 }

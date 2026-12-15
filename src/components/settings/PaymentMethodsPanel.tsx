@@ -5,7 +5,7 @@ import { CreditCard, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { PAYMENT_METHOD_TYPES } from "@/lib/payment-methods";
 import type { Locale, PaymentMethodItem, PaymentMethodType } from "@/types/ledger";
-import { Card } from "@/components/ui/card";
+import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 
 const ACTION_WIDTH = 76;
@@ -171,76 +171,74 @@ export function PaymentMethodsPanel({
 
   return (
     <>
-      <Card className="space-y-3.5 p-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <CreditCard className="h-4 w-4 text-[var(--fl-accent)]" />
-            <span>{t.settings.paymentMethods}</span>
+      <CollapsibleCard
+        icon={<CreditCard className="h-4 w-4 text-[var(--fl-accent)]" />}
+        title={t.settings.paymentMethods}
+        summary={<Badge variant="muted">{methods.length + 1}</Badge>}
+      >
+        <div className="space-y-3.5">
+          {/* Existing methods list (Cash always first & default; custom methods swipe left to delete) */}
+          <div className="divide-y divide-[var(--fl-border)] overflow-hidden rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)]">
+            <div className="flex items-center justify-between px-3 py-2.5 text-sm">
+              <span className="flex items-center gap-2 font-medium">
+                <span>💵</span>
+                <span>{t.expense.cash}</span>
+              </span>
+              <span className="text-[11px] font-medium text-[var(--fl-text-subtle)]">
+                {t.settings.defaultLabel}
+              </span>
+            </div>
+
+            {methods.map((m) => (
+              <SwipeablePaymentRow
+                key={m.id}
+                method={m}
+                locale={locale}
+                deleteLabel={t.expense.delete}
+                isOpen={openSwipeId === m.id}
+                onOpenChange={(open) =>
+                  setOpenSwipeId(open ? m.id : openSwipeId === m.id ? null : openSwipeId)
+                }
+                onRequestDelete={(item) => setPendingDelete(item)}
+              />
+            ))}
           </div>
-          <Badge variant="muted">{methods.length + 1}</Badge>
+
+          {/* Add new payment method / credit card */}
+          <form onSubmit={handleSubmit} className="space-y-2">
+            <div className="flex gap-2">
+              <select
+                value={type}
+                onChange={(e) => setType(e.target.value as PaymentMethodType)}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-xs font-medium outline-none focus:border-[var(--fl-accent)]"
+              >
+                {PAYMENT_METHOD_TYPES.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.emoji} {locale === "zh-TW" ? opt.labelZh : opt.labelEn}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t.settings.paymentMethodPlaceholder}
+                className="min-w-0 flex-1 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
+              />
+
+              <button
+                type="submit"
+                disabled={!name.trim()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-3 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] disabled:opacity-40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t.settings.addPaymentMethod}
+              </button>
+            </div>
+          </form>
         </div>
-
-        {/* Existing methods list (Cash always first & default; custom methods swipe left to delete) */}
-        <div className="divide-y divide-[var(--fl-border)] overflow-hidden rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)]">
-          <div className="flex items-center justify-between px-3 py-2.5 text-sm">
-            <span className="flex items-center gap-2 font-medium">
-              <span>💵</span>
-              <span>{t.expense.cash}</span>
-            </span>
-            <span className="text-[11px] font-medium text-[var(--fl-text-subtle)]">
-              {t.settings.defaultLabel}
-            </span>
-          </div>
-
-          {methods.map((m) => (
-            <SwipeablePaymentRow
-              key={m.id}
-              method={m}
-              locale={locale}
-              deleteLabel={t.expense.delete}
-              isOpen={openSwipeId === m.id}
-              onOpenChange={(open) =>
-                setOpenSwipeId(open ? m.id : openSwipeId === m.id ? null : openSwipeId)
-              }
-              onRequestDelete={(item) => setPendingDelete(item)}
-            />
-          ))}
-        </div>
-
-        {/* Add new payment method / credit card */}
-        <form onSubmit={handleSubmit} className="space-y-2">
-          <div className="flex gap-2">
-            <select
-              value={type}
-              onChange={(e) => setType(e.target.value as PaymentMethodType)}
-              className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-2 text-xs font-medium outline-none focus:border-[var(--fl-accent)]"
-            >
-              {PAYMENT_METHOD_TYPES.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.emoji} {locale === "zh-TW" ? opt.labelZh : opt.labelEn}
-                </option>
-              ))}
-            </select>
-
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t.settings.paymentMethodPlaceholder}
-              className="min-w-0 flex-1 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
-            />
-
-            <button
-              type="submit"
-              disabled={!name.trim()}
-              className="inline-flex shrink-0 items-center gap-1 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-3 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] disabled:opacity-40"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t.settings.addPaymentMethod}
-            </button>
-          </div>
-        </form>
-      </Card>
+      </CollapsibleCard>
 
       {/* Delete Payment Method Confirmation Modal */}
       {pendingDelete && (

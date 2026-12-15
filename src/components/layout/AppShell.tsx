@@ -11,7 +11,6 @@ import {
   Users,
   Lock,
   Globe,
-  Smartphone,
   Plus,
   LogOut,
   Cloud,
@@ -56,6 +55,7 @@ import type {
   ProposedExpense,
 } from "@/types/ledger";
 import { Card } from "@/components/ui/card";
+import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 import { AiQuickBar } from "@/components/ai/AiQuickBar";
 import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewLedgerModal";
@@ -1275,139 +1275,128 @@ export function AppShell() {
         )}
 
         {activeTab === "settings" && (
-          <section className="space-y-4">
+          <section className="space-y-3">
             <h1 className="px-1 text-lg font-bold">{t.settings.title}</h1>
 
-            {/* Connection & Account Status */}
-            <Card className="space-y-3 p-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-semibold">
-                  <Cloud className="h-4 w-4 text-[var(--fl-accent)]" />
-                  <span>{t.settings.account}</span>
-                </div>
+            {/* Foldable Account Section */}
+            <CollapsibleCard
+              icon={<Cloud className="h-4 w-4 text-[var(--fl-accent)]" />}
+              title={t.settings.account}
+              summary={
                 <Badge variant={liveMode ? "success" : "muted"}>
-                  {liveMode ? t.settings.modeLive : t.settings.modePreview}
+                  {displayName || (liveMode ? t.settings.modeLive : t.settings.modePreview)}
                 </Badge>
-              </div>
-
-              <form
-                onSubmit={handleSaveDisplayName}
-                className="space-y-1.5 border-t border-[var(--fl-border)] pt-3"
-              >
-                <div className="flex items-center justify-between">
-                  <label
-                    htmlFor="settings-display-name"
-                    className="text-xs font-medium text-[var(--fl-text-muted)]"
-                  >
-                    {t.settings.displayName}
-                  </label>
-                  {nameSavedToast && (
-                    <span className="text-xs font-semibold text-[var(--fl-success)]">
-                      ✓ {t.settings.nameSaved}
-                    </span>
+              }
+            >
+              <div className="space-y-3">
+                <form onSubmit={handleSaveDisplayName} className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor="settings-display-name"
+                      className="text-xs font-medium text-[var(--fl-text-muted)]"
+                    >
+                      {t.settings.displayName}
+                    </label>
+                    {nameSavedToast && (
+                      <span className="text-xs font-semibold text-[var(--fl-success)]">
+                        ✓ {t.settings.nameSaved}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      id="settings-display-name"
+                      type="text"
+                      required
+                      value={displayNameDraft}
+                      onChange={(e) => setDisplayNameDraft(e.target.value)}
+                      placeholder={t.auth.displayNamePlaceholder}
+                      className="flex-1 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={
+                        savingName ||
+                        !displayNameDraft.trim() ||
+                        displayNameDraft.trim() === displayName
+                      }
+                      className="shrink-0 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] disabled:opacity-40"
+                    >
+                      {savingName ? "..." : t.settings.saveName}
+                    </button>
+                  </div>
+                  {nameError && (
+                    <p className="text-xs font-medium text-[var(--fl-danger)]">{nameError}</p>
                   )}
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    id="settings-display-name"
-                    type="text"
-                    required
-                    value={displayNameDraft}
-                    onChange={(e) => setDisplayNameDraft(e.target.value)}
-                    placeholder={t.auth.displayNamePlaceholder}
-                    className="flex-1 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={
-                      savingName ||
-                      !displayNameDraft.trim() ||
-                      displayNameDraft.trim() === displayName
-                    }
-                    className="shrink-0 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] disabled:opacity-40"
-                  >
-                    {savingName ? "..." : t.settings.saveName}
-                  </button>
-                </div>
-                {nameError && (
-                  <p className="text-xs font-medium text-[var(--fl-danger)]">{nameError}</p>
+                </form>
+
+                {liveMode && (
+                  <div className="flex items-center justify-between border-t border-[var(--fl-border)] pt-3 text-xs">
+                    <span className="truncate text-[var(--fl-text-muted)]">{userEmail}</span>
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="inline-flex items-center gap-1 font-semibold text-[var(--fl-danger)]"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      {t.auth.signOut}
+                    </button>
+                  </div>
                 )}
-              </form>
+              </div>
+            </CollapsibleCard>
 
-              {liveMode && (
-                <div className="flex items-center justify-between border-t border-[var(--fl-border)] pt-3 text-xs">
-                  <span className="truncate text-[var(--fl-text-muted)]">{userEmail}</span>
-                  <button
-                    type="button"
-                    onClick={handleSignOut}
-                    className="inline-flex items-center gap-1 font-semibold text-[var(--fl-danger)]"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    {t.auth.signOut}
-                  </button>
-                </div>
-              )}
-            </Card>
-
-            {/* Payment Methods & Credit Cards Panel */}
+            {/* Foldable Payment Methods & Credit Cards Panel */}
             <PaymentMethodsPanel
               methods={paymentMethods}
               onAdd={handleAddPaymentMethod}
               onRemove={handleRemovePaymentMethod}
             />
 
-            {/* Family Group Pairing Panel */}
+            {/* Foldable Family Group Pairing Panel */}
             <FamilyPanel
               family={family}
               onCreateFamily={handleCreateFamily}
               onJoinFamily={handleJoinFamily}
             />
 
-            {/* Bilingual Language Switch */}
-            <Card className="p-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <Globe className="h-4 w-4 text-[var(--fl-accent)]" />
-                  <span className="text-sm font-medium">{t.settings.language}</span>
-                </div>
-                <div className="inline-flex rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] p-1 text-xs font-medium">
-                  <button
-                    type="button"
-                    onClick={() => handleLanguageChange("zh-TW")}
-                    className={cn(
-                      "rounded-md px-3 py-1 transition",
-                      locale === "zh-TW"
-                        ? "bg-[var(--fl-surface)] text-[var(--fl-text)] shadow-sm"
-                        : "text-[var(--fl-text-muted)]"
-                    )}
-                  >
-                    繁體中文
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleLanguageChange("en")}
-                    className={cn(
-                      "rounded-md px-3 py-1 transition",
-                      locale === "en"
-                        ? "bg-[var(--fl-surface)] text-[var(--fl-text)] shadow-sm"
-                        : "text-[var(--fl-text-muted)]"
-                    )}
-                  >
-                    English
-                  </button>
-                </div>
+            {/* Foldable Bilingual Language Switch */}
+            <CollapsibleCard
+              icon={<Globe className="h-4 w-4 text-[var(--fl-accent)]" />}
+              title={t.settings.language}
+              summary={
+                <Badge variant="muted">
+                  {locale === "zh-TW" ? "繁體中文" : "English"}
+                </Badge>
+              }
+            >
+              <div className="grid grid-cols-2 gap-2 text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => handleLanguageChange("zh-TW")}
+                  className={cn(
+                    "rounded-[var(--fl-radius-sm)] border py-2.5 transition",
+                    locale === "zh-TW"
+                      ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)] font-semibold text-[var(--fl-accent)]"
+                      : "border-[var(--fl-border)] bg-[var(--fl-bg)] text-[var(--fl-text-muted)]"
+                  )}
+                >
+                  繁體中文
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLanguageChange("en")}
+                  className={cn(
+                    "rounded-[var(--fl-radius-sm)] border py-2.5 transition",
+                    locale === "en"
+                      ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)] font-semibold text-[var(--fl-accent)]"
+                      : "border-[var(--fl-border)] bg-[var(--fl-bg)] text-[var(--fl-text-muted)]"
+                  )}
+                >
+                  English
+                </button>
               </div>
-            </Card>
-
-            <Card className="space-y-1.5 p-4">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <Smartphone className="h-4 w-4 text-[var(--fl-accent)]" />
-                <span>{t.settings.pwaTipTitle}</span>
-              </div>
-              <p className="text-xs leading-relaxed text-[var(--fl-text-muted)]">
-                {t.settings.pwaTipDesc}
-              </p>
-            </Card>
+            </CollapsibleCard>
           </section>
         )}
       </main>
