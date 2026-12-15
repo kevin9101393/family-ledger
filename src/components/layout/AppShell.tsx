@@ -1828,7 +1828,10 @@ export function AppShell() {
 
       {/* Floating AI Bar (visible on Feed tab) with subtle fade backdrop */}
       {activeTab === "expenses" && (
-        <div className="pointer-events-none fixed right-0 bottom-[60px] left-0 z-30 mx-auto max-w-[460px] bg-gradient-to-t from-[var(--fl-bg)] via-[var(--fl-bg)]/90 to-transparent px-4 pt-5 pb-3">
+        <div
+          style={{ bottom: "calc(52px + max(0.75rem, env(safe-area-inset-bottom)))" }}
+          className="pointer-events-none fixed right-0 left-0 z-30 mx-auto max-w-[460px] bg-gradient-to-t from-[var(--fl-bg)] via-[var(--fl-bg)]/90 to-transparent px-4 pt-5 pb-3"
+        >
           <div className="pointer-events-auto">
             <AiQuickBar
               activeLedger={activeLedger}
