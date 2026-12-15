@@ -1,11 +1,20 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Wallet, ArrowRight, Globe } from "lucide-react";
+import { Wallet, ArrowRight, Globe, Fingerprint } from "lucide-react";
+import { startAuthentication } from "@simplewebauthn/browser";
+import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import {
+  clearStoredBiometricDevice,
+  getStoredBiometricDevice,
+  isPlatformBiometricSupported,
+  setStoredBiometricDevice,
+  touchLastActivity,
+} from "@/lib/biometrics-client";
 import { useI18n } from "@/i18n/context";
 import { Card } from "@/components/ui/card";
 
@@ -19,8 +28,105 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [loading, setLoading] = useState(false);
+  const [biometricLoading, setBiometricLoading] = useState(false);
+  const [timeoutNotice, setTimeoutNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("reason") === "timeout") {
+      setTimeoutNotice(true);
+    }
+  }, []);
+
+  const handleBiometricSignIn = async () => {
+    setError(null);
+    setInfo(null);
+
+    if (!configured) {
+      setError(t.auth.previewModeNotice);
+      return;
+    }
+
+    const cap = await isPlatformBiometricSupported();
+    if (!cap.secureContext) {
+      setError(t.auth.biometricHttpsRequired);
+      return;
+    }
+    if (!cap.supported) {
+      setError(t.auth.biometricUnsupported);
+      return;
+    }
+
+    setBiometricLoading(true);
+    try {
+      const localDevice = getStoredBiometricDevice();
+
+      const optRes = await fetch("/api/auth/biometric/login-options", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          credentialId: localDevice?.credentialId,
+        }),
+      });
+      const optData = (await optRes.json()) as {
+        options?: PublicKeyCredentialRequestOptionsJSON;
+        code?: string;
+        error?: string;
+      };
+      if (!optRes.ok || !optData.options) {
+        if (optData.code === "MISSING_ADMIN_KEY") {
+          throw new Error(t.settings.biometricsServerMissing);
+        }
+        throw new Error(optData.error || "Could not start biometric sign-in");
+      }
+
+      const credential = await startAuthentication({ optionsJSON: optData.options });
+
+      const verifyRes = await fetch("/api/auth/biometric/login-verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ credential }),
+      });
+      const verifyData = (await verifyRes.json()) as {
+        verified?: boolean;
+        credentialId?: string;
+        email?: string;
+        code?: string;
+        error?: string;
+      };
+
+      if (!verifyRes.ok || !verifyData.verified) {
+        if (verifyData.code === "PASSKEY_NOT_FOUND") {
+          clearStoredBiometricDevice();
+          throw new Error(t.auth.biometricNotSetup);
+        }
+        throw new Error(verifyData.error || "Biometric sign-in failed");
+      }
+
+      if (verifyData.credentialId) {
+        setStoredBiometricDevice({
+          credentialId: verifyData.credentialId,
+          email: verifyData.email || localDevice?.email || "",
+        });
+      }
+
+      touchLastActivity(Date.now());
+      router.push("/");
+      router.refresh();
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      if (name === "NotAllowedError" || name === "AbortError") {
+        setError(t.auth.biometricCancelled);
+      } else {
+        setError(err instanceof Error ? err.message : "Biometric sign-in failed");
+      }
+    } finally {
+      setBiometricLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,6 +147,7 @@ export default function LoginPage() {
           password,
         });
         if (signInErr) throw signInErr;
+        touchLastActivity(Date.now());
         router.push("/");
         router.refresh();
       } else {
@@ -55,6 +162,7 @@ export default function LoginPage() {
         });
         if (signUpErr) throw signUpErr;
         if (data.session) {
+          touchLastActivity(Date.now());
           router.push("/");
           router.refresh();
         } else {
@@ -101,6 +209,12 @@ export default function LoginPage() {
             {t.auth.backToPreview}
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
+        </Card>
+      )}
+
+      {timeoutNotice && (
+        <Card className="mb-4 border-[var(--fl-accent)]/35 bg-[var(--fl-accent-soft)] px-4 py-3 text-xs font-medium text-[var(--fl-accent)]">
+          ⏱ {t.auth.biometricTimeoutBanner}
         </Card>
       )}
 
@@ -171,12 +285,34 @@ export default function LoginPage() {
 
           <button
             type="submit"
-            disabled={loading || !configured}
+            disabled={loading || biometricLoading || !configured}
             className="w-full rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] py-2.5 text-sm font-semibold text-[var(--fl-accent-fg)] shadow-sm transition active:scale-[0.99] disabled:opacity-50"
           >
             {loading ? "..." : mode === "signin" ? t.auth.signIn : t.auth.signUp}
           </button>
         </form>
+
+        {mode === "signin" && (
+          <div className="mt-4 space-y-3">
+            <div className="flex items-center gap-3 text-[11px] text-[var(--fl-text-subtle)]">
+              <span className="h-px flex-1 bg-[var(--fl-border)]" />
+              <span>{t.auth.orDivider}</span>
+              <span className="h-px flex-1 bg-[var(--fl-border)]" />
+            </div>
+
+            <button
+              type="button"
+              disabled={biometricLoading || loading || !configured}
+              onClick={handleBiometricSignIn}
+              className="flex w-full items-center justify-center gap-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-accent)]/45 bg-[var(--fl-accent-soft)] py-2.5 text-sm font-semibold text-[var(--fl-accent)] transition hover:border-[var(--fl-accent)] active:scale-[0.99] disabled:opacity-50"
+            >
+              <Fingerprint className="h-4 w-4" />
+              <span>
+                {biometricLoading ? t.auth.biometricChecking : t.auth.biometricSignIn}
+              </span>
+            </button>
+          </div>
+        )}
 
         <div className="mt-4 text-center">
           <button

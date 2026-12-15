@@ -12,7 +12,15 @@
     "switchToSignIn": "Already have an account? Sign in",
     "checkEmail": "Account created! If email confirmation is enabled, check your inbox before signing in.",
     "previewModeNotice": "Supabase keys are not configured yet — running in local Preview Mode.",
-    "backToPreview": "Back to Preview Mode"
+    "backToPreview": "Back to Preview Mode",
+    "orDivider": "or",
+    "biometricSignIn": "Biometric Quick Sign-In",
+    "biometricChecking": "Verifying biometrics...",
+    "biometricTimeoutBanner": "Signed out automatically after 10 minutes of inactivity.",
+    "biometricHttpsRequired": "Biometric sign-in requires HTTPS. Please open the app via your Vercel URL.",
+    "biometricUnsupported": "Biometric sign-in is not supported on this device or browser.",
+    "biometricNotSetup": "Biometric sign-in isn't enabled on this device yet. Sign in with your password and enable it in Settings.",
+    "biometricCancelled": "Biometric verification was cancelled."
   },
   "nav": {
     "expenses": "Feed",
@@ -136,6 +144,15 @@
     "copied": "Copied",
     "members": "Members",
     "pwaTipTitle": "Add to Home Screen (iOS / Android)",
-    "pwaTipDesc": "Once deployed over HTTPS, use Safari or Chrome 'Add to Home Screen' for a native-like app experience."
+    "pwaTipDesc": "Once deployed over HTTPS, use Safari or Chrome 'Add to Home Screen' for a native-like app experience.",
+    "securityBiometrics": "Security & Biometrics",
+    "biometricsToggleLabel": "Biometric Sign-In (Face ID / Fingerprint)",
+    "biometricsEnabled": "Enabled",
+    "biometricsOff": "Off",
+    "biometricsDesc": "Sign back in instantly with Face ID, Touch ID, or fingerprint after the 10-minute idle sign-out or manual sign-out.",
+    "biometricsAutoSignOutHint": "Auto signs out after 10 minutes of inactivity for security.",
+    "biometricsSaved": "Biometric sign-in enabled",
+    "biometricsDisabled": "Biometric sign-in disabled",
+    "biometricsServerMissing": "Server is missing SUPABASE_SERVICE_ROLE_KEY. Add it to Vercel / .env.local first."
   }
 }

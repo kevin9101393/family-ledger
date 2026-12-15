@@ -33,6 +33,12 @@ import {
   type InstallmentEntry,
 } from "@/lib/installments";
 import { compressAvatarFile } from "@/lib/avatar";
+import {
+  clearLastActivity,
+  getLastActivity,
+  INACTIVITY_TIMEOUT_MS,
+  touchLastActivity,
+} from "@/lib/biometrics-client";
 import { LedgerIcon } from "@/lib/ledger-icons";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -76,6 +82,7 @@ import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
 import { SwipeableExpenseRow } from "@/components/expenses/SwipeableExpenseRow";
 import { FamilyPanel } from "@/components/settings/FamilyPanel";
 import { PaymentMethodsPanel } from "@/components/settings/PaymentMethodsPanel";
+import { BiometricsPanel } from "@/components/settings/BiometricsPanel";
 import { DonutChart } from "@/components/stats/DonutChart";
 import { cn } from "@/lib/utils";
 
@@ -150,6 +157,7 @@ export function AppShell() {
   const inFlightWritesRef = useRef(0);
   const suppressRealtimeUntilRef = useRef(0);
   const realtimeTimerRef = useRef<number | null>(null);
+  const signingOutForIdleRef = useRef(false);
 
   const showSyncError = useCallback(
     (fallbackZh: string, fallbackEn: string) => {
@@ -1033,6 +1041,7 @@ export function AppShell() {
   }, [refreshing, liveMode, loadLiveWorkspace, locale, showSyncError]);
 
   const handleSignOut = async () => {
+    clearLastActivity();
     const supabase = createClient();
     if (supabase) {
       await supabase.auth.signOut();
@@ -1040,6 +1049,83 @@ export function AppShell() {
       router.refresh();
     }
   };
+
+  // Auto sign-out after 10 minutes of inactivity (works across active tabs and backgrounded mobile PWAs)
+  useEffect(() => {
+    if (!liveMode || loading) return;
+
+    const triggerIdleSignOut = async () => {
+      if (signingOutForIdleRef.current) return;
+      signingOutForIdleRef.current = true;
+      clearLastActivity();
+      const supabase = createClient();
+      if (supabase) {
+        try {
+          await supabase.auth.signOut();
+        } catch {
+          // proceed to login redirect even if offline
+        }
+      }
+      router.replace("/login?reason=timeout");
+      router.refresh();
+    };
+
+    const existingLast = getLastActivity();
+    if (existingLast !== null && Date.now() - existingLast >= INACTIVITY_TIMEOUT_MS) {
+      void triggerIdleSignOut();
+      return;
+    }
+    touchLastActivity(Date.now());
+
+    let lastRecorded = Date.now();
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastRecorded >= 5000) {
+        lastRecorded = now;
+        touchLastActivity(now);
+      }
+    };
+
+    const checkInactivity = () => {
+      const last = getLastActivity() ?? lastRecorded;
+      if (Date.now() - last >= INACTIVITY_TIMEOUT_MS) {
+        void triggerIdleSignOut();
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        checkInactivity();
+      }
+    };
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      "pointerdown",
+      "keydown",
+      "touchstart",
+      "scroll",
+      "wheel",
+      "click",
+    ];
+    for (const ev of activityEvents) {
+      window.addEventListener(ev, recordActivity, { passive: true });
+    }
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", checkInactivity);
+    window.addEventListener("pageshow", checkInactivity);
+
+    const intervalId = window.setInterval(checkInactivity, 15_000);
+
+    return () => {
+      for (const ev of activityEvents) {
+        window.removeEventListener(ev, recordActivity);
+      }
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", checkInactivity);
+      window.removeEventListener("pageshow", checkInactivity);
+      window.clearInterval(intervalId);
+    };
+  }, [liveMode, loading, router]);
 
   const ledgerName = (l: Ledger) => (locale === "zh-TW" ? l.nameZh : l.nameEn);
 
@@ -1677,6 +1763,13 @@ export function AppShell() {
                 )}
               </div>
             </CollapsibleCard>
+
+            {/* Foldable Security & Biometrics Panel */}
+            <BiometricsPanel
+              liveMode={liveMode}
+              userEmail={userEmail}
+              userId={userId}
+            />
 
             {/* Foldable Payment Methods & Credit Cards Panel */}
             <PaymentMethodsPanel

@@ -12,7 +12,15 @@
     "switchToSignIn": "已經有帳號？返回登入",
     "checkEmail": "註冊成功！如果已開啟信箱驗證，請先點擊信中連結再登入。",
     "previewModeNotice": "目前尚未設定 Supabase 金鑰，App 正以本地預覽模式運作。",
-    "backToPreview": "返回預覽模式"
+    "backToPreview": "返回預覽模式",
+    "orDivider": "或",
+    "biometricSignIn": "使用生物辨識快速登入",
+    "biometricChecking": "正在驗證生物辨識...",
+    "biometricTimeoutBanner": "已閒置超過 10 分鐘，為保護帳務安全已自動登出。",
+    "biometricHttpsRequired": "生物辨識登入需要 HTTPS 安全連線，請使用 Vercel 正式網址開啟。",
+    "biometricUnsupported": "此裝置或瀏覽器不支援生物辨識登入。",
+    "biometricNotSetup": "此裝置尚未啟用生物辨識登入，請先用密碼登入並到「設定」開啟。",
+    "biometricCancelled": "已取消生物辨識驗證。"
   },
   "nav": {
     "expenses": "明細",
@@ -136,6 +144,15 @@
     "copied": "已複製",
     "members": "群組成員",
     "pwaTipTitle": "加入主畫面 (iOS / Android)",
-    "pwaTipDesc": "部署後可在 Safari 或 Chrome 點選「加入主畫面」，享受原生 App 體驗。"
+    "pwaTipDesc": "部署後可在 Safari 或 Chrome 點選「加入主畫面」，享受原生 App 體驗。",
+    "securityBiometrics": "安全與生物辨識",
+    "biometricsToggleLabel": "生物辨識快速登入（Face ID / 指紋）",
+    "biometricsEnabled": "已啟用",
+    "biometricsOff": "未啟用",
+    "biometricsDesc": "啟用後，閒置 10 分鐘自動登出或手動登出時，可在登入頁一鍵使用 Face ID、Touch ID 或指紋快速登入。",
+    "biometricsAutoSignOutHint": "為保護隱私，App 閒置 10 分鐘後會自動登出。",
+    "biometricsSaved": "已啟用生物辨識登入",
+    "biometricsDisabled": "已停用生物辨識登入",
+    "biometricsServerMissing": "伺服器尚未設定 SUPABASE_SERVICE_ROLE_KEY，請先在 Vercel / .env.local 加入金鑰。"
   }
 }
