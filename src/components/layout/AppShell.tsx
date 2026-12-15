@@ -1133,10 +1133,6 @@ export function AppShell() {
       {/* Main Content Area with Rubber-Band Boundary Stretch on Feed, Ledgers & Stats */}
       <RubberBandScroll
         enabled={activeTab !== "settings"}
-        refreshing={refreshing}
-        pullHint={locale === "zh-TW" ? "下拉重新整理" : "Pull to refresh"}
-        releaseHint={locale === "zh-TW" ? "放開以重新整理" : "Release to refresh"}
-        onPullRefresh={handleManualReload}
         className="flex-1 space-y-4 px-4 pt-4 pb-36"
       >
         {saveToast && (

@@ -1,28 +1,18 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
 
-const MAX_TOP_STRETCH = 76;
+const MAX_TOP_STRETCH = 72;
 const MAX_BOTTOM_STRETCH = 68;
-const PULL_REFRESH_THRESHOLD = 54;
 
 interface RubberBandScrollProps {
   enabled: boolean;
-  refreshing: boolean;
-  pullHint: string;
-  releaseHint: string;
-  onPullRefresh: () => void;
   className?: string;
   children: React.ReactNode;
 }
 
 export function RubberBandScroll({
   enabled,
-  refreshing,
-  pullHint,
-  releaseHint,
-  onPullRefresh,
   className,
   children,
 }: RubberBandScrollProps) {
@@ -99,7 +89,7 @@ export function RubberBandScroll({
         setStretchY(0);
         return;
       }
-      const damped = Math.min(MAX_TOP_STRETCH, Math.pow(pullDelta, 0.8) * 1.45);
+      const damped = Math.min(MAX_TOP_STRETCH, Math.pow(pullDelta, 0.8) * 1.4);
       setStretching(true);
       setStretchY(damped);
     } else if (activeBoundaryRef.current === "bottom") {
@@ -117,15 +107,10 @@ export function RubberBandScroll({
 
   const handleTouchEnd = () => {
     if (!enabled) return;
-    const finalStretch = stretchY;
     activeBoundaryRef.current = null;
     lockRef.current = null;
     setStretching(false);
     setStretchY(0);
-
-    if (finalStretch >= PULL_REFRESH_THRESHOLD && !refreshing) {
-      onPullRefresh();
-    }
   };
 
   // Subtle wheel/trackpad boundary bounce for desktop browsers
@@ -154,7 +139,6 @@ export function RubberBandScroll({
     }, 140);
   };
 
-  const readyToRefresh = stretchY >= PULL_REFRESH_THRESHOLD;
   const scaleY = 1 + Math.min(0.025, Math.abs(stretchY) * 0.00035);
 
   return (
@@ -166,26 +150,6 @@ export function RubberBandScroll({
       onWheel={handleWheel}
       className="relative flex flex-1 flex-col"
     >
-      {/* Pull-to-refresh hint revealed when stretching down at top */}
-      {enabled && stretchY > 12 && (
-        <div
-          className="pointer-events-none flex items-center justify-center gap-1.5 text-xs font-medium text-[var(--fl-text-muted)]"
-          style={{
-            height: `${Math.min(40, stretchY * 0.65)}px`,
-            opacity: Math.min(1, (stretchY - 12) / 36),
-          }}
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 transition-transform ${
-              readyToRefresh ? "rotate-180 text-[var(--fl-accent)]" : ""
-            }`}
-          />
-          <span className={readyToRefresh ? "text-[var(--fl-accent)]" : ""}>
-            {readyToRefresh ? releaseHint : pullHint}
-          </span>
-        </div>
-      )}
-
       <main
         className={className}
         style={{
