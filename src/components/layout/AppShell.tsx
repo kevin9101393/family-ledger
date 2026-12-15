@@ -1636,9 +1636,9 @@ export function AppShell() {
         )}
       </RubberBandScroll>
 
-      {/* Floating AI Bar (visible on Feed tab) */}
+      {/* Floating AI Bar (visible on Feed tab) with subtle fade backdrop */}
       {activeTab === "expenses" && (
-        <div className="pointer-events-none fixed right-0 bottom-[72px] left-0 z-30 mx-auto max-w-[460px] px-4">
+        <div className="pointer-events-none fixed right-0 bottom-[60px] left-0 z-30 mx-auto max-w-[460px] bg-gradient-to-t from-[var(--fl-bg)] via-[var(--fl-bg)]/90 to-transparent px-4 pt-5 pb-3">
           <div className="pointer-events-auto">
             <AiQuickBar
               activeLedger={activeLedger}

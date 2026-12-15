@@ -795,7 +795,7 @@ export function AiQuickBar({
 
       {/* Floating Input Bar OR Active Recording Bar */}
       {recording ? (
-        <div className="flex items-center justify-between gap-2 rounded-[var(--fl-radius-full)] border border-[var(--fl-danger)]/50 bg-[var(--fl-surface)] py-1.5 pr-1.5 pl-3 shadow-[var(--fl-shadow-float)]">
+        <div className="flex items-center justify-between gap-2 rounded-[var(--fl-radius-full)] border-2 border-[var(--fl-danger)]/75 bg-[var(--fl-surface)] py-2 pr-2 pl-2.5 shadow-[0_12px_32px_-6px_rgba(220,38,38,0.32),0_4px_12px_rgba(15,23,42,0.14)] ring-4 ring-[var(--fl-danger)]/10">
           <button
             type="button"
             onClick={cancelRecording}
@@ -830,9 +830,11 @@ export function AiQuickBar({
             e.preventDefault();
             handleSubmit();
           }}
-          className="flex items-center gap-1.5 rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface)] py-1.5 pr-1.5 pl-4 shadow-[var(--fl-shadow-float)] focus-within:border-[var(--fl-accent)]"
+          className="flex items-center gap-2 rounded-[var(--fl-radius-full)] border-2 border-[var(--fl-accent)]/60 bg-[var(--fl-surface)] py-2 pr-2 pl-2.5 shadow-[0_12px_30px_-6px_rgba(37,99,235,0.28),0_4px_14px_rgba(15,23,42,0.12)] ring-4 ring-[var(--fl-accent)]/10 transition focus-within:border-[var(--fl-accent)] focus-within:ring-[var(--fl-accent)]/20"
         >
-          <Sparkles className="h-4 w-4 shrink-0 text-[var(--fl-accent)]" />
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]">
+            <Sparkles className="h-4 w-4" />
+          </span>
           <input
             type="text"
             value={input}
@@ -845,7 +847,7 @@ export function AiQuickBar({
                   : "AI processing..."
                 : t.ai.placeholder
             }
-            className="w-full bg-transparent text-sm text-[var(--fl-text)] placeholder:text-[var(--fl-text-subtle)] focus:outline-none disabled:opacity-60"
+            className="w-full bg-transparent text-sm font-medium text-[var(--fl-text)] placeholder:font-normal placeholder:text-[var(--fl-text-muted)] focus:outline-none disabled:opacity-60"
           />
 
           {input.trim().length > 0 ? (
@@ -853,7 +855,7 @@ export function AiQuickBar({
               type="submit"
               disabled={thinking}
               aria-label="Send"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] transition active:scale-95 disabled:opacity-60"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] shadow-sm transition active:scale-95 disabled:opacity-60"
             >
               {thinking ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -867,7 +869,7 @@ export function AiQuickBar({
               disabled={thinking}
               onClick={startRecording}
               aria-label={locale === "zh-TW" ? "語音輸入" : "Voice input"}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] transition active:scale-95 disabled:opacity-60"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] shadow-sm transition active:scale-95 disabled:opacity-60"
             >
               {thinking ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
