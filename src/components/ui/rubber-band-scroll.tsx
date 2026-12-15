@@ -22,6 +22,7 @@ export function RubberBandScroll({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const startXRef = useRef(0);
   const startYRef = useRef(0);
+  const anchorYRef = useRef(0);
   const lockRef = useRef<"horizontal" | "vertical" | null>(null);
   const activeBoundaryRef = useRef<"top" | "bottom" | null>(null);
   const wheelResetTimerRef = useRef<number | null>(null);
@@ -47,6 +48,7 @@ export function RubberBandScroll({
       if (e.touches.length !== 1) return;
       startXRef.current = e.touches[0].clientX;
       startYRef.current = e.touches[0].clientY;
+      anchorYRef.current = e.touches[0].clientY;
       lockRef.current = null;
       activeBoundaryRef.current = null;
     };
@@ -68,19 +70,23 @@ export function RubberBandScroll({
       if (activeBoundaryRef.current === null) {
         if (dy > 0 && isAtTop()) {
           activeBoundaryRef.current = "top";
-          startYRef.current = clientY;
-        } else if (dy < 0 && isAtBottom()) {
-          activeBoundaryRef.current = "bottom";
-          startYRef.current = clientY;
-        } else {
+          anchorYRef.current = clientY;
+          if (e.cancelable) e.preventDefault();
           return;
         }
+        if (dy < 0 && isAtBottom()) {
+          activeBoundaryRef.current = "bottom";
+          anchorYRef.current = clientY;
+          if (e.cancelable) e.preventDefault();
+          return;
+        }
+        return;
       }
 
-      const pullDelta = clientY - startYRef.current;
+      const pullDelta = clientY - anchorYRef.current;
 
       if (activeBoundaryRef.current === "top") {
-        if (pullDelta <= 0) {
+        if (pullDelta < 0) {
           activeBoundaryRef.current = null;
           setStretching(false);
           setStretchY(0);
@@ -91,7 +97,7 @@ export function RubberBandScroll({
         setStretching(true);
         setStretchY(damped);
       } else if (activeBoundaryRef.current === "bottom") {
-        if (pullDelta >= 0) {
+        if (pullDelta > 0) {
           activeBoundaryRef.current = null;
           setStretching(false);
           setStretchY(0);
