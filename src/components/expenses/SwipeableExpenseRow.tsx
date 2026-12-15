@@ -123,7 +123,11 @@ export function SwipeableExpenseRow({
   const paymentLabel = formatPaymentMethodLabel(item.paymentMethod, locale);
 
   return (
-    <div className="relative overflow-hidden select-none">
+    <div
+      data-swipeable-row="true"
+      data-swipe-open={isOpen ? "true" : "false"}
+      className="relative overflow-hidden select-none"
+    >
       {/* Revealed Red Delete Action Behind the Row */}
       <div
         className="absolute inset-y-0 right-0 flex items-stretch"

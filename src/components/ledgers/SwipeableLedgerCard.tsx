@@ -102,7 +102,11 @@ export function SwipeableLedgerCard({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] shadow-[var(--fl-shadow-card)] select-none">
+    <div
+      data-swipeable-row={isOwner ? "true" : undefined}
+      data-swipe-open={isOpen ? "true" : "false"}
+      className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] shadow-[var(--fl-shadow-card)] select-none"
+    >
       {/* Revealed Red Delete Action Behind Card (owners only) */}
       {isOwner && (
         <div
