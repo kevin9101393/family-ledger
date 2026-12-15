@@ -44,6 +44,8 @@
     "endDate": "結束日期",
     "create": "建立帳本",
     "saveChanges": "儲存變更",
+    "deleteConfirmTitle": "確認刪除這個帳本？",
+    "deleteConfirmAction": "確認刪除",
     "syncToggle": "與家人同步",
     "needFamilyFirst": "請先在「設定」建立或加入家庭群組後再開啟同步。",
     "totalSpending": "總支出",

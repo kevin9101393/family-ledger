@@ -44,6 +44,8 @@
     "endDate": "End Date",
     "create": "Create Ledger",
     "saveChanges": "Save Changes",
+    "deleteConfirmTitle": "Delete this ledger?",
+    "deleteConfirmAction": "Delete Ledger",
     "syncToggle": "Sync with Family",
     "needFamilyFirst": "Create or join a Family Group in Settings first to enable syncing.",
     "totalSpending": "Total Spending",

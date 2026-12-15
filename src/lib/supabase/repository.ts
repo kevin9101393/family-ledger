@@ -284,6 +284,11 @@ export async function updateLedgerRecord(
   return data;
 }
 
+export async function deleteLedgerRecord(supabase: SupabaseClient, ledgerId: string) {
+  const { error } = await supabase.from("ledgers").delete().eq("id", ledgerId);
+  if (error) throw error;
+}
+
 export async function updateLedgerSharing(
   supabase: SupabaseClient,
   ledgerId: string,

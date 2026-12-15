@@ -14,7 +14,6 @@ import {
   Plus,
   LogOut,
   Cloud,
-  Pencil,
   Layers,
   Check,
 } from "lucide-react";
@@ -33,6 +32,7 @@ import {
   createFamilyGroup,
   createLedgerRecord,
   deleteExpenseRecord,
+  deleteLedgerRecord,
   fetchWorkspaceData,
   joinFamilyByCode,
   updateExpenseRecord,
@@ -59,6 +59,7 @@ import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 import { AiQuickBar } from "@/components/ai/AiQuickBar";
 import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewLedgerModal";
+import { SwipeableLedgerCard } from "@/components/ledgers/SwipeableLedgerCard";
 import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
 import { SwipeableExpenseRow } from "@/components/expenses/SwipeableExpenseRow";
 import { FamilyPanel } from "@/components/settings/FamilyPanel";
@@ -107,6 +108,8 @@ export function AppShell() {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [newLedgerOpen, setNewLedgerOpen] = useState(false);
   const [editingLedger, setEditingLedger] = useState<Ledger | null>(null);
+  const [openLedgerSwipeId, setOpenLedgerSwipeId] = useState<string | null>(null);
+  const [pendingDeleteLedger, setPendingDeleteLedger] = useState<Ledger | null>(null);
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
@@ -501,6 +504,39 @@ export function AppShell() {
             setLedgers((prev) => prev.filter((l) => l.id !== tempId));
             setActiveLedgerId((prev) => (prev === tempId ? CENTRAL_LEDGER_ID : prev));
             showSyncError("建立帳本失敗，請重試。", "Failed to create ledger.");
+          })
+          .finally(() => {
+            inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          });
+      }
+    }
+  };
+
+  const handleConfirmDeleteLedger = () => {
+    if (!pendingDeleteLedger) return;
+    const removedLedger = pendingDeleteLedger;
+    const removedExpenses = expenses.filter((e) => e.ledgerId === removedLedger.id);
+    const prevActiveId = activeLedgerId;
+
+    setPendingDeleteLedger(null);
+    setLedgers((prev) => prev.filter((l) => l.id !== removedLedger.id));
+    setExpenses((prev) => prev.filter((e) => e.ledgerId !== removedLedger.id));
+    setExcludedLedgerIds((prev) => prev.filter((id) => id !== removedLedger.id));
+    if (activeLedgerId === removedLedger.id) {
+      setActiveLedgerId(CENTRAL_LEDGER_ID);
+    }
+
+    if (liveMode && !removedLedger.id.startsWith("temp-")) {
+      const supabase = createClient();
+      if (supabase) {
+        inFlightWritesRef.current += 1;
+        suppressRealtimeUntilRef.current = Date.now() + 2500;
+        deleteLedgerRecord(supabase, removedLedger.id)
+          .catch(() => {
+            setLedgers((prev) => [...prev, removedLedger]);
+            setExpenses((prev) => [...removedExpenses, ...prev]);
+            setActiveLedgerId(prevActiveId);
+            showSyncError("刪除帳本失敗，已還原。", "Failed to delete ledger. Restored.");
           })
           .finally(() => {
             inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
@@ -1137,76 +1173,34 @@ export function AppShell() {
             {ledgers.map((l) => {
               const isOwner = !liveMode || !l.ownerId || l.ownerId === userId;
               return (
-                <Card key={l.id} className="p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveLedgerId(l.id);
-                        setSelectedMonth("all");
-                        setActiveTab("expenses");
-                      }}
-                      className="flex items-center gap-3 text-left"
-                    >
-                      <span
-                        className="flex h-11 w-11 items-center justify-center rounded-2xl text-white"
-                        style={{ backgroundColor: l.accentColor }}
-                      >
-                        <LedgerIcon name={l.icon} className="h-5 w-5" />
-                      </span>
-                      <div>
-                        <p className="text-sm font-semibold">{ledgerName(l)}</p>
-                        <p className="text-xs text-[var(--fl-text-muted)]">
-                          {l.defaultEntryCurrency}
-                          {l.dateRange ? ` · ${l.dateRange}` : ""}
-                        </p>
-                      </div>
-                    </button>
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant={l.isShared ? "success" : "muted"}>
-                        {l.isShared ? t.ledger.shared : t.ledger.private}
-                      </Badge>
-                      {isOwner && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingLedger(l);
-                            setNewLedgerOpen(true);
-                          }}
-                          aria-label={t.ledger.editLedger}
-                          className="rounded-full p-1.5 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)] hover:text-[var(--fl-text)]"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {isOwner && (
-                    <div className="mt-3.5 flex items-center justify-between border-t border-[var(--fl-border)] pt-3">
-                      <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-                        {t.ledger.syncToggle}
-                      </span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={l.isShared}
-                        onClick={() => handleToggleLedgerSync(l)}
-                        className={cn(
-                          "relative inline-flex h-6 w-11 items-center rounded-full transition-colors",
-                          l.isShared ? "bg-[var(--fl-success)]" : "bg-[var(--fl-border)]"
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            "inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform",
-                            l.isShared ? "translate-x-5" : "translate-x-0.5"
-                          )}
-                        />
-                      </button>
-                    </div>
-                  )}
-                </Card>
+                <SwipeableLedgerCard
+                  key={l.id}
+                  ledger={l}
+                  displayName={ledgerName(l)}
+                  isOwner={isOwner}
+                  sharedLabel={t.ledger.shared}
+                  privateLabel={t.ledger.private}
+                  syncToggleLabel={t.ledger.syncToggle}
+                  editLabel={t.ledger.editLedger}
+                  deleteLabel={t.expense.delete}
+                  isOpen={openLedgerSwipeId === l.id}
+                  onOpenChange={(open) =>
+                    setOpenLedgerSwipeId(
+                      open ? l.id : openLedgerSwipeId === l.id ? null : openLedgerSwipeId
+                    )
+                  }
+                  onSelect={() => {
+                    setActiveLedgerId(l.id);
+                    setSelectedMonth("all");
+                    setActiveTab("expenses");
+                  }}
+                  onEdit={() => {
+                    setEditingLedger(l);
+                    setNewLedgerOpen(true);
+                  }}
+                  onToggleSync={() => handleToggleLedgerSync(l)}
+                  onRequestDelete={() => setPendingDeleteLedger(l)}
+                />
               );
             })}
           </section>
@@ -1449,6 +1443,46 @@ export function AppShell() {
         }}
         onSave={(p, editingId) => handleSaveExpense(p, "manual", editingId)}
       />
+
+      {/* Delete Ledger Confirmation Modal */}
+      {pendingDeleteLedger && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]">
+          <div className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
+            <h2 className="text-base font-bold text-[var(--fl-text)]">
+              {t.ledger.deleteConfirmTitle}
+            </h2>
+            <div className="mt-3 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm">
+              <p className="font-medium text-[var(--fl-text)]">
+                {ledgerName(pendingDeleteLedger)}
+              </p>
+            </div>
+            <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
+              {(() => {
+                const count = expenses.filter((e) => e.ledgerId === pendingDeleteLedger.id).length;
+                return locale === "zh-TW"
+                  ? `此帳本內的 ${count} 筆消費紀錄將一併永久刪除，且無法復原。`
+                  : `All ${count} expense(s) inside this ledger will be permanently deleted and cannot be undone.`;
+              })()}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteLedger(null)}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+              >
+                {t.ai.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteLedger}
+                className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98]"
+              >
+                {t.ledger.deleteConfirmAction}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Expense Confirmation Modal */}
       {pendingDeleteExpense && (
