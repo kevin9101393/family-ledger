@@ -28,6 +28,7 @@ const EN_MONTHS = [
 interface WheelColumnProps<T extends number> {
   items: T[];
   value: T;
+  scrollSignal: number;
   formatLabel: (val: T) => string;
   onChange: (val: T) => void;
   ariaLabel: string;
@@ -36,31 +37,19 @@ interface WheelColumnProps<T extends number> {
 function WheelColumn<T extends number>({
   items,
   value,
+  scrollSignal,
   formatLabel,
   onChange,
   ariaLabel,
 }: WheelColumnProps<T>) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const scrollTimeoutRef = useRef<number | null>(null);
-  const programmaticRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
 
   const selectedIndex = Math.max(0, items.indexOf(value));
 
-  // Sync scroll position when opened or value changes programmatically (e.g., "This Month" button)
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const targetTop = selectedIndex * ITEM_HEIGHT;
-    if (Math.abs(el.scrollTop - targetTop) > 2) {
-      programmaticRef.current = true;
-      el.scrollTo({ top: targetTop, behavior: "smooth" });
-      window.setTimeout(() => {
-        programmaticRef.current = false;
-      }, 260);
-    }
-  }, [selectedIndex]);
-
-  // Snap immediately on initial mount without visible jump
+  // Snap immediately to initial selection on mount (zero animation flash)
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el) return;
@@ -68,53 +57,49 @@ function WheelColumn<T extends number>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Only perform smooth programmatic scroll when explicitly triggered (e.g. "This Month" button)
+  // Never fight the browser's native momentum scroll during user drag/flick!
+  useEffect(() => {
+    if (scrollSignal === 0) return;
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: selectedIndex * ITEM_HEIGHT, behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollSignal]);
+
   useEffect(() => {
     return () => {
-      if (scrollTimeoutRef.current !== null) {
-        window.clearTimeout(scrollTimeoutRef.current);
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
       }
     };
   }, []);
 
   const handleScroll = () => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const rawIdx = Math.round(el.scrollTop / ITEM_HEIGHT);
-    const clampedIdx = Math.min(items.length - 1, Math.max(0, rawIdx));
-    const nextVal = items[clampedIdx];
-    if (!programmaticRef.current && nextVal !== undefined && nextVal !== value) {
-      onChange(nextVal);
-    }
-
-    if (scrollTimeoutRef.current !== null) {
-      window.clearTimeout(scrollTimeoutRef.current);
-    }
-    scrollTimeoutRef.current = window.setTimeout(() => {
-      const currentEl = scrollerRef.current;
-      if (!currentEl) return;
-      const snapIdx = Math.min(
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      const el = scrollerRef.current;
+      if (!el) return;
+      const idx = Math.min(
         items.length - 1,
-        Math.max(0, Math.round(currentEl.scrollTop / ITEM_HEIGHT))
+        Math.max(0, Math.round(el.scrollTop / ITEM_HEIGHT))
       );
-      const targetTop = snapIdx * ITEM_HEIGHT;
-      if (Math.abs(currentEl.scrollTop - targetTop) > 1) {
-        currentEl.scrollTo({ top: targetTop, behavior: "smooth" });
+      const nextVal = items[idx];
+      if (nextVal !== undefined && nextVal !== valueRef.current) {
+        onChange(nextVal);
       }
-    }, 110);
+    });
   };
 
   const handleItemClick = (idx: number) => {
     const nextVal = items[idx];
     if (nextVal === undefined) return;
     onChange(nextVal);
-    const el = scrollerRef.current;
-    if (el) {
-      programmaticRef.current = true;
-      el.scrollTo({ top: idx * ITEM_HEIGHT, behavior: "smooth" });
-      window.setTimeout(() => {
-        programmaticRef.current = false;
-      }, 260);
-    }
+    scrollerRef.current?.scrollTo({
+      top: idx * ITEM_HEIGHT,
+      behavior: "smooth",
+    });
   };
 
   return (
@@ -122,7 +107,11 @@ function WheelColumn<T extends number>({
       ref={scrollerRef}
       onScroll={handleScroll}
       aria-label={ariaLabel}
-      style={{ height: ITEM_HEIGHT * VISIBLE_ITEMS, touchAction: "pan-y" }}
+      style={{
+        height: ITEM_HEIGHT * VISIBLE_ITEMS,
+        touchAction: "pan-y",
+        WebkitOverflowScrolling: "touch",
+      }}
       className="no-scrollbar relative flex-1 snap-y snap-mandatory overflow-y-auto overscroll-contain select-none"
     >
       <div style={{ height: SPACER_HEIGHT }} />
@@ -133,14 +122,17 @@ function WheelColumn<T extends number>({
             key={item}
             type="button"
             onClick={() => handleItemClick(idx)}
-            style={{ height: ITEM_HEIGHT }}
+            style={{
+              height: ITEM_HEIGHT,
+              transform:
+                dist === 0 ? "scale(1.06)" : dist === 1 ? "scale(0.92)" : "scale(0.84)",
+              opacity: dist === 0 ? 1 : dist === 1 ? 0.55 : 0.3,
+            }}
             className={cn(
-              "flex w-full snap-center items-center justify-center text-base transition-all duration-150",
+              "flex w-full snap-center items-center justify-center text-[15px] transition-[transform,opacity] duration-150 ease-out will-change-transform",
               dist === 0
-                ? "scale-105 font-bold text-[var(--fl-text)]"
-                : dist === 1
-                  ? "text-sm font-medium text-[var(--fl-text-muted)] opacity-60"
-                  : "text-xs font-normal text-[var(--fl-text-subtle)] opacity-35"
+                ? "font-bold text-[var(--fl-text)]"
+                : "font-medium text-[var(--fl-text-muted)]"
             )}
           >
             {formatLabel(item)}
@@ -192,6 +184,7 @@ export function MonthWheelPicker({
 
   const [draftYear, setDraftYear] = useState<number>(() => parseValue(value).y);
   const [draftMonth, setDraftMonth] = useState<number>(() => parseValue(value).m);
+  const [scrollSignal, setScrollSignal] = useState(0);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -212,15 +205,12 @@ export function MonthWheelPicker({
     const { y, m } = parseValue(value);
     setDraftYear(y);
     setDraftMonth(m);
+    setScrollSignal(0);
     setOpen(true);
   };
 
   const formattedDraft = `${draftYear}-${String(draftMonth).padStart(2, "0")}`;
-
-  const triggerLabel =
-    value === "all"
-      ? t.expense.periodAllTime
-      : value;
+  const triggerLabel = value === "all" ? t.expense.periodAllTime : value;
 
   const modalContent =
     open && mounted
@@ -270,6 +260,7 @@ export function MonthWheelPicker({
                   onClick={() => {
                     setDraftYear(currentYear);
                     setDraftMonth(currentMonth);
+                    setScrollSignal((s) => s + 1);
                   }}
                   className="flex-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] py-1.5 text-xs font-semibold text-[var(--fl-text)] transition hover:border-[var(--fl-accent)]/50 active:scale-95"
                 >
@@ -302,6 +293,7 @@ export function MonthWheelPicker({
                   <WheelColumn
                     items={years}
                     value={draftYear}
+                    scrollSignal={scrollSignal}
                     onChange={setDraftYear}
                     ariaLabel={locale === "zh-TW" ? "年份" : "Year"}
                     formatLabel={(y) => (locale === "zh-TW" ? `${y} 年` : `${y}`)}
@@ -309,6 +301,7 @@ export function MonthWheelPicker({
                   <WheelColumn
                     items={months}
                     value={draftMonth}
+                    scrollSignal={scrollSignal}
                     onChange={setDraftMonth}
                     ariaLabel={locale === "zh-TW" ? "月份" : "Month"}
                     formatLabel={(m) =>

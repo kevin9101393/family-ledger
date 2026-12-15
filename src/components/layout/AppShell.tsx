@@ -151,6 +151,7 @@ export function AppShell() {
   const [expenses, setExpenses] = useState<Expense[]>(liveMode ? [] : INITIAL_EXPENSES);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [statsSwitcherOpen, setStatsSwitcherOpen] = useState(false);
   const [newLedgerOpen, setNewLedgerOpen] = useState(false);
   const [editingLedger, setEditingLedger] = useState<Ledger | null>(null);
   const [openLedgerSwipeId, setOpenLedgerSwipeId] = useState<string | null>(null);
@@ -1168,8 +1169,8 @@ export function AppShell() {
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-[460px] flex-col bg-[var(--fl-bg)] sm:border-x sm:border-[var(--fl-border)]">
-      {/* Top Bar with 1-Tap Ledger Switcher (hidden on Settings tab) */}
-      {activeTab !== "settings" && (
+      {/* Top Bar with 1-Tap Ledger Switcher (Feed tab only) */}
+      {activeTab === "expenses" && (
         <header className="sticky top-0 z-30 border-b border-[var(--fl-border)] bg-[var(--fl-surface)]/90 px-4 py-3 backdrop-blur-md">
         <div className="flex items-center justify-between gap-2">
           <button
@@ -1465,17 +1466,29 @@ export function AppShell() {
           <section className="space-y-3">
             <div className="flex items-center justify-between px-1">
               <h1 className="text-lg font-bold">{t.nav.ledgers}</h1>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingLedger(null);
-                  setNewLedgerOpen(true);
-                }}
-                className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] bg-[var(--fl-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {t.ledger.newLedger}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleManualReload}
+                  disabled={refreshing}
+                  aria-label={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
+                  title={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)] transition hover:text-[var(--fl-text)] active:scale-95 disabled:opacity-60"
+                >
+                  <RefreshCw className={cn("h-3.5 w-3.5", refreshing ? "animate-spin text-[var(--fl-accent)]" : "")} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingLedger(null);
+                    setNewLedgerOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] bg-[var(--fl-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t.ledger.newLedger}
+                </button>
+              </div>
             </div>
 
             {/* Centralized Overview Card in Ledgers Tab */}
@@ -1545,13 +1558,126 @@ export function AppShell() {
 
         {activeTab === "stats" && (
           <section className="space-y-4">
-            <div className="flex items-center justify-between gap-2 px-1">
-              <h1 className="text-lg font-bold">{t.stats.title}</h1>
-              <MonthWheelPicker
-                value={selectedMonth}
-                onChange={setSelectedMonth}
-                minYear={earliestExpenseYear}
-              />
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <h1 className="text-lg font-bold">{t.stats.title}</h1>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleManualReload}
+                    disabled={refreshing}
+                    aria-label={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
+                    title={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
+                    className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)] transition hover:text-[var(--fl-text)] active:scale-95 disabled:opacity-60"
+                  >
+                    <RefreshCw className={cn("h-3.5 w-3.5", refreshing ? "animate-spin text-[var(--fl-accent)]" : "")} />
+                  </button>
+                  <MonthWheelPicker
+                    value={selectedMonth}
+                    onChange={setSelectedMonth}
+                    minYear={earliestExpenseYear}
+                  />
+                </div>
+              </div>
+
+              {/* Inline Ledger Selector directly under Spending Stats title */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setStatsSwitcherOpen((o) => !o)}
+                  className="flex w-full items-center justify-between gap-2 rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-3.5 py-2.5 text-left transition hover:border-[var(--fl-accent)]/40 active:scale-[0.99]"
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
+                      style={
+                        isCentral
+                          ? { background: "linear-gradient(135deg, #0f172a, #2563eb)" }
+                          : { backgroundColor: activeLedger.accentColor }
+                      }
+                    >
+                      {isCentral ? (
+                        <Layers className="h-3.5 w-3.5" />
+                      ) : (
+                        <LedgerIcon name={activeLedger.icon} className="h-3.5 w-3.5" />
+                      )}
+                    </span>
+                    <span className="truncate text-sm font-semibold text-[var(--fl-text)]">
+                      {ledgerName(activeLedger)}
+                    </span>
+                  </span>
+
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {isCentral && (
+                      <Badge variant="accent">
+                        {includedLedgerIds.length}/{ledgers.length}
+                      </Badge>
+                    )}
+                    <ChevronDown
+                      className={cn(
+                        "h-4 w-4 text-[var(--fl-text-muted)] transition-transform",
+                        statsSwitcherOpen ? "rotate-180" : ""
+                      )}
+                    />
+                  </span>
+                </button>
+
+                {statsSwitcherOpen && (
+                  <div className="mt-2 space-y-1 rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-2 shadow-[var(--fl-shadow-float)]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveLedgerId(CENTRAL_LEDGER_ID);
+                        setStatsSwitcherOpen(false);
+                      }}
+                      className={cn(
+                        "flex w-full items-center justify-between rounded-[var(--fl-radius-sm)] px-2.5 py-2 text-left text-sm transition",
+                        isCentral
+                          ? "bg-[var(--fl-accent-soft)] font-semibold text-[var(--fl-accent)]"
+                          : "hover:bg-[var(--fl-surface-subtle)]"
+                      )}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Layers className="h-4 w-4" />
+                        <span>{t.ledger.centralName}</span>
+                      </span>
+                      <span className="text-xs text-[var(--fl-text-muted)]">
+                        {includedLedgerIds.length}/{ledgers.length}
+                      </span>
+                    </button>
+
+                    <div className="my-1 border-t border-[var(--fl-border)]" />
+
+                    {ledgers.map((l) => {
+                      const selected = !isCentral && l.id === activeLedger.id;
+                      return (
+                        <button
+                          key={l.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveLedgerId(l.id);
+                            setStatsSwitcherOpen(false);
+                          }}
+                          className={cn(
+                            "flex w-full items-center justify-between rounded-[var(--fl-radius-sm)] px-2.5 py-2 text-left text-sm transition",
+                            selected
+                              ? "bg-[var(--fl-accent-soft)] font-semibold text-[var(--fl-accent)]"
+                              : "hover:bg-[var(--fl-surface-subtle)]"
+                          )}
+                        >
+                          <span className="flex items-center gap-2">
+                            <LedgerIcon name={l.icon} className="h-4 w-4" />
+                            <span>{ledgerName(l)}</span>
+                          </span>
+                          <span className="text-xs text-[var(--fl-text-muted)]">
+                            {l.defaultEntryCurrency} · {l.isShared ? "👥" : "🔒"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
             {statsByCategory.length === 0 ? (
               <Card className="p-8 text-center text-sm text-[var(--fl-text-muted)]">
@@ -1992,7 +2118,11 @@ export function AppShell() {
               <button
                 key={id}
                 type="button"
-                onClick={() => setActiveTab(id)}
+                onClick={() => {
+                  setSwitcherOpen(false);
+                  setStatsSwitcherOpen(false);
+                  setActiveTab(id);
+                }}
                 className={cn(
                   "flex flex-col items-center gap-1 py-1 text-[11px] font-medium transition",
                   active ? "text-[var(--fl-accent)]" : "text-[var(--fl-text-muted)]"
