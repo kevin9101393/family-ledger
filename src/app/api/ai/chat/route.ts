@@ -104,7 +104,7 @@ const functionDeclarations: FunctionDeclaration[] = [
               category_slug: {
                 type: Type.STRING,
                 description:
-                  "Best matching category slug from the provided category list (e.g. food, coffee, groceries, transport, shopping, hotel, tickets, bills, health, other).",
+                  "Best matching category slug from the provided category list (e.g. food, coffee, groceries, transport, shopping, subscription, fees, telecom, bills, insurance, home, health, tickets, hotel, gifts, other).",
               },
               title: {
                 type: Type.STRING,

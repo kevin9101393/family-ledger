@@ -1,13 +1,22 @@
 import type { Category, Expense, Ledger } from "@/types/ledger";
 
 export const DEFAULT_CATEGORIES: Category[] = [
-  { id: "food", nameZh: "餐飲", nameEn: "Food & Dining", emoji: "🍜", color: "#f97316" },
-  { id: "transport", nameZh: "交通", nameEn: "Transport", emoji: "🚇", color: "#3b82f6" },
-  { id: "groceries", nameZh: "日用品", nameEn: "Groceries", emoji: "🛒", color: "#10b981" },
-  { id: "shopping", nameZh: "購物", nameEn: "Shopping", emoji: "🛍️", color: "#ec4899" },
-  { id: "hotel", nameZh: "住宿", nameEn: "Lodging", emoji: "🏨", color: "#8b5cf6" },
-  { id: "coffee", nameZh: "咖啡飲品", nameEn: "Coffee & Drinks", emoji: "☕", color: "#a16207" },
-  { id: "other", nameZh: "其他", nameEn: "Other", emoji: "✨", color: "#64748b" },
+  { id: "food", slug: "food", nameZh: "餐飲", nameEn: "Food & Dining", emoji: "🍜", color: "#f97316" },
+  { id: "coffee", slug: "coffee", nameZh: "咖啡飲品", nameEn: "Coffee & Drinks", emoji: "☕", color: "#a16207" },
+  { id: "groceries", slug: "groceries", nameZh: "日用品", nameEn: "Groceries", emoji: "🛒", color: "#10b981" },
+  { id: "transport", slug: "transport", nameZh: "交通", nameEn: "Transport", emoji: "🚇", color: "#3b82f6" },
+  { id: "shopping", slug: "shopping", nameZh: "購物", nameEn: "Shopping", emoji: "🛍️", color: "#ec4899" },
+  { id: "subscription", slug: "subscription", nameZh: "訂閱服務", nameEn: "Subscriptions", emoji: "📺", color: "#7c3aed" },
+  { id: "fees", slug: "fees", nameZh: "規費手續費", nameEn: "Fees & Taxes", emoji: "🧾", color: "#d97706" },
+  { id: "telecom", slug: "telecom", nameZh: "通訊網路", nameEn: "Telecom", emoji: "📱", color: "#0284c7" },
+  { id: "bills", slug: "bills", nameZh: "帳單水電", nameEn: "Bills & Home", emoji: "🏠", color: "#6366f1" },
+  { id: "insurance", slug: "insurance", nameZh: "保險", nameEn: "Insurance", emoji: "🛡️", color: "#0d9488" },
+  { id: "home", slug: "home", nameZh: "居家裝潢", nameEn: "Home & Reno", emoji: "🛠️", color: "#b45309" },
+  { id: "health", slug: "health", nameZh: "醫療保健", nameEn: "Health", emoji: "💊", color: "#ef4444" },
+  { id: "tickets", slug: "tickets", nameZh: "門票娛樂", nameEn: "Activities", emoji: "🎟️", color: "#06b6d4" },
+  { id: "hotel", slug: "hotel", nameZh: "住宿", nameEn: "Lodging", emoji: "🏨", color: "#8b5cf6" },
+  { id: "gifts", slug: "gifts", nameZh: "交際禮金", nameEn: "Gifts & Social", emoji: "🎁", color: "#e11d48" },
+  { id: "other", slug: "other", nameZh: "其他", nameEn: "Other", emoji: "✨", color: "#64748b" },
 ];
 
 export const INITIAL_LEDGERS: Ledger[] = [

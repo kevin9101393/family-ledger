@@ -487,7 +487,7 @@ export function AppShell() {
         category:
           categories.find((c) => c.id === categoryId) ??
           categories[categories.length - 1] ??
-          DEFAULT_CATEGORIES[6],
+          DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1],
         amount,
         pct: totalBaseAmount > 0 ? Math.round((amount / totalBaseAmount) * 100) : 0,
       }))
@@ -1424,7 +1424,7 @@ export function AppShell() {
                         const cat =
                           categories.find((c) => c.id === item.categoryId) ??
                           categories[categories.length - 1] ??
-                          DEFAULT_CATEGORIES[6];
+                          DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1];
                         return (
                           <SwipeableExpenseRow
                             key={row.key}

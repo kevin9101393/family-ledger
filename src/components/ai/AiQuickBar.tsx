@@ -132,7 +132,13 @@ function parseFallbackPrompt(
   else if (/台幣|元|twd/i.test(trimmed)) currency = "TWD";
 
   let categorySlug = "other";
-  if (/中餐|午餐|晚餐|早餐|拉麵|飯|吃|麵|lunch|dinner|ramen|food/i.test(trimmed)) categorySlug = "food";
+  if (/netflix|spotify|youtube|icloud|chatgpt|訂閱|會員|subscription/i.test(trimmed)) categorySlug = "subscription";
+  else if (/手續費|規費|稅|罰單|管理費|年費|fee|tax/i.test(trimmed)) categorySlug = "fees";
+  else if (/中華電信|遠傳|台灣大哥大|電信|網路|手機費|月租|telecom|internet/i.test(trimmed)) categorySlug = "telecom";
+  else if (/保險|保費|insurance/i.test(trimmed)) categorySlug = "insurance";
+  else if (/裝潢|家具|修繕|油漆|木工|水電工|ikea|home|renovation/i.test(trimmed)) categorySlug = "home";
+  else if (/紅包|禮金|禮物|送禮|gift/i.test(trimmed)) categorySlug = "gifts";
+  else if (/中餐|午餐|晚餐|早餐|拉麵|飯|吃|麵|lunch|dinner|ramen|food/i.test(trimmed)) categorySlug = "food";
   else if (/咖啡|飲料|奶茶|coffee|latte|tea/i.test(trimmed)) categorySlug = "coffee";
   else if (/捷運|計程車|車|suica|交通|uber|train|taxi/i.test(trimmed)) categorySlug = "transport";
   else if (/全聯|超市|日用|grocer/i.test(trimmed)) categorySlug = "groceries";
