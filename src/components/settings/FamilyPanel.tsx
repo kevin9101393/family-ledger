@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Users,
@@ -11,13 +11,179 @@ import {
   LogOut,
   Trash2,
   X,
-  Crown,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import type { FamilyInfo, MemberProfile } from "@/types/ledger";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 import { UserAvatar } from "@/components/ui/user-avatar";
+
+const ACTION_WIDTH = 80;
+const OPEN_THRESHOLD = 36;
+
+interface SwipeableMemberRowProps {
+  member: MemberProfile;
+  isSelf: boolean;
+  canRemove: boolean;
+  youLabel: string;
+  ownerLabel: string;
+  memberLabel: string;
+  removeLabel: string;
+  isOpen: boolean;
+  onOpenChange: (open: boolean) => void;
+  onInspectAvatar: (member: MemberProfile) => void;
+  onRequestRemove: (member: MemberProfile) => void;
+}
+
+function SwipeableMemberRow({
+  member,
+  isSelf,
+  canRemove,
+  youLabel,
+  ownerLabel,
+  memberLabel,
+  removeLabel,
+  isOpen,
+  onOpenChange,
+  onInspectAvatar,
+  onRequestRemove,
+}: SwipeableMemberRowProps) {
+  const [offsetX, setOffsetX] = useState(isOpen ? -ACTION_WIDTH : 0);
+  const [dragging, setDragging] = useState(false);
+
+  const startXRef = useRef(0);
+  const startYRef = useRef(0);
+  const startOffsetRef = useRef(0);
+  const lockRef = useRef<"horizontal" | "vertical" | null>(null);
+  const didSwipeRef = useRef(false);
+  const pointerActiveRef = useRef(false);
+
+  useEffect(() => {
+    if (!dragging) {
+      setOffsetX(isOpen && canRemove ? -ACTION_WIDTH : 0);
+    }
+  }, [isOpen, dragging, canRemove]);
+
+  const handleStart = (clientX: number, clientY: number) => {
+    if (!canRemove) return;
+    startXRef.current = clientX;
+    startYRef.current = clientY;
+    startOffsetRef.current = isOpen ? -ACTION_WIDTH : 0;
+    lockRef.current = null;
+    didSwipeRef.current = false;
+    pointerActiveRef.current = true;
+  };
+
+  const handleMove = (clientX: number, clientY: number) => {
+    if (!pointerActiveRef.current || !canRemove) return;
+    const dx = clientX - startXRef.current;
+    const dy = clientY - startYRef.current;
+
+    if (lockRef.current === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      lockRef.current = Math.abs(dx) > Math.abs(dy) ? "horizontal" : "vertical";
+      if (lockRef.current === "horizontal") {
+        setDragging(true);
+        didSwipeRef.current = true;
+      }
+    }
+
+    if (lockRef.current !== "horizontal") return;
+    const raw = startOffsetRef.current + dx;
+    setOffsetX(Math.min(0, Math.max(-ACTION_WIDTH - 14, raw)));
+  };
+
+  const handleEnd = () => {
+    if (!pointerActiveRef.current) return;
+    pointerActiveRef.current = false;
+
+    if (lockRef.current === "horizontal") {
+      const shouldOpen = offsetX < -OPEN_THRESHOLD;
+      setDragging(false);
+      setOffsetX(shouldOpen ? -ACTION_WIDTH : 0);
+      onOpenChange(shouldOpen);
+    }
+    lockRef.current = null;
+  };
+
+  const handleRowClick = () => {
+    if (didSwipeRef.current) {
+      didSwipeRef.current = false;
+      return;
+    }
+    if (isOpen) {
+      onOpenChange(false);
+      return;
+    }
+    onInspectAvatar(member);
+  };
+
+  const memberIsOwner = member.role === "owner";
+
+  return (
+    <div className="relative overflow-hidden select-none">
+      {canRemove && (
+        <div
+          className="absolute inset-y-0 right-0 flex items-stretch"
+          style={{ width: ACTION_WIDTH }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              onOpenChange(false);
+              onRequestRemove(member);
+            }}
+            className="flex h-full w-full flex-col items-center justify-center gap-0.5 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
+          >
+            <UserMinus className="h-3.5 w-3.5" />
+            <span>{removeLabel}</span>
+          </button>
+        </div>
+      )}
+
+      <div
+        onTouchStart={(e) => handleStart(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchMove={(e) => handleMove(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchEnd={handleEnd}
+        onTouchCancel={handleEnd}
+        onMouseDown={(e) => {
+          if (e.button === 0) handleStart(e.clientX, e.clientY);
+        }}
+        onMouseMove={(e) => handleMove(e.clientX, e.clientY)}
+        onMouseUp={handleEnd}
+        onMouseLeave={handleEnd}
+        onClick={handleRowClick}
+        style={{
+          transform: `translate3d(${offsetX}px, 0, 0)`,
+          transition: dragging ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+          touchAction: "pan-y",
+        }}
+        className="relative z-10 flex cursor-pointer items-center justify-between gap-2 bg-[var(--fl-bg)] px-3 py-2.5 transition-colors hover:bg-[var(--fl-surface-subtle)]/50"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <UserAvatar
+            name={member.displayName}
+            avatarUrl={member.avatarUrl}
+            size="md"
+          />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium text-[var(--fl-text)]">
+              {member.displayName}
+              {isSelf && (
+                <span className="ml-1.5 text-[11px] font-normal text-[var(--fl-text-muted)]">
+                  ({youLabel})
+                </span>
+              )}
+            </p>
+            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--fl-text-subtle)]">
+              {memberIsOwner ? ownerLabel : memberLabel}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface FamilyPanelProps {
   family: FamilyInfo | null;
@@ -63,6 +229,7 @@ export function FamilyPanel({
   const [mounted, setMounted] = useState(false);
 
   const [viewingMember, setViewingMember] = useState<MemberProfile | null>(null);
+  const [openMemberSwipeId, setOpenMemberSwipeId] = useState<string | null>(null);
   const [confirmRemoveMember, setConfirmRemoveMember] = useState<MemberProfile | null>(null);
   const [confirmLeaveOrDelete, setConfirmLeaveOrDelete] = useState<"leave" | "delete" | null>(
     null
@@ -302,52 +469,30 @@ export function FamilyPanel({
                 <div className="divide-y divide-[var(--fl-border)] overflow-hidden rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)]">
                   {sortedMembers.map((m) => {
                     const isSelf = m.id === currentUserId;
-                    const memberIsOwner = m.role === "owner";
+                    const canRemove = isOwner && !isSelf;
                     return (
-                      <div
+                      <SwipeableMemberRow
                         key={m.id}
-                        className="flex items-center justify-between gap-2 px-3 py-2.5"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setViewingMember(m)}
-                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left transition active:opacity-75"
-                        >
-                          <UserAvatar
-                            name={m.displayName}
-                            avatarUrl={m.avatarUrl}
-                            size="md"
-                          />
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-[var(--fl-text)]">
-                              {m.displayName}
-                              {isSelf && (
-                                <span className="ml-1.5 text-[11px] font-normal text-[var(--fl-text-muted)]">
-                                  ({t.settings.familyYou})
-                                </span>
-                              )}
-                            </p>
-                            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--fl-text-subtle)]">
-                              {memberIsOwner && (
-                                <Crown className="h-3 w-3 text-[var(--fl-warning)]" />
-                              )}
-                              {memberIsOwner ? t.settings.familyOwner : t.settings.familyMember}
-                            </span>
-                          </div>
-                        </button>
-
-                        {isOwner && !isSelf && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => setConfirmRemoveMember(m)}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-[var(--fl-radius-sm)] border border-[var(--fl-danger)]/35 bg-[var(--fl-danger-soft)] px-2.5 py-1 text-xs font-medium text-[var(--fl-danger)] transition active:scale-95 disabled:opacity-50"
-                          >
-                            <UserMinus className="h-3.5 w-3.5" />
-                            <span>{t.settings.familyRemoveMember}</span>
-                          </button>
-                        )}
-                      </div>
+                        member={m}
+                        isSelf={isSelf}
+                        canRemove={canRemove}
+                        youLabel={t.settings.familyYou}
+                        ownerLabel={t.settings.familyOwner}
+                        memberLabel={t.settings.familyMember}
+                        removeLabel={t.settings.familyRemoveMember}
+                        isOpen={openMemberSwipeId === m.id}
+                        onOpenChange={(open) =>
+                          setOpenMemberSwipeId(
+                            open
+                              ? m.id
+                              : openMemberSwipeId === m.id
+                                ? null
+                                : openMemberSwipeId
+                          )
+                        }
+                        onInspectAvatar={(member) => setViewingMember(member)}
+                        onRequestRemove={(member) => setConfirmRemoveMember(member)}
+                      />
                     );
                   })}
                 </div>
@@ -474,9 +619,6 @@ export function FamilyPanel({
                 {viewingMember.displayName}
               </h3>
               <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-[var(--fl-surface-subtle)] px-3 py-0.5 text-xs font-medium text-[var(--fl-text-muted)]">
-                {viewingMember.role === "owner" && (
-                  <Crown className="h-3.5 w-3.5 text-[var(--fl-warning)]" />
-                )}
                 {viewingMember.role === "owner"
                   ? t.settings.familyOwner
                   : t.settings.familyMember}
