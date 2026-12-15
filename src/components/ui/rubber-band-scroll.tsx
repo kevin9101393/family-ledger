@@ -2,8 +2,8 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
-const MAX_TOP_STRETCH = 72;
-const MAX_BOTTOM_STRETCH = 68;
+const MAX_TOP_STRETCH = 38;
+const MAX_BOTTOM_STRETCH = 36;
 
 interface RubberBandScrollProps {
   enabled: boolean;
@@ -89,7 +89,7 @@ export function RubberBandScroll({
         setStretchY(0);
         return;
       }
-      const damped = Math.min(MAX_TOP_STRETCH, Math.pow(pullDelta, 0.8) * 1.4);
+      const damped = Math.min(MAX_TOP_STRETCH, Math.pow(pullDelta, 0.68) * 0.9);
       setStretching(true);
       setStretchY(damped);
     } else if (activeBoundaryRef.current === "bottom") {
@@ -99,7 +99,7 @@ export function RubberBandScroll({
         setStretchY(0);
         return;
       }
-      const damped = Math.min(MAX_BOTTOM_STRETCH, Math.pow(-pullDelta, 0.8) * 1.35);
+      const damped = Math.min(MAX_BOTTOM_STRETCH, Math.pow(-pullDelta, 0.68) * 0.85);
       setStretching(true);
       setStretchY(-damped);
     }
@@ -121,11 +121,11 @@ export function RubberBandScroll({
     if (!pullingTop && !pullingBottom) return;
 
     wheelAccumRef.current = Math.max(
-      -120,
-      Math.min(120, wheelAccumRef.current - e.deltaY * 0.45)
+      -90,
+      Math.min(90, wheelAccumRef.current - e.deltaY * 0.3)
     );
     const mag = Math.abs(wheelAccumRef.current);
-    const damped = Math.min(34, Math.pow(mag, 0.78) * 0.9);
+    const damped = Math.min(18, Math.pow(mag, 0.68) * 0.6);
     setStretching(true);
     setStretchY(Math.sign(wheelAccumRef.current) * damped);
 
@@ -136,10 +136,10 @@ export function RubberBandScroll({
       wheelAccumRef.current = 0;
       setStretching(false);
       setStretchY(0);
-    }, 140);
+    }, 110);
   };
 
-  const scaleY = 1 + Math.min(0.025, Math.abs(stretchY) * 0.00035);
+  const scaleY = 1 + Math.min(0.012, Math.abs(stretchY) * 0.00025);
 
   return (
     <div
@@ -160,7 +160,7 @@ export function RubberBandScroll({
           transformOrigin: stretchY >= 0 ? "top center" : "bottom center",
           transition: stretching
             ? "none"
-            : "transform 380ms cubic-bezier(0.22, 1.18, 0.36, 1)",
+            : "transform 260ms cubic-bezier(0.25, 1.08, 0.35, 1)",
           willChange: stretchY !== 0 ? "transform" : "auto",
         }}
       >

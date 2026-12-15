@@ -1130,9 +1130,9 @@ export function AppShell() {
       </header>
       )}
 
-      {/* Main Content Area with Rubber-Band Boundary Stretch on Feed, Ledgers & Stats */}
+      {/* Main Content Area with Stiffer Rubber-Band Boundary Stretch on All Pages */}
       <RubberBandScroll
-        enabled={activeTab !== "settings"}
+        enabled
         className="flex-1 space-y-4 px-4 pt-4 pb-36"
       >
         {saveToast && (
