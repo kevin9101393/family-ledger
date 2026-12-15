@@ -9,10 +9,12 @@ import type {
   Locale,
   MemberProfile,
   PaymentMethodItem,
+  RecurringPlan,
 } from "@/types/ledger";
 import type { CurrencyCode } from "@/lib/currency";
 import { convertToBase } from "@/lib/currency";
 import { normalizeInstallmentPlan } from "@/lib/installments";
+import { normalizeRecurringPlan } from "@/lib/recurring";
 
 export interface WorkspaceSnapshot {
   userId: string;
@@ -162,6 +164,7 @@ export async function fetchWorkspaceData(
         paidById: row.paid_by,
         source: row.source === "ai" ? "ai" : "manual",
         installment: normalizeInstallmentPlan(row.installment, row.expense_date),
+        recurring: normalizeRecurringPlan(row.recurring, row.expense_date),
       };
     });
   }
@@ -327,6 +330,7 @@ export async function createExpenseRecord(
     paymentMethod: string;
     source: "manual" | "ai";
     installment?: InstallmentPlan | null;
+    recurring?: RecurringPlan | null;
   }
 ) {
   const baseAmount = convertToBase(input.amount, input.exchangeRate);
@@ -348,6 +352,9 @@ export async function createExpenseRecord(
   };
   if (input.installment) {
     insertPayload.installment = input.installment;
+  }
+  if (input.recurring) {
+    insertPayload.recurring = input.recurring;
   }
   const { data, error } = await supabase
     .from("expenses")
@@ -375,6 +382,8 @@ export async function updateExpenseRecord(
     paymentMethod: string;
     installment?: InstallmentPlan | null;
     hadInstallment?: boolean;
+    recurring?: RecurringPlan | null;
+    hadRecurring?: boolean;
   }
 ) {
   const baseAmount = convertToBase(input.amount, input.exchangeRate);
@@ -396,6 +405,9 @@ export async function updateExpenseRecord(
   }
   if (input.installment || input.hadInstallment) {
     payload.installment = input.installment ?? null;
+  }
+  if (input.recurring || input.hadRecurring) {
+    payload.recurring = input.recurring ?? null;
   }
   const { data, error } = await supabase
     .from("expenses")

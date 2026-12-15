@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { CalendarClock, Sparkles, Send, Check, X, HelpCircle, Loader2, Mic, Square } from "lucide-react";
+import { CalendarClock, Repeat, Sparkles, Send, Check, X, HelpCircle, Loader2, Mic, Square } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
@@ -9,6 +9,10 @@ import {
   normalizeInstallmentPlan,
   parseYmd,
 } from "@/lib/installments";
+import {
+  formatRecurringRule,
+  normalizeRecurringPlan,
+} from "@/lib/recurring";
 import {
   DEFAULT_PAYMENT_METHOD,
   getPaymentMethodEmoji,
@@ -24,6 +28,8 @@ import type {
   MemberProfile,
   PaymentMethodItem,
   ProposedExpense,
+  RecurringFrequency,
+  RecurringPlan,
 } from "@/types/ledger";
 import { Card } from "@/components/ui/card";
 
@@ -158,9 +164,25 @@ function parseFallbackPrompt(
         )
       : null;
 
+  const recurringMatch =
+    !installment &&
+    /定期|固定|訂閱|月租|月費|年費|每月|每年|recurring|subscription|monthly|yearly/i.test(
+      trimmed
+    );
+  const recurring: RecurringPlan | null = recurringMatch
+    ? normalizeRecurringPlan(
+        {
+          frequency: instYearly || /年費/i.test(trimmed) ? "yearly" : "monthly",
+          billingDay: parsedInstDay,
+          endDate: null,
+        },
+        todayStr
+      )
+    : null;
+
   const cleanedNote = trimmed
     .replace(
-      /幫我記帳|記帳|人民幣|日圓|日幣|台幣|美金|美元|元|分\s*\d+\s*期|每月\s*\d{1,2}\s*[號日]?|TWD|RMB|CNY|JPY|USD|EUR|\d+(?:\.\d+)?/gi,
+      /幫我記帳|記帳|人民幣|日圓|日幣|台幣|美金|美元|元|分\s*\d+\s*期|每月\s*\d{1,2}\s*[號日]?|定期扣款|定期|TWD|RMB|CNY|JPY|USD|EUR|\d+(?:\.\d+)?/gi,
       ""
     )
     .trim();
@@ -183,6 +205,7 @@ function parseFallbackPrompt(
         paidBy: chosenPayer.displayName,
         paidById: chosenPayer.id,
         installment,
+        recurring,
       },
     ],
   };
@@ -755,6 +778,7 @@ export function AiQuickBar({
                           billingDay: parsed.day,
                           startOffset: 0,
                         },
+                        recurring: null,
                       });
                     }
                   }}
@@ -930,6 +954,150 @@ export function AiQuickBar({
                       </p>
                     );
                   })()}
+                </div>
+              )}
+            </div>
+
+            {/* Editable Recurring Section inside AI Confirmation Card */}
+            <div className="col-span-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/60 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fl-text)]">
+                  <Repeat className="h-3.5 w-3.5 text-[var(--fl-success)]" />
+                  {t.expense.recurring}
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(currentProposal.recurring)}
+                  onClick={() => {
+                    if (currentProposal.recurring) {
+                      updateCurrentProposal({ recurring: null });
+                    } else {
+                      const parsed = parseYmd(currentProposal.expenseDate);
+                      updateCurrentProposal({
+                        recurring: {
+                          frequency: "monthly",
+                          billingDay: parsed.day,
+                          endDate: null,
+                        },
+                        installment: null,
+                      });
+                    }
+                  }}
+                  className={cn(
+                    "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+                    currentProposal.recurring ? "bg-[var(--fl-success)]" : "bg-[var(--fl-border)]"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform",
+                      currentProposal.recurring ? "translate-x-4" : "translate-x-0.5"
+                    )}
+                  />
+                </button>
+              </div>
+
+              {currentProposal.recurring && (
+                <div className="mt-2 space-y-2 border-t border-[var(--fl-border)] pt-2">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-[var(--fl-text-muted)]">
+                        {t.expense.installmentFrequency}
+                      </span>
+                      <select
+                        value={currentProposal.recurring.frequency}
+                        onChange={(e) => {
+                          const frequency = e.target.value as RecurringFrequency;
+                          const parsed = parseYmd(currentProposal.expenseDate);
+                          updateCurrentProposal({
+                            recurring: {
+                              ...currentProposal.recurring!,
+                              frequency,
+                              billingMonth:
+                                frequency === "yearly"
+                                  ? currentProposal.recurring?.billingMonth ?? parsed.month
+                                  : undefined,
+                            },
+                          });
+                        }}
+                        className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-xs outline-none focus:border-[var(--fl-success)]"
+                      >
+                        <option value="monthly">{t.expense.installmentMonthly}</option>
+                        <option value="yearly">{t.expense.installmentYearly}</option>
+                      </select>
+                    </label>
+
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-[var(--fl-text-muted)]">
+                        {t.expense.installmentBillingDay}
+                      </span>
+                      <select
+                        value={currentProposal.recurring.billingDay}
+                        onChange={(e) =>
+                          updateCurrentProposal({
+                            recurring: {
+                              ...currentProposal.recurring!,
+                              billingDay: Number(e.target.value) || 1,
+                            },
+                          })
+                        }
+                        className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-xs outline-none focus:border-[var(--fl-success)]"
+                      >
+                        {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                          <option key={d} value={d}>
+                            {locale === "zh-TW" ? `${d} 號` : `Day ${d}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  {currentProposal.recurring.frequency === "yearly" && (
+                    <label className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-[var(--fl-text-muted)]">
+                        {t.expense.installmentBillingMonth}
+                      </span>
+                      <select
+                        value={
+                          currentProposal.recurring.billingMonth ??
+                          parseYmd(currentProposal.expenseDate).month
+                        }
+                        onChange={(e) =>
+                          updateCurrentProposal({
+                            recurring: {
+                              ...currentProposal.recurring!,
+                              billingMonth: Number(e.target.value) || 1,
+                            },
+                          })
+                        }
+                        className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-[11px] outline-none focus:border-[var(--fl-success)]"
+                      >
+                        {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                          <option key={m} value={m}>
+                            {locale === "zh-TW" ? `${m} 月` : `M${m}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                  <p className="text-[11px] text-[var(--fl-success)]">
+                    {formatRecurringRule(currentProposal.recurring, locale)} ·{" "}
+                    {formatMoney(
+                      convertToBase(currentProposal.amount, currentProposal.exchangeRate),
+                      activeLedger.baseCurrency,
+                      locale
+                    )}
+                    /
+                    {currentProposal.recurring.frequency === "yearly"
+                      ? locale === "zh-TW"
+                        ? "年"
+                        : "yr"
+                      : locale === "zh-TW"
+                        ? "月"
+                        : "mo"}
+                  </p>
                 </div>
               )}
             </div>

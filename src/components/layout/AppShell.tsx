@@ -32,6 +32,13 @@ import {
   generateInstallmentSchedule,
   type InstallmentEntry,
 } from "@/lib/installments";
+import {
+  getRecurringOccurrenceForMonth,
+  getRecurringSummaryToDate,
+  getTodayLocalYmd,
+  type RecurringOccurrence,
+  type RecurringSummary,
+} from "@/lib/recurring";
 import { compressAvatarFile } from "@/lib/avatar";
 import {
   clearLastActivity,
@@ -75,6 +82,7 @@ import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { RubberBandScroll } from "@/components/ui/rubber-band-scroll";
+import { MonthWheelPicker } from "@/components/ui/month-wheel-picker";
 import { AiQuickBar } from "@/components/ai/AiQuickBar";
 import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewLedgerModal";
 import { SwipeableLedgerCard } from "@/components/ledgers/SwipeableLedgerCard";
@@ -95,6 +103,8 @@ interface DisplayExpenseRow {
   effectiveAmount: number;
   effectiveBaseAmount: number;
   installmentOccurrence?: InstallmentEntry;
+  recurringOccurrence?: RecurringOccurrence;
+  recurringSummary?: RecurringSummary;
 }
 
 const CENTRAL_LEDGER_ID = "__all__";
@@ -364,46 +374,48 @@ export function AppShell() {
     }
   };
 
-  const availableMonths = useMemo(() => {
-    const months = new Set<string>();
-    const baseCur = activeLedger?.baseCurrency ?? "TWD";
+  const earliestExpenseYear = useMemo(() => {
+    let minY = new Date().getFullYear() - 5;
     for (const e of ledgerExpensesAll) {
-      if (e.installment) {
-        const schedule = generateInstallmentSchedule(e, baseCur);
-        for (const entry of schedule) {
-          months.add(entry.monthKey);
-        }
-      } else if (e.expenseDate.length >= 7) {
-        months.add(e.expenseDate.slice(0, 7));
+      const y = Number(e.expenseDate.slice(0, 4));
+      if (Number.isFinite(y) && y > 1990 && y < minY) {
+        minY = y;
       }
     }
-    if (months.size === 0) return [];
-
-    const now = new Date();
-    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-    months.add(currentMonth);
-
-    const all = Array.from(months);
-    const currentAndFuture = all
-      .filter((m) => m >= currentMonth)
-      .sort((a, b) => a.localeCompare(b));
-    const past = all
-      .filter((m) => m < currentMonth)
-      .sort((a, b) => b.localeCompare(a));
-
-    return [...currentAndFuture, ...past];
-  }, [ledgerExpensesAll, activeLedger?.baseCurrency]);
+    return minY;
+  }, [ledgerExpensesAll]);
 
   const activeDisplayRows: DisplayExpenseRow[] = useMemo(() => {
     if (!activeLedger) return [];
+    const todayYmd = getTodayLocalYmd();
+
     if (selectedMonth === "all") {
-      return ledgerExpensesAll.map((e) => ({
-        key: e.id,
-        expense: e,
-        displayDate: e.expenseDate,
-        effectiveAmount: e.amount,
-        effectiveBaseAmount: e.baseAmount,
-      }));
+      return ledgerExpensesAll
+        .map((e): DisplayExpenseRow => {
+          if (e.recurring && !e.installment) {
+            const summary = getRecurringSummaryToDate(e, todayYmd);
+            const latestDate =
+              summary.billed.length > 0
+                ? summary.billed[summary.billed.length - 1].date
+                : e.expenseDate;
+            return {
+              key: e.id,
+              expense: e,
+              displayDate: latestDate,
+              effectiveAmount: summary.totalAmount,
+              effectiveBaseAmount: summary.totalBaseAmount,
+              recurringSummary: summary,
+            };
+          }
+          return {
+            key: e.id,
+            expense: e,
+            displayDate: e.expenseDate,
+            effectiveAmount: e.amount,
+            effectiveBaseAmount: e.baseAmount,
+          };
+        })
+        .sort((a, b) => b.displayDate.localeCompare(a.displayDate));
     }
 
     const rows: DisplayExpenseRow[] = [];
@@ -421,6 +433,18 @@ export function AppShell() {
               installmentOccurrence: entry,
             });
           }
+        }
+      } else if (e.recurring) {
+        const occ = getRecurringOccurrenceForMonth(e, selectedMonth);
+        if (occ) {
+          rows.push({
+            key: `${e.id}#rec-${occ.date}`,
+            expense: e,
+            displayDate: occ.date,
+            effectiveAmount: occ.amount,
+            effectiveBaseAmount: occ.baseAmount,
+            recurringOccurrence: occ,
+          });
         }
       } else if (e.expenseDate.startsWith(selectedMonth)) {
         rows.push({
@@ -694,6 +718,7 @@ export function AppShell() {
                 paidBy: proposal.paidBy,
                 paidById: proposal.paidById,
                 installment: proposal.installment ?? null,
+                recurring: proposal.installment ? null : (proposal.recurring ?? null),
               }
             : item
         )
@@ -718,6 +743,8 @@ export function AppShell() {
             paymentMethod: proposal.paymentMethod || "cash",
             installment: proposal.installment ?? null,
             hadInstallment: Boolean(previous?.installment),
+            recurring: proposal.installment ? null : (proposal.recurring ?? null),
+            hadRecurring: Boolean(previous?.recurring),
           })
             .catch(() => {
               if (previous) {
@@ -753,6 +780,7 @@ export function AppShell() {
       paidById: proposal.paidById,
       source,
       installment: proposal.installment ?? null,
+      recurring: proposal.installment ? null : (proposal.recurring ?? null),
     };
 
     // Optimistic UI: appear immediately with 0ms wait
@@ -795,6 +823,7 @@ export function AppShell() {
           paymentMethod: proposal.paymentMethod || "cash",
           source,
           installment: proposal.installment ?? null,
+          recurring: proposal.installment ? null : (proposal.recurring ?? null),
         })
           .then((created) => {
             setExpenses((prev) =>
@@ -1330,20 +1359,11 @@ export function AppShell() {
                   {!isCentral && activeLedger.dateRange && (
                     <Badge variant="accent">{activeLedger.dateRange}</Badge>
                   )}
-                  {availableMonths.length > 0 && (
-                    <select
-                      value={selectedMonth}
-                      onChange={(e) => setSelectedMonth(e.target.value)}
-                      className="rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--fl-text)] outline-none"
-                    >
-                      <option value="all">{locale === "zh-TW" ? "全部期間" : "All Time"}</option>
-                      {availableMonths.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  )}
+                  <MonthWheelPicker
+                    value={selectedMonth}
+                    onChange={setSelectedMonth}
+                    minYear={earliestExpenseYear}
+                  />
                 </div>
               </div>
 
@@ -1410,6 +1430,8 @@ export function AppShell() {
                             key={row.key}
                             item={item}
                             installmentOccurrence={row.installmentOccurrence}
+                            recurringOccurrence={row.recurringOccurrence}
+                            recurringSummary={row.recurringSummary}
                             category={cat}
                             sourceLedger={isCentral ? ledgerById.get(item.ledgerId) : undefined}
                             payerAvatarUrl={getAvatarForPayer(item.paidById, item.paidBy)}
@@ -1525,20 +1547,11 @@ export function AppShell() {
           <section className="space-y-4">
             <div className="flex items-center justify-between gap-2 px-1">
               <h1 className="text-lg font-bold">{t.stats.title}</h1>
-              {availableMonths.length > 0 && (
-                <select
-                  value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(e.target.value)}
-                  className="rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--fl-text)] outline-none"
-                >
-                  <option value="all">{locale === "zh-TW" ? "全部期間" : "All Time"}</option>
-                  {availableMonths.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              )}
+              <MonthWheelPicker
+                value={selectedMonth}
+                onChange={setSelectedMonth}
+                minYear={earliestExpenseYear}
+              />
             </div>
             {statsByCategory.length === 0 ? (
               <Card className="p-8 text-center text-sm text-[var(--fl-text-muted)]">
@@ -1941,7 +1954,9 @@ export function AppShell() {
             <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
               {pendingDeleteExpense.installment
                 ? t.expense.installmentDeleteNote
-                : t.expense.deleteConfirmDesc}
+                : pendingDeleteExpense.recurring
+                  ? t.expense.recurringDeleteNote
+                  : t.expense.deleteConfirmDesc}
             </p>
             <div className="mt-4 flex items-center justify-end gap-2">
               <button

@@ -1,13 +1,20 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, MapPin, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, MapPin, Repeat, Trash2 } from "lucide-react";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
   formatInstallmentPillLabel,
   generateInstallmentSchedule,
   type InstallmentEntry,
 } from "@/lib/installments";
+import {
+  formatRecurringPillLabel,
+  formatRecurringRule,
+  getRecurringSummaryToDate,
+  type RecurringOccurrence,
+  type RecurringSummary,
+} from "@/lib/recurring";
 import {
   formatPaymentMethodLabel,
   getPaymentMethodEmoji,
@@ -29,6 +36,10 @@ interface SwipeableExpenseRowProps {
   item: Expense;
   /** Present when filtered to a specific month and rendering one scheduled installment slice */
   installmentOccurrence?: InstallmentEntry;
+  /** Present when filtered to a specific month and rendering one recurring charge */
+  recurringOccurrence?: RecurringOccurrence;
+  /** Present in All Time view for recurring expenses (billed-up-to-today summary) */
+  recurringSummary?: RecurringSummary;
   category: Category;
   sourceLedger?: Ledger;
   payerAvatarUrl?: string | null;
@@ -45,6 +56,8 @@ interface SwipeableExpenseRowProps {
 export function SwipeableExpenseRow({
   item,
   installmentOccurrence,
+  recurringOccurrence,
+  recurringSummary: recurringSummaryProp,
   category,
   sourceLedger,
   payerAvatarUrl,
@@ -64,6 +77,13 @@ export function SwipeableExpenseRow({
   const schedule = useMemo(
     () => (item.installment ? generateInstallmentSchedule(item, baseCurrency) : []),
     [item, baseCurrency]
+  );
+
+  const recurringSummary = useMemo(
+    () =>
+      recurringSummaryProp ??
+      (item.recurring ? getRecurringSummaryToDate(item) : null),
+    [recurringSummaryProp, item]
   );
 
   const startXRef = useRef(0);
@@ -139,10 +159,19 @@ export function SwipeableExpenseRow({
 
   const displayBaseAmount = installmentOccurrence
     ? installmentOccurrence.baseAmount
-    : item.baseAmount;
+    : recurringOccurrence
+      ? recurringOccurrence.baseAmount
+      : item.recurring && recurringSummary
+        ? recurringSummary.totalBaseAmount
+        : item.baseAmount;
+
   const displayOrigAmount = installmentOccurrence
     ? installmentOccurrence.amount
-    : item.amount;
+    : recurringOccurrence
+      ? recurringOccurrence.amount
+      : item.recurring && recurringSummary
+        ? recurringSummary.totalAmount
+        : item.amount;
 
   const perPeriodBase =
     schedule.length > 0 ? schedule[schedule.length - 1].baseAmount : item.baseAmount;
@@ -156,6 +185,21 @@ export function SwipeableExpenseRow({
         : formatInstallmentPillLabel(
             item.installment,
             formatMoney(perPeriodBase, baseCurrency, locale),
+            locale
+          )
+      : null;
+
+  const recurringPillText =
+    item.recurring && !item.installment && recurringSummary
+      ? recurringOccurrence
+        ? locale === "zh-TW"
+          ? `定期 · ${formatRecurringRule(item.recurring, locale)} · 查看紀錄`
+          : `Recurring · ${formatRecurringRule(item.recurring, locale)}`
+        : formatRecurringPillLabel(
+            item.recurring,
+            formatMoney(item.baseAmount, baseCurrency, locale),
+            recurringSummary.billed.length,
+            recurringSummary.isEnded,
             locale
           )
       : null;
@@ -273,14 +317,34 @@ export function SwipeableExpenseRow({
                   )}
                 </button>
               )}
+              {recurringPillText && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setExpanded((prev) => !prev);
+                  }}
+                  className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[var(--fl-success)]/30 bg-[var(--fl-success-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--fl-success)] transition active:scale-95"
+                >
+                  <Repeat className="h-3 w-3 shrink-0" />
+                  <span>{recurringPillText}</span>
+                  {expanded ? (
+                    <ChevronUp className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3 shrink-0" />
+                  )}
+                </button>
+              )}
             </div>
           </div>
 
           <div className="shrink-0 text-right">
             <p className="text-sm font-semibold">
-              -{formatMoney(displayBaseAmount, baseCurrency, locale)}
+              {displayBaseAmount > 0
+                ? `-${formatMoney(displayBaseAmount, baseCurrency, locale)}`
+                : formatMoney(0, baseCurrency, locale)}
             </p>
-            {item.currency !== baseCurrency && (
+            {item.currency !== baseCurrency && displayOrigAmount > 0 && (
               <p className="text-[11px] text-[var(--fl-text-muted)]">
                 {formatMoney(displayOrigAmount, item.currency, locale)}
               </p>
@@ -294,6 +358,32 @@ export function SwipeableExpenseRow({
               <p className="text-[10px] text-[var(--fl-text-subtle)]">
                 {locale === "zh-TW" ? "總額" : "Tot."}{" "}
                 {formatMoney(item.baseAmount, baseCurrency, locale)}
+              </p>
+            )}
+            {item.recurring && !item.installment && !recurringOccurrence && recurringSummary && (
+              <p className="text-[10px] text-[var(--fl-text-subtle)]">
+                {recurringSummary.isEnded
+                  ? locale === "zh-TW"
+                    ? "已停止"
+                    : "Ended"
+                  : recurringSummary.billed.length === 0
+                    ? locale === "zh-TW"
+                      ? "尚未扣款"
+                      : "Upcoming"
+                    : locale === "zh-TW"
+                      ? "累計至今"
+                      : "Billed so far"}
+              </p>
+            )}
+            {recurringOccurrence && item.recurring && (
+              <p className="text-[10px] text-[var(--fl-text-subtle)]">
+                {item.recurring.frequency === "yearly"
+                  ? locale === "zh-TW"
+                    ? "每年定期"
+                    : "Yearly"
+                  : locale === "zh-TW"
+                    ? "每月定期"
+                    : "Monthly"}
               </p>
             )}
           </div>
@@ -356,6 +446,107 @@ export function SwipeableExpenseRow({
                   </div>
                 );
               })}
+            </div>
+          </div>
+        )}
+
+        {/* Inline Expanded Recurring Billing History & Next Upcoming */}
+        {expanded && item.recurring && !item.installment && recurringSummary && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="border-t border-dashed border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/55 px-4 py-2"
+          >
+            <div className="mb-1 flex items-center justify-between text-[10px] text-[var(--fl-text-subtle)]">
+              <span>
+                {locale === "zh-TW"
+                  ? `開始日：${item.expenseDate}${
+                      item.recurring.endDate ? ` · 結束：${item.recurring.endDate}` : " · 無期限"
+                    }`
+                  : `Start: ${item.expenseDate}${
+                      item.recurring.endDate ? ` · End: ${item.recurring.endDate}` : " · Ongoing"
+                    }`}
+              </span>
+              <span>
+                {formatMoney(item.baseAmount, baseCurrency, locale)}/
+                {item.recurring.frequency === "yearly"
+                  ? locale === "zh-TW"
+                    ? "年"
+                    : "yr"
+                  : locale === "zh-TW"
+                    ? "月"
+                    : "mo"}
+              </span>
+            </div>
+            <div className="max-h-56 divide-y divide-[var(--fl-border)]/60 overflow-y-auto">
+              {recurringSummary.billed.map((entry) => {
+                const isCurrentOccurrence =
+                  recurringOccurrence?.date === entry.date;
+                return (
+                  <div
+                    key={entry.date}
+                    className={cn(
+                      "flex items-center justify-between py-1.5 text-xs",
+                      isCurrentOccurrence
+                        ? "font-semibold text-[var(--fl-success)]"
+                        : "text-[var(--fl-text-muted)]"
+                    )}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={cn(
+                          "rounded border px-1.5 py-0.5 font-mono text-[10px]",
+                          isCurrentOccurrence
+                            ? "border-[var(--fl-success)]/40 bg-[var(--fl-success-soft)] text-[var(--fl-success)]"
+                            : "border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-subtle)]"
+                        )}
+                      >
+                        #{entry.index}
+                      </span>
+                      <span>{entry.date}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="font-semibold text-[var(--fl-text)]">
+                        -{formatMoney(entry.baseAmount, baseCurrency, locale)}
+                      </span>
+                      {item.currency !== baseCurrency && (
+                        <span className="ml-1.5 text-[10px] text-[var(--fl-text-subtle)]">
+                          ({formatMoney(entry.amount, item.currency, locale)})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {recurringOccurrence &&
+                !recurringSummary.billed.some((b) => b.date === recurringOccurrence.date) && (
+                  <div className="flex items-center justify-between py-1.5 text-xs font-semibold text-[var(--fl-success)]">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded border border-[var(--fl-success)]/40 bg-[var(--fl-success-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fl-success)]">
+                        #{recurringOccurrence.index}
+                      </span>
+                      <span>{recurringOccurrence.date}</span>
+                    </div>
+                    <span className="font-semibold text-[var(--fl-text)]">
+                      -{formatMoney(recurringOccurrence.baseAmount, baseCurrency, locale)}
+                    </span>
+                  </div>
+                )}
+
+              {recurringSummary.nextUpcoming &&
+                recurringSummary.nextUpcoming.date !== recurringOccurrence?.date && (
+                  <div className="flex items-center justify-between py-1.5 text-xs text-[var(--fl-text-subtle)]">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded border border-[var(--fl-success)]/35 bg-[var(--fl-success-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--fl-success)]">
+                        {locale === "zh-TW" ? "下期預告" : "Next"}
+                      </span>
+                      <span>{recurringSummary.nextUpcoming.date}</span>
+                    </div>
+                    <span>
+                      -{formatMoney(recurringSummary.nextUpcoming.baseAmount, baseCurrency, locale)}
+                    </span>
+                  </div>
+                )}
             </div>
           </div>
         )}

@@ -4,6 +4,7 @@ export type Locale = "zh-TW" | "en";
 export type LedgerType = "daily" | "travel";
 export type PaymentMethodType = "credit_card" | "ewallet" | "bank" | "other";
 export type InstallmentFrequency = "monthly" | "yearly";
+export type RecurringFrequency = "monthly" | "yearly";
 
 export interface InstallmentPlan {
   count: number; // >= 2
@@ -11,6 +12,13 @@ export interface InstallmentPlan {
   billingDay: number; // 1..31
   billingMonth?: number; // 1..12 (used when frequency === "yearly")
   startOffset?: number; // 0 = purchase month/year (default), 1 = next month/year
+}
+
+export interface RecurringPlan {
+  frequency: RecurringFrequency;
+  billingDay: number; // 1..31
+  billingMonth?: number; // 1..12 (used when frequency === "yearly")
+  endDate?: string | null; // optional YYYY-MM-DD (inclusive stop date)
 }
 
 export interface PaymentMethodItem {
@@ -76,6 +84,7 @@ export interface Expense {
   paidById?: string; // User UUID in Supabase mode
   source: "manual" | "ai";
   installment?: InstallmentPlan | null;
+  recurring?: RecurringPlan | null;
 }
 
 export interface ProposedExpense {
@@ -92,4 +101,5 @@ export interface ProposedExpense {
   paidBy: string;
   paidById?: string;
   installment?: InstallmentPlan | null;
+  recurring?: RecurringPlan | null;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { CalendarClock, X } from "lucide-react";
+import { CalendarClock, Repeat, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
@@ -9,6 +9,11 @@ import {
   normalizeInstallmentPlan,
   parseYmd,
 } from "@/lib/installments";
+import {
+  formatRecurringRule,
+  getTodayLocalYmd,
+  normalizeRecurringPlan,
+} from "@/lib/recurring";
 import {
   DEFAULT_PAYMENT_METHOD,
   getPaymentMethodEmoji,
@@ -23,6 +28,8 @@ import type {
   MemberProfile,
   PaymentMethodItem,
   ProposedExpense,
+  RecurringFrequency,
+  RecurringPlan,
 } from "@/types/ledger";
 import { cn } from "@/lib/utils";
 
@@ -79,6 +86,13 @@ export function AddExpenseModal({
     String(new Date().getMonth() + 1)
   );
   const [instStartOffset, setInstStartOffset] = useState<0 | 1>(0);
+  const [isRecurring, setIsRecurring] = useState(false);
+  const [recFrequency, setRecFrequency] = useState<RecurringFrequency>("monthly");
+  const [recBillingDay, setRecBillingDay] = useState(() => String(new Date().getDate()));
+  const [recBillingMonth, setRecBillingMonth] = useState(() =>
+    String(new Date().getMonth() + 1)
+  );
+  const [recEndDate, setRecEndDate] = useState("");
   const [saving, setSaving] = useState(false);
 
   const effectiveLedger =
@@ -146,6 +160,22 @@ export function AddExpenseModal({
         setInstBillingMonth(String(parsedDate.month));
         setInstStartOffset(0);
       }
+
+      if (editingExpense.recurring && !editingExpense.installment) {
+        setIsRecurring(true);
+        setRecFrequency(editingExpense.recurring.frequency);
+        setRecBillingDay(String(editingExpense.recurring.billingDay));
+        setRecBillingMonth(
+          String(editingExpense.recurring.billingMonth ?? parsedDate.month)
+        );
+        setRecEndDate(editingExpense.recurring.endDate || "");
+      } else {
+        setIsRecurring(false);
+        setRecFrequency("monthly");
+        setRecBillingDay(String(parsedDate.day));
+        setRecBillingMonth(String(parsedDate.month));
+        setRecEndDate("");
+      }
     } else {
       const initialLedgerId = requireLedgerSelection ? "" : activeLedger.id;
       setSelectedLedgerId(initialLedgerId);
@@ -158,7 +188,7 @@ export function AddExpenseModal({
       if (categories.length > 0 && !categories.some((c) => c.id === categoryId)) {
         setCategoryId(categories[0].id);
       }
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = getTodayLocalYmd();
       const parsedToday = parseYmd(todayStr);
       setDate(todayStr);
       setTitle("");
@@ -171,6 +201,11 @@ export function AddExpenseModal({
       setInstBillingDay(String(parsedToday.day));
       setInstBillingMonth(String(parsedToday.month));
       setInstStartOffset(0);
+      setIsRecurring(false);
+      setRecFrequency("monthly");
+      setRecBillingDay(String(parsedToday.day));
+      setRecBillingMonth(String(parsedToday.month));
+      setRecEndDate("");
       if (currentUserId) {
         setPaidById(currentUserId);
       }
@@ -213,6 +248,22 @@ export function AddExpenseModal({
       effectiveLedger.baseCurrency
     );
   }, [installmentPreviewPlan, numericAmount, basePreview, currency, date, effectiveLedger.baseCurrency]);
+
+  const recurringPreviewPlan: RecurringPlan | null = useMemo(() => {
+    if (!isRecurring || isInstallment) return null;
+    return normalizeRecurringPlan(
+      {
+        frequency: recFrequency,
+        billingDay: parseInt(recBillingDay, 10) || parseYmd(date).day,
+        billingMonth:
+          recFrequency === "yearly"
+            ? parseInt(recBillingMonth, 10) || parseYmd(date).month
+            : undefined,
+        endDate: recEndDate.trim() || null,
+      },
+      date
+    );
+  }, [isRecurring, isInstallment, recFrequency, recBillingDay, recBillingMonth, recEndDate, date]);
 
   if (!open) return null;
 
@@ -268,6 +319,7 @@ export function AddExpenseModal({
           paidBy: payer?.displayName ?? "Me",
           paidById: payer?.id,
           installment: installmentPreviewPlan,
+          recurring: recurringPreviewPlan,
         },
         editingExpense?.id
       );
@@ -342,7 +394,7 @@ export function AddExpenseModal({
           <div className="grid grid-cols-3 gap-2.5">
             <label className="col-span-2 block space-y-1">
               <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-                {t.expense.amount}
+                {isRecurring ? t.expense.recurringAmount : t.expense.amount}
               </span>
               <input
                 type="number"
@@ -480,6 +532,7 @@ export function AddExpenseModal({
                   const next = !isInstallment;
                   setIsInstallment(next);
                   if (next) {
+                    setIsRecurring(false);
                     const parsed = parseYmd(date);
                     setInstBillingDay(String(parsed.day));
                     setInstBillingMonth(String(parsed.month));
@@ -692,11 +745,190 @@ export function AddExpenseModal({
             )}
           </div>
 
+          {/* Recurring Expense Toggle & Configuration (Mutually Exclusive with Installment) */}
+          <div className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/60 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Repeat className="h-4 w-4 text-[var(--fl-success)]" />
+                <span className="text-xs font-semibold text-[var(--fl-text)]">
+                  {t.expense.recurring}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isRecurring}
+                onClick={() => {
+                  const next = !isRecurring;
+                  setIsRecurring(next);
+                  if (next) {
+                    setIsInstallment(false);
+                    const parsed = parseYmd(date);
+                    setRecBillingDay(String(parsed.day));
+                    setRecBillingMonth(String(parsed.month));
+                  }
+                }}
+                className={cn(
+                  "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+                  isRecurring ? "bg-[var(--fl-success)]" : "bg-[var(--fl-border)]"
+                )}
+              >
+                <span
+                  className={cn(
+                    "inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform",
+                    isRecurring ? "translate-x-4" : "translate-x-0.5"
+                  )}
+                />
+              </button>
+            </div>
+
+            {isRecurring && (
+              <div className="mt-3 space-y-2.5 border-t border-[var(--fl-border)] pt-2.5">
+                {/* Frequency + Billing Date */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                      {t.expense.installmentFrequency}
+                    </span>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(["monthly", "yearly"] as const).map((freq) => (
+                        <button
+                          key={freq}
+                          type="button"
+                          onClick={() => setRecFrequency(freq)}
+                          className={cn(
+                            "rounded-[var(--fl-radius-sm)] border py-1.5 text-xs font-medium transition",
+                            recFrequency === freq
+                              ? "border-[var(--fl-success)] bg-[var(--fl-success-soft)] text-[var(--fl-success)]"
+                              : "border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)]"
+                          )}
+                        >
+                          {freq === "monthly"
+                            ? t.expense.installmentMonthly
+                            : t.expense.installmentYearly}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {recFrequency === "monthly" ? (
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                        {t.expense.installmentBillingDay}
+                      </span>
+                      <select
+                        value={recBillingDay}
+                        onChange={(e) => setRecBillingDay(e.target.value)}
+                        className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-success)]"
+                      >
+                        {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                          <option key={d} value={String(d)}>
+                            {locale === "zh-TW" ? `每月 ${d} 號` : `Day ${d}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-1">
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                          {t.expense.installmentBillingMonth}
+                        </span>
+                        <select
+                          value={recBillingMonth}
+                          onChange={(e) => setRecBillingMonth(e.target.value)}
+                          className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-success)]"
+                        >
+                          {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                            <option key={m} value={String(m)}>
+                              {locale === "zh-TW" ? `${m} 月` : `M${m}`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                          {t.expense.installmentBillingDay}
+                        </span>
+                        <select
+                          value={recBillingDay}
+                          onChange={(e) => setRecBillingDay(e.target.value)}
+                          className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-success)]"
+                        >
+                          {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                            <option key={d} value={String(d)}>
+                              {locale === "zh-TW" ? `${d} 號` : `D${d}`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                {/* Optional End Date + Quick Stop / Ongoing Buttons */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                      {t.expense.recurringEndDate}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {editingExpense && !recEndDate && (
+                        <button
+                          type="button"
+                          onClick={() => setRecEndDate(getTodayLocalYmd())}
+                          className="text-[11px] font-semibold text-[var(--fl-danger)] hover:underline"
+                        >
+                          {t.expense.recurringStopToday}
+                        </button>
+                      )}
+                      {recEndDate && (
+                        <button
+                          type="button"
+                          onClick={() => setRecEndDate("")}
+                          className="text-[11px] font-semibold text-[var(--fl-success)] hover:underline"
+                        >
+                          {t.expense.recurringOngoing}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="date"
+                    value={recEndDate}
+                    min={date}
+                    onChange={(e) => setRecEndDate(e.target.value)}
+                    className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2.5 py-1.5 text-xs outline-none focus:border-[var(--fl-success)]"
+                  />
+                </div>
+
+                {/* Live Recurring Summary */}
+                {recurringPreviewPlan && numericAmount > 0 && (
+                  <div className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface)] px-2.5 py-2 text-[11px] text-[var(--fl-text-muted)]">
+                    <span className="font-medium text-[var(--fl-success)]">
+                      {formatMoney(basePreview, effectiveLedger.baseCurrency, locale)}
+                    </span>
+                    {" · "}
+                    <span>{formatRecurringRule(recurringPreviewPlan, locale)}</span>
+                    {" · "}
+                    <span>
+                      {recEndDate
+                        ? `${date} → ${recEndDate}`
+                        : locale === "zh-TW"
+                          ? `自 ${date} 起（無期限）`
+                          : `From ${date} (Ongoing)`}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Date + Paid By */}
           <div className="grid grid-cols-2 gap-2.5">
             <label className="block space-y-1">
               <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-                {t.expense.date}
+                {isRecurring ? t.expense.recurringStartDate : t.expense.date}
               </span>
               <input
                 type="date"

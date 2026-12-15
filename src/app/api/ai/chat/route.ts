@@ -7,6 +7,10 @@ import {
   generateInstallmentSchedule,
   normalizeInstallmentPlan,
 } from "@/lib/installments";
+import {
+  generateRecurringOccurrences,
+  normalizeRecurringPlan,
+} from "@/lib/recurring";
 import type {
   Category,
   Ledger,
@@ -158,6 +162,26 @@ const functionDeclarations: FunctionDeclaration[] = [
                 type: Type.NUMBER,
                 description:
                   "Optional. 0 if first installment bills in the purchase month/year (default), 1 if user says starting next month/year (e.g. '下個月開始扣款').",
+              },
+              recurring_frequency: {
+                type: Type.STRING,
+                description:
+                  "Optional. 'monthly' or 'yearly' ONLY if this is an ongoing recurring subscription/bill (e.g. Netflix, telecom fee, rent, insurance, 月租費, 訂閱, 年費). Do NOT set if installment_count is set.",
+              },
+              recurring_billing_day: {
+                type: Type.NUMBER,
+                description:
+                  "Optional. Day of month (1-31) when the recurring expense bills (e.g. '每月10號' -> 10). Defaults to expense_date's day.",
+              },
+              recurring_billing_month: {
+                type: Type.NUMBER,
+                description:
+                  "Optional. Month of year (1-12) for yearly recurring expenses (e.g. '每年3月15號' -> 3).",
+              },
+              recurring_end_date: {
+                type: Type.STRING,
+                description:
+                  "Optional. Inclusive end date (YYYY-MM-DD) ONLY if the user explicitly mentions when a recurring subscription ends.",
               },
             },
             required: ["amount", "category_slug", "title", "expense_date"],
@@ -324,6 +348,21 @@ function buildProposalFromRaw(
         )
       : null;
 
+  const recurring =
+    !installment &&
+    typeof raw.recurring_frequency === "string" &&
+    (raw.recurring_frequency === "monthly" || raw.recurring_frequency === "yearly")
+      ? normalizeRecurringPlan(
+          {
+            frequency: raw.recurring_frequency,
+            billingDay: raw.recurring_billing_day,
+            billingMonth: raw.recurring_billing_month,
+            endDate: raw.recurring_end_date,
+          },
+          expenseDate
+        )
+      : null;
+
   return {
     ledgerId: chosenLedger.id,
     categoryId: matchedCategory?.id ?? "other",
@@ -338,6 +377,7 @@ function buildProposalFromRaw(
     paidBy: chosenPayer.displayName,
     paidById: chosenPayer.id,
     installment,
+    recurring,
   };
 }
 
@@ -463,7 +503,7 @@ Family members:
 ${payerListText}
 
 Rules:
-1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Put the item name in "title", store/place in "location" if mentioned, matched card/method in "payment_method" (default "cash"), and ONLY extra remarks in "note". If the user mentions installments (e.g. 分6期, 分12期每月15號, 3 yearly installments), set "amount" to the TOTAL purchase amount and populate installment_count, installment_frequency, installment_billing_day, installment_billing_month (if yearly), and installment_start_offset (1 if next month/year, else 0). Never merge separate items into one total.
+1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Put the item name in "title", store/place in "location" if mentioned, matched card/method in "payment_method" (default "cash"), and ONLY extra remarks in "note". If the user mentions installments (e.g. 分6期, 分12期每月15號, 3 yearly installments), set "amount" to the TOTAL purchase amount and populate installment_count, installment_frequency, installment_billing_day, installment_billing_month (if yearly), and installment_start_offset (1 if next month/year, else 0). If the user mentions an ongoing recurring subscription/bill (e.g. 中華電信月租費 599 每月10號, Netflix 390 每月15號定期扣款, 保險年費 12000 每年3月), set "amount" to the PER-PERIOD charge and populate recurring_frequency ("monthly" or "yearly"), recurring_billing_day, recurring_billing_month (if yearly), and optional recurring_end_date. Never set both installment and recurring on the same item, and never merge separate items into one total.
 2. If the user asks about spending totals, categories, ledgers, payment methods, locations, or who paid, ALWAYS call the query_expenses tool.
 3. If an audio clip is silent, unclear, or contains no expense/question, politely ask the user to repeat it.
 4. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep answers concise (1-3 sentences).`;
@@ -587,20 +627,17 @@ Rules:
         category_id: string | null;
         paid_by: string;
         installment?: unknown;
+        recurring?: unknown;
       }[] = [];
 
       if (targetLedgerIds.length > 0) {
-        const buildQuery = (includeInstallment: boolean) => {
+        const buildQuery = (selectCols: string, applyDateFromInSql: boolean) => {
           let q = supabase
             .from("expenses")
-            .select(
-              includeInstallment
-                ? "ledger_id, amount, currency, base_amount, expense_date, title, note, location, payment_method, category_id, paid_by, installment"
-                : "ledger_id, amount, currency, base_amount, expense_date, title, note, location, payment_method, category_id, paid_by"
-            )
+            .select(selectCols)
             .in("ledger_id", targetLedgerIds);
 
-          if (!includeInstallment && dateFrom) q = q.gte("expense_date", dateFrom);
+          if (applyDateFromInSql && dateFrom) q = q.gte("expense_date", dateFrom);
           if (dateTo) q = q.lte("expense_date", dateTo);
 
           if (categorySlug) {
@@ -627,11 +664,24 @@ Rules:
           return q.order("expense_date", { ascending: false }).limit(800);
         };
 
-        const firstRes = await buildQuery(true);
-        if (firstRes.error && firstRes.error.message?.includes("installment")) {
-          const fallbackRes = await buildQuery(false);
-          if (fallbackRes.error) throw fallbackRes.error;
-          rawList = (fallbackRes.data ?? []) as unknown as typeof rawList;
+        const baseCols =
+          "ledger_id, amount, currency, base_amount, expense_date, title, note, location, payment_method, category_id, paid_by";
+        const firstRes = await buildQuery(`${baseCols}, installment, recurring`, false);
+        if (firstRes.error && firstRes.error.message?.includes("recurring")) {
+          const fallbackInstRes = await buildQuery(`${baseCols}, installment`, false);
+          if (fallbackInstRes.error && fallbackInstRes.error.message?.includes("installment")) {
+            const fallbackBaseRes = await buildQuery(baseCols, true);
+            if (fallbackBaseRes.error) throw fallbackBaseRes.error;
+            rawList = (fallbackBaseRes.data ?? []) as unknown as typeof rawList;
+          } else if (fallbackInstRes.error) {
+            throw fallbackInstRes.error;
+          } else {
+            rawList = (fallbackInstRes.data ?? []) as unknown as typeof rawList;
+          }
+        } else if (firstRes.error && firstRes.error.message?.includes("installment")) {
+          const fallbackBaseRes = await buildQuery(baseCols, true);
+          if (fallbackBaseRes.error) throw fallbackBaseRes.error;
+          rawList = (fallbackBaseRes.data ?? []) as unknown as typeof rawList;
         } else if (firstRes.error) {
           throw firstRes.error;
         } else {
@@ -640,8 +690,8 @@ Rules:
       }
 
       // Cash-flow accurate date filtering:
-      // - No date range: full purchase total per expense
-      // - Date range specified: count installment slices whose billing date falls inside [dateFrom, dateTo]
+      // - Installments: full total if All Time; sliced periods inside [dateFrom, dateTo] if date-filtered
+      // - Recurring: billed occurrences up to today if All Time; occurrences inside [dateFrom, dateTo] if date-filtered
       const hasDateFilter = Boolean(dateFrom || dateTo);
       const list: {
         ledger_id: string;
@@ -652,15 +702,17 @@ Rules:
       }[] = [];
 
       for (const r of rawList) {
-        const plan = normalizeInstallmentPlan(r.installment, r.expense_date);
-        if (hasDateFilter && plan) {
+        const instPlan = normalizeInstallmentPlan(r.installment, r.expense_date);
+        const recPlan = !instPlan ? normalizeRecurringPlan(r.recurring, r.expense_date) : null;
+
+        if (hasDateFilter && instPlan) {
           const schedule = generateInstallmentSchedule(
             {
               amount: Number(r.amount || 0),
               baseAmount: Number(r.base_amount || 0),
               currency: r.currency || activeLedger.baseCurrency,
               expenseDate: r.expense_date,
-              installment: plan,
+              installment: instPlan,
             },
             activeLedger.baseCurrency
           );
@@ -670,6 +722,28 @@ Rules:
             list.push({
               ledger_id: r.ledger_id,
               base_amount: entry.baseAmount,
+              payment_method: r.payment_method,
+              category_id: r.category_id,
+              paid_by: r.paid_by,
+            });
+          }
+        } else if (recPlan) {
+          const occurrences = generateRecurringOccurrences(
+            {
+              amount: Number(r.amount || 0),
+              baseAmount: Number(r.base_amount || 0),
+              expenseDate: r.expense_date,
+              recurring: recPlan,
+            },
+            {
+              fromDate: dateFrom,
+              toDate: dateTo || today,
+            }
+          );
+          for (const occ of occurrences) {
+            list.push({
+              ledger_id: r.ledger_id,
+              base_amount: occ.baseAmount,
               payment_method: r.payment_method,
               category_id: r.category_id,
               paid_by: r.paid_by,
