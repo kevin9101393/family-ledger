@@ -3,6 +3,7 @@ import type {
   Category,
   Expense,
   FamilyInfo,
+  InstallmentPlan,
   Ledger,
   LedgerType,
   Locale,
@@ -11,6 +12,7 @@ import type {
 } from "@/types/ledger";
 import type { CurrencyCode } from "@/lib/currency";
 import { convertToBase } from "@/lib/currency";
+import { normalizeInstallmentPlan } from "@/lib/installments";
 
 export interface WorkspaceSnapshot {
   userId: string;
@@ -159,6 +161,7 @@ export async function fetchWorkspaceData(
         paidBy: profileNameMap.get(row.paid_by) ?? "Member",
         paidById: row.paid_by,
         source: row.source === "ai" ? "ai" : "manual",
+        installment: normalizeInstallmentPlan(row.installment, row.expense_date),
       };
     });
   }
@@ -323,27 +326,32 @@ export async function createExpenseRecord(
     location: string;
     paymentMethod: string;
     source: "manual" | "ai";
+    installment?: InstallmentPlan | null;
   }
 ) {
   const baseAmount = convertToBase(input.amount, input.exchangeRate);
+  const insertPayload: Record<string, unknown> = {
+    ledger_id: input.ledgerId,
+    category_id: input.categoryId,
+    created_by: input.createdBy,
+    paid_by: input.paidBy,
+    amount: input.amount,
+    currency: input.currency,
+    exchange_rate: input.exchangeRate,
+    base_amount: baseAmount,
+    expense_date: input.expenseDate,
+    title: input.title,
+    note: input.note,
+    location: input.location,
+    payment_method: input.paymentMethod || "cash",
+    source: input.source,
+  };
+  if (input.installment) {
+    insertPayload.installment = input.installment;
+  }
   const { data, error } = await supabase
     .from("expenses")
-    .insert({
-      ledger_id: input.ledgerId,
-      category_id: input.categoryId,
-      created_by: input.createdBy,
-      paid_by: input.paidBy,
-      amount: input.amount,
-      currency: input.currency,
-      exchange_rate: input.exchangeRate,
-      base_amount: baseAmount,
-      expense_date: input.expenseDate,
-      title: input.title,
-      note: input.note,
-      location: input.location,
-      payment_method: input.paymentMethod || "cash",
-      source: input.source,
-    })
+    .insert(insertPayload)
     .select("*")
     .single();
   if (error) throw error;
@@ -365,6 +373,8 @@ export async function updateExpenseRecord(
     note: string;
     location: string;
     paymentMethod: string;
+    installment?: InstallmentPlan | null;
+    hadInstallment?: boolean;
   }
 ) {
   const baseAmount = convertToBase(input.amount, input.exchangeRate);
@@ -383,6 +393,9 @@ export async function updateExpenseRecord(
   };
   if (input.ledgerId) {
     payload.ledger_id = input.ledgerId;
+  }
+  if (input.installment || input.hadInstallment) {
+    payload.installment = input.installment ?? null;
   }
   const { data, error } = await supabase
     .from("expenses")

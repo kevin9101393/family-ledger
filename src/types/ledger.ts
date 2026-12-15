@@ -3,6 +3,15 @@ import type { CurrencyCode } from "@/lib/currency";
 export type Locale = "zh-TW" | "en";
 export type LedgerType = "daily" | "travel";
 export type PaymentMethodType = "credit_card" | "ewallet" | "bank" | "other";
+export type InstallmentFrequency = "monthly" | "yearly";
+
+export interface InstallmentPlan {
+  count: number; // >= 2
+  frequency: InstallmentFrequency;
+  billingDay: number; // 1..31
+  billingMonth?: number; // 1..12 (used when frequency === "yearly")
+  startOffset?: number; // 0 = purchase month/year (default), 1 = next month/year
+}
 
 export interface PaymentMethodItem {
   id: string;
@@ -66,6 +75,7 @@ export interface Expense {
   paidBy: string; // Display name for UI
   paidById?: string; // User UUID in Supabase mode
   source: "manual" | "ai";
+  installment?: InstallmentPlan | null;
 }
 
 export interface ProposedExpense {
@@ -81,4 +91,5 @@ export interface ProposedExpense {
   expenseDate: string;
   paidBy: string;
   paidById?: string;
+  installment?: InstallmentPlan | null;
 }

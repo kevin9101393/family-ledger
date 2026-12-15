@@ -1,9 +1,14 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { CalendarClock, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
+import {
+  generateInstallmentSchedule,
+  normalizeInstallmentPlan,
+  parseYmd,
+} from "@/lib/installments";
 import {
   DEFAULT_PAYMENT_METHOD,
   getPaymentMethodEmoji,
@@ -12,6 +17,8 @@ import { FALLBACK_RATES_TO_TWD } from "@/lib/rates";
 import type {
   Category,
   Expense,
+  InstallmentFrequency,
+  InstallmentPlan,
   Ledger,
   MemberProfile,
   PaymentMethodItem,
@@ -20,6 +27,7 @@ import type {
 import { cn } from "@/lib/utils";
 
 const CURRENCIES: CurrencyCode[] = ["TWD", "RMB", "JPY", "USD", "EUR", "KRW", "GBP"];
+const INSTALLMENT_PRESETS = [3, 6, 12, 24];
 
 interface AddExpenseModalProps {
   open: boolean;
@@ -63,6 +71,14 @@ export function AddExpenseModal({
   const [paymentMethod, setPaymentMethod] = useState<string>(DEFAULT_PAYMENT_METHOD);
   const [note, setNote] = useState("");
   const [paidById, setPaidById] = useState(currentUserId ?? payers[0]?.id ?? "kevin");
+  const [isInstallment, setIsInstallment] = useState(false);
+  const [instCount, setInstCount] = useState("6");
+  const [instFrequency, setInstFrequency] = useState<InstallmentFrequency>("monthly");
+  const [instBillingDay, setInstBillingDay] = useState(() => String(new Date().getDate()));
+  const [instBillingMonth, setInstBillingMonth] = useState(() =>
+    String(new Date().getMonth() + 1)
+  );
+  const [instStartOffset, setInstStartOffset] = useState<0 | 1>(0);
   const [saving, setSaving] = useState(false);
 
   const effectiveLedger =
@@ -111,6 +127,25 @@ export function AddExpenseModal({
         payers.find((p) => p.id === editingExpense.paidById || p.displayName === editingExpense.paidBy) ??
         payers[0];
       if (matchedPayer) setPaidById(matchedPayer.id);
+
+      const parsedDate = parseYmd(editingExpense.expenseDate);
+      if (editingExpense.installment) {
+        setIsInstallment(true);
+        setInstCount(String(editingExpense.installment.count));
+        setInstFrequency(editingExpense.installment.frequency);
+        setInstBillingDay(String(editingExpense.installment.billingDay));
+        setInstBillingMonth(
+          String(editingExpense.installment.billingMonth ?? parsedDate.month)
+        );
+        setInstStartOffset(editingExpense.installment.startOffset === 1 ? 1 : 0);
+      } else {
+        setIsInstallment(false);
+        setInstCount("6");
+        setInstFrequency("monthly");
+        setInstBillingDay(String(parsedDate.day));
+        setInstBillingMonth(String(parsedDate.month));
+        setInstStartOffset(0);
+      }
     } else {
       const initialLedgerId = requireLedgerSelection ? "" : activeLedger.id;
       setSelectedLedgerId(initialLedgerId);
@@ -123,11 +158,19 @@ export function AddExpenseModal({
       if (categories.length > 0 && !categories.some((c) => c.id === categoryId)) {
         setCategoryId(categories[0].id);
       }
-      setDate(new Date().toISOString().slice(0, 10));
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const parsedToday = parseYmd(todayStr);
+      setDate(todayStr);
       setTitle("");
       setLocation("");
       setPaymentMethod(DEFAULT_PAYMENT_METHOD);
       setNote("");
+      setIsInstallment(false);
+      setInstCount("6");
+      setInstFrequency("monthly");
+      setInstBillingDay(String(parsedToday.day));
+      setInstBillingMonth(String(parsedToday.month));
+      setInstStartOffset(0);
       if (currentUserId) {
         setPaidById(currentUserId);
       }
@@ -135,11 +178,43 @@ export function AddExpenseModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingExpense, activeLedger.id, requireLedgerSelection]);
 
-  if (!open) return null;
-
   const numericAmount = parseFloat(amount) || 0;
   const numericRate = parseFloat(rate) || 1;
-  const basePreview = convertToBase(numericAmount, numericRate);
+  const effectiveRate = currency === effectiveLedger.baseCurrency ? 1 : numericRate;
+  const basePreview = convertToBase(numericAmount, effectiveRate);
+
+  const installmentPreviewPlan: InstallmentPlan | null = useMemo(() => {
+    if (!isInstallment) return null;
+    return normalizeInstallmentPlan(
+      {
+        count: parseInt(instCount, 10) || 2,
+        frequency: instFrequency,
+        billingDay: parseInt(instBillingDay, 10) || parseYmd(date).day,
+        billingMonth:
+          instFrequency === "yearly"
+            ? parseInt(instBillingMonth, 10) || parseYmd(date).month
+            : undefined,
+        startOffset: instStartOffset,
+      },
+      date
+    );
+  }, [isInstallment, instCount, instFrequency, instBillingDay, instBillingMonth, instStartOffset, date]);
+
+  const installmentPreviewSchedule = useMemo(() => {
+    if (!installmentPreviewPlan || numericAmount <= 0) return [];
+    return generateInstallmentSchedule(
+      {
+        amount: numericAmount,
+        baseAmount: basePreview,
+        currency,
+        expenseDate: date,
+        installment: installmentPreviewPlan,
+      },
+      effectiveLedger.baseCurrency
+    );
+  }, [installmentPreviewPlan, numericAmount, basePreview, currency, date, effectiveLedger.baseCurrency]);
+
+  if (!open) return null;
 
   const hasCustomOrLegacyMethod =
     paymentMethod !== DEFAULT_PAYMENT_METHOD &&
@@ -192,6 +267,7 @@ export function AddExpenseModal({
           expenseDate: date,
           paidBy: payer?.displayName ?? "Me",
           paidById: payer?.id,
+          installment: installmentPreviewPlan,
         },
         editingExpense?.id
       );
@@ -385,6 +461,235 @@ export function AddExpenseModal({
                 className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
               />
             </label>
+          </div>
+
+          {/* Installment Plan Toggle & Configuration */}
+          <div className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/60 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CalendarClock className="h-4 w-4 text-[var(--fl-accent)]" />
+                <span className="text-xs font-semibold text-[var(--fl-text)]">
+                  {t.expense.installment}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isInstallment}
+                onClick={() => {
+                  const next = !isInstallment;
+                  setIsInstallment(next);
+                  if (next) {
+                    const parsed = parseYmd(date);
+                    setInstBillingDay(String(parsed.day));
+                    setInstBillingMonth(String(parsed.month));
+                  }
+                }}
+                className={cn(
+                  "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+                  isInstallment ? "bg-[var(--fl-accent)]" : "bg-[var(--fl-border)]"
+                )}
+              >
+                <span
+                  className={cn(
+                    "inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform",
+                    isInstallment ? "translate-x-4" : "translate-x-0.5"
+                  )}
+                />
+              </button>
+            </div>
+
+            {isInstallment && (
+              <div className="mt-3 space-y-2.5 border-t border-[var(--fl-border)] pt-2.5">
+                {/* Period Count Presets + Custom Input */}
+                <div className="space-y-1">
+                  <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                    {t.expense.installmentCount}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {INSTALLMENT_PRESETS.map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setInstCount(String(n))}
+                        className={cn(
+                          "rounded-[var(--fl-radius-sm)] border px-2.5 py-1.5 text-xs font-semibold transition",
+                          instCount === String(n)
+                            ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
+                            : "border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)]"
+                        )}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={2}
+                      max={120}
+                      inputMode="numeric"
+                      value={instCount}
+                      onChange={(e) => setInstCount(e.target.value)}
+                      aria-label={t.expense.installmentCount}
+                      className="w-16 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1.5 text-center text-xs font-semibold outline-none focus:border-[var(--fl-accent)]"
+                    />
+                  </div>
+                </div>
+
+                {/* Frequency + Billing Date */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                      {t.expense.installmentFrequency}
+                    </span>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(["monthly", "yearly"] as const).map((freq) => (
+                        <button
+                          key={freq}
+                          type="button"
+                          onClick={() => setInstFrequency(freq)}
+                          className={cn(
+                            "rounded-[var(--fl-radius-sm)] border py-1.5 text-xs font-medium transition",
+                            instFrequency === freq
+                              ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
+                              : "border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)]"
+                          )}
+                        >
+                          {freq === "monthly"
+                            ? t.expense.installmentMonthly
+                            : t.expense.installmentYearly}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {instFrequency === "monthly" ? (
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                        {t.expense.installmentBillingDay}
+                      </span>
+                      <select
+                        value={instBillingDay}
+                        onChange={(e) => setInstBillingDay(e.target.value)}
+                        className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-accent)]"
+                      >
+                        {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                          <option key={d} value={String(d)}>
+                            {locale === "zh-TW" ? `每月 ${d} 號` : `Day ${d}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-1">
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                          {t.expense.installmentBillingMonth}
+                        </span>
+                        <select
+                          value={instBillingMonth}
+                          onChange={(e) => setInstBillingMonth(e.target.value)}
+                          className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-accent)]"
+                        >
+                          {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                            <option key={m} value={String(m)}>
+                              {locale === "zh-TW" ? `${m} 月` : `M${m}`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                          {t.expense.installmentBillingDay}
+                        </span>
+                        <select
+                          value={instBillingDay}
+                          onChange={(e) => setInstBillingDay(e.target.value)}
+                          className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-accent)]"
+                        >
+                          {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                            <option key={d} value={String(d)}>
+                              {locale === "zh-TW" ? `${d} 號` : `D${d}`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                {/* First Cycle Start */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                    {t.expense.installmentStart}
+                  </span>
+                  <div className="grid grid-cols-2 gap-1">
+                    {([0, 1] as const).map((offset) => (
+                      <button
+                        key={offset}
+                        type="button"
+                        onClick={() => setInstStartOffset(offset)}
+                        className={cn(
+                          "rounded-[var(--fl-radius-sm)] border px-2.5 py-1 text-[11px] font-medium transition",
+                          instStartOffset === offset
+                            ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
+                            : "border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)]"
+                        )}
+                      >
+                        {offset === 0
+                          ? t.expense.installmentStartCurrent
+                          : t.expense.installmentStartNext}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Live Schedule Preview */}
+                {installmentPreviewSchedule.length > 0 && (
+                  <div className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface)] px-2.5 py-2 text-[11px] text-[var(--fl-text-muted)]">
+                    <div className="flex items-center justify-between gap-2 font-medium text-[var(--fl-text)]">
+                      <span>
+                        {installmentPreviewSchedule[0].baseAmount !==
+                        installmentPreviewSchedule[installmentPreviewSchedule.length - 1].baseAmount
+                          ? locale === "zh-TW"
+                            ? `首期 ${formatMoney(
+                                installmentPreviewSchedule[0].baseAmount,
+                                effectiveLedger.baseCurrency,
+                                locale
+                              )} · 其餘 ${formatMoney(
+                                installmentPreviewSchedule[1].baseAmount,
+                                effectiveLedger.baseCurrency,
+                                locale
+                              )}/期`
+                            : `1st ${formatMoney(
+                                installmentPreviewSchedule[0].baseAmount,
+                                effectiveLedger.baseCurrency,
+                                locale
+                              )} · Rest ${formatMoney(
+                                installmentPreviewSchedule[1].baseAmount,
+                                effectiveLedger.baseCurrency,
+                                locale
+                              )}`
+                          : locale === "zh-TW"
+                            ? `每期 ${formatMoney(
+                                installmentPreviewSchedule[0].baseAmount,
+                                effectiveLedger.baseCurrency,
+                                locale
+                              )}`
+                            : `${formatMoney(
+                                installmentPreviewSchedule[0].baseAmount,
+                                effectiveLedger.baseCurrency,
+                                locale
+                              )} / period`}
+                      </span>
+                      <span className="text-[10px] text-[var(--fl-text-subtle)]">
+                        {installmentPreviewSchedule[0].date} →{" "}
+                        {installmentPreviewSchedule[installmentPreviewSchedule.length - 1].date}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Date + Paid By */}

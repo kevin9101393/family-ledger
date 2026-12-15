@@ -75,6 +75,18 @@
     "deleteConfirmTitle": "Delete this expense?",
     "deleteConfirmDesc": "This action cannot be undone.",
     "deleteConfirmAction": "Delete",
+    "installment": "Installment Plan",
+    "installmentCount": "Periods",
+    "installmentFrequency": "Frequency",
+    "installmentMonthly": "Monthly",
+    "installmentYearly": "Yearly",
+    "installmentBillingDay": "Billing Day",
+    "installmentBillingMonth": "Billing Month",
+    "installmentStart": "First Bill",
+    "installmentStartCurrent": "This Cycle",
+    "installmentStartNext": "Next Cycle",
+    "installmentTotal": "Total",
+    "installmentDeleteNote": "This is an installment expense. Deleting it permanently removes all scheduled periods.",
     "empty": "No expenses yet. Tap + above or try the AI bar below!"
   },
   "ai": {

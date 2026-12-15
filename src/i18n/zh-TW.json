@@ -75,6 +75,18 @@
     "deleteConfirmTitle": "確認刪除這筆消費？",
     "deleteConfirmDesc": "刪除後將無法復原。",
     "deleteConfirmAction": "確認刪除",
+    "installment": "分期付款",
+    "installmentCount": "期數",
+    "installmentFrequency": "頻率",
+    "installmentMonthly": "每月",
+    "installmentYearly": "每年",
+    "installmentBillingDay": "扣款日",
+    "installmentBillingMonth": "扣款月",
+    "installmentStart": "首期扣款",
+    "installmentStartCurrent": "當期開始",
+    "installmentStartNext": "下期開始",
+    "installmentTotal": "總金額",
+    "installmentDeleteNote": "這是一筆分期消費，刪除後會一併移除全部期數且無法復原。",
     "empty": "目前還沒有紀錄，試試點右上角 ＋ 或底下的 AI 助手吧！"
   },
   "ai": {

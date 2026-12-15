@@ -1,17 +1,25 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Sparkles, Send, Check, X, HelpCircle, Loader2, Mic, Square } from "lucide-react";
+import { CalendarClock, Sparkles, Send, Check, X, HelpCircle, Loader2, Mic, Square } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
+import {
+  generateInstallmentSchedule,
+  normalizeInstallmentPlan,
+  parseYmd,
+} from "@/lib/installments";
 import {
   DEFAULT_PAYMENT_METHOD,
   getPaymentMethodEmoji,
 } from "@/lib/payment-methods";
 import { FALLBACK_RATES_TO_TWD } from "@/lib/rates";
+import { cn } from "@/lib/utils";
 import type {
   Category,
   Expense,
+  InstallmentFrequency,
+  InstallmentPlan,
   Ledger,
   MemberProfile,
   PaymentMethodItem,
@@ -131,8 +139,30 @@ function parseFallbackPrompt(
   const mentionedPartner = /老婆|太太|wife|partner/i.test(trimmed);
   const chosenPayer = mentionedPartner && partnerPayer ? partnerPayer : defaultPayer;
 
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const instCountMatch = trimmed.match(/分\s*(\d+)\s*期|(\d+)\s*installments?/i);
+  const instDayMatch = trimmed.match(/每月\s*(\d{1,2})\s*[號日]?|day\s*(\d{1,2})/i);
+  const instYearly = /每年|yearly|annual/i.test(trimmed);
+  const parsedInstCount = instCountMatch ? Number(instCountMatch[1] || instCountMatch[2]) : 0;
+  const parsedInstDay = instDayMatch ? Number(instDayMatch[1] || instDayMatch[2]) : undefined;
+  const installment: InstallmentPlan | null =
+    parsedInstCount >= 2
+      ? normalizeInstallmentPlan(
+          {
+            count: parsedInstCount,
+            frequency: instYearly ? "yearly" : "monthly",
+            billingDay: parsedInstDay,
+            startOffset: /下個月|下期|next\s*month/i.test(trimmed) ? 1 : 0,
+          },
+          todayStr
+        )
+      : null;
+
   const cleanedNote = trimmed
-    .replace(/幫我記帳|記帳|人民幣|日圓|日幣|台幣|美金|美元|元|TWD|RMB|CNY|JPY|USD|EUR|\d+(?:\.\d+)?/gi, "")
+    .replace(
+      /幫我記帳|記帳|人民幣|日圓|日幣|台幣|美金|美元|元|分\s*\d+\s*期|每月\s*\d{1,2}\s*[號日]?|TWD|RMB|CNY|JPY|USD|EUR|\d+(?:\.\d+)?/gi,
+      ""
+    )
     .trim();
 
   return {
@@ -149,9 +179,10 @@ function parseFallbackPrompt(
         note: "",
         location: "",
         paymentMethod: DEFAULT_PAYMENT_METHOD,
-        expenseDate: new Date().toISOString().slice(0, 10),
+        expenseDate: todayStr,
         paidBy: chosenPayer.displayName,
         paidById: chosenPayer.id,
+        installment,
       },
     ],
   };
@@ -700,6 +731,208 @@ export function AiQuickBar({
                 className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-1.5 text-xs outline-none focus:border-[var(--fl-accent)]"
               />
             </label>
+
+            {/* Editable Installment Section inside AI Confirmation Card */}
+            <div className="col-span-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/60 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fl-text)]">
+                  <CalendarClock className="h-3.5 w-3.5 text-[var(--fl-accent)]" />
+                  {t.expense.installment}
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(currentProposal.installment)}
+                  onClick={() => {
+                    if (currentProposal.installment) {
+                      updateCurrentProposal({ installment: null });
+                    } else {
+                      const parsed = parseYmd(currentProposal.expenseDate);
+                      updateCurrentProposal({
+                        installment: {
+                          count: 6,
+                          frequency: "monthly",
+                          billingDay: parsed.day,
+                          startOffset: 0,
+                        },
+                      });
+                    }
+                  }}
+                  className={cn(
+                    "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+                    currentProposal.installment ? "bg-[var(--fl-accent)]" : "bg-[var(--fl-border)]"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform",
+                      currentProposal.installment ? "translate-x-4" : "translate-x-0.5"
+                    )}
+                  />
+                </button>
+              </div>
+
+              {currentProposal.installment && (
+                <div className="mt-2 space-y-2 border-t border-[var(--fl-border)] pt-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-[var(--fl-text-muted)]">
+                        {t.expense.installmentCount}
+                      </span>
+                      <input
+                        type="number"
+                        min={2}
+                        max={120}
+                        value={currentProposal.installment.count}
+                        onChange={(e) => {
+                          const count = Math.min(120, Math.max(2, parseInt(e.target.value, 10) || 2));
+                          updateCurrentProposal({
+                            installment: { ...currentProposal.installment!, count },
+                          });
+                        }}
+                        className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1 text-xs font-semibold outline-none focus:border-[var(--fl-accent)]"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-[var(--fl-text-muted)]">
+                        {t.expense.installmentFrequency}
+                      </span>
+                      <select
+                        value={currentProposal.installment.frequency}
+                        onChange={(e) => {
+                          const frequency = e.target.value as InstallmentFrequency;
+                          const parsed = parseYmd(currentProposal.expenseDate);
+                          updateCurrentProposal({
+                            installment: {
+                              ...currentProposal.installment!,
+                              frequency,
+                              billingMonth:
+                                frequency === "yearly"
+                                  ? currentProposal.installment?.billingMonth ?? parsed.month
+                                  : undefined,
+                            },
+                          });
+                        }}
+                        className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-xs outline-none focus:border-[var(--fl-accent)]"
+                      >
+                        <option value="monthly">{t.expense.installmentMonthly}</option>
+                        <option value="yearly">{t.expense.installmentYearly}</option>
+                      </select>
+                    </label>
+
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-[var(--fl-text-muted)]">
+                        {t.expense.installmentBillingDay}
+                      </span>
+                      <select
+                        value={currentProposal.installment.billingDay}
+                        onChange={(e) =>
+                          updateCurrentProposal({
+                            installment: {
+                              ...currentProposal.installment!,
+                              billingDay: Number(e.target.value) || 1,
+                            },
+                          })
+                        }
+                        className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-xs outline-none focus:border-[var(--fl-accent)]"
+                      >
+                        {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                          <option key={d} value={d}>
+                            {locale === "zh-TW" ? `${d} 號` : `Day ${d}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {currentProposal.installment.frequency === "yearly" && (
+                      <label className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-[var(--fl-text-muted)]">
+                          {t.expense.installmentBillingMonth}
+                        </span>
+                        <select
+                          value={
+                            currentProposal.installment.billingMonth ??
+                            parseYmd(currentProposal.expenseDate).month
+                          }
+                          onChange={(e) =>
+                            updateCurrentProposal({
+                              installment: {
+                                ...currentProposal.installment!,
+                                billingMonth: Number(e.target.value) || 1,
+                              },
+                            })
+                          }
+                          className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-[11px] outline-none focus:border-[var(--fl-accent)]"
+                        >
+                          {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                            <option key={m} value={m}>
+                              {locale === "zh-TW" ? `${m} 月` : `M${m}`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+
+                    <label className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-[var(--fl-text-muted)]">
+                        {t.expense.installmentStart}
+                      </span>
+                      <select
+                        value={currentProposal.installment.startOffset === 1 ? "1" : "0"}
+                        onChange={(e) =>
+                          updateCurrentProposal({
+                            installment: {
+                              ...currentProposal.installment!,
+                              startOffset: e.target.value === "1" ? 1 : 0,
+                            },
+                          })
+                        }
+                        className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-[11px] outline-none focus:border-[var(--fl-accent)]"
+                      >
+                        <option value="0">{t.expense.installmentStartCurrent}</option>
+                        <option value="1">{t.expense.installmentStartNext}</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {(() => {
+                    const baseAmt = convertToBase(
+                      currentProposal.amount,
+                      currentProposal.exchangeRate
+                    );
+                    const preview = generateInstallmentSchedule(
+                      {
+                        amount: currentProposal.amount,
+                        baseAmount: baseAmt,
+                        currency: currentProposal.currency,
+                        expenseDate: currentProposal.expenseDate,
+                        installment: currentProposal.installment,
+                      },
+                      activeLedger.baseCurrency
+                    );
+                    if (preview.length === 0) return null;
+                    return (
+                      <p className="text-[11px] text-[var(--fl-text-muted)]">
+                        {locale === "zh-TW"
+                          ? `每期約 ${formatMoney(
+                              preview[preview.length - 1].baseAmount,
+                              activeLedger.baseCurrency,
+                              locale
+                            )}（${preview[0].date} → ${preview[preview.length - 1].date}）`
+                          : `~${formatMoney(
+                              preview[preview.length - 1].baseAmount,
+                              activeLedger.baseCurrency,
+                              locale
+                            )}/period (${preview[0].date} → ${preview[preview.length - 1].date})`}
+                      </p>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
           </div>
 
           {currentProposal.currency !== activeLedger.baseCurrency && (

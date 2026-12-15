@@ -3,6 +3,10 @@ import { GoogleGenAI, Type, type FunctionDeclaration, type Part } from "@google/
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getRatesToBase } from "@/lib/rates";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
+import {
+  generateInstallmentSchedule,
+  normalizeInstallmentPlan,
+} from "@/lib/installments";
 import type {
   Category,
   Ledger,
@@ -129,6 +133,31 @@ const functionDeclarations: FunctionDeclaration[] = [
                 type: Type.STRING,
                 description:
                   "When in the Centralized All Ledgers view (or when the user explicitly names a ledger), pick the best matching ledger name from the user's available ledgers.",
+              },
+              installment_count: {
+                type: Type.NUMBER,
+                description:
+                  "Optional. Total number of installment periods (>= 2) if the user specifies installment payment (e.g. '分6期' -> 6, '12 installments' -> 12). Omit if not paid in installments.",
+              },
+              installment_frequency: {
+                type: Type.STRING,
+                description:
+                  "Optional. 'monthly' (default for 分期 / 每月) or 'yearly' (for 每年 / 年繳分期). Only set when installment_count >= 2.",
+              },
+              installment_billing_day: {
+                type: Type.NUMBER,
+                description:
+                  "Optional. Day of month (1-31) when each installment is billed (e.g. '每月15號' -> 15). Defaults to the purchase date's day.",
+              },
+              installment_billing_month: {
+                type: Type.NUMBER,
+                description:
+                  "Optional. Month of year (1-12) for yearly installments (e.g. '每年3月10號' -> 3).",
+              },
+              installment_start_offset: {
+                type: Type.NUMBER,
+                description:
+                  "Optional. 0 if first installment bills in the purchase month/year (default), 1 if user says starting next month/year (e.g. '下個月開始扣款').",
               },
             },
             required: ["amount", "category_slug", "title", "expense_date"],
@@ -276,6 +305,25 @@ function buildProposalFromRaw(
   const rawPayment =
     typeof raw.payment_method === "string" ? raw.payment_method.trim() : "";
 
+  const expenseDate =
+    typeof raw.expense_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.expense_date)
+      ? raw.expense_date
+      : ctx.today;
+
+  const installment =
+    typeof raw.installment_count === "number" && raw.installment_count >= 2
+      ? normalizeInstallmentPlan(
+          {
+            count: raw.installment_count,
+            frequency: raw.installment_frequency,
+            billingDay: raw.installment_billing_day,
+            billingMonth: raw.installment_billing_month,
+            startOffset: raw.installment_start_offset,
+          },
+          expenseDate
+        )
+      : null;
+
   return {
     ledgerId: chosenLedger.id,
     categoryId: matchedCategory?.id ?? "other",
@@ -286,12 +334,10 @@ function buildProposalFromRaw(
     note: rawTitle ? rawNote : "",
     location: rawLocation,
     paymentMethod: matchPaymentMethod(rawPayment, ctx.paymentMethods),
-    expenseDate:
-      typeof raw.expense_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.expense_date)
-        ? raw.expense_date
-        : ctx.today,
+    expenseDate,
     paidBy: chosenPayer.displayName,
     paidById: chosenPayer.id,
+    installment,
   };
 }
 
@@ -417,7 +463,7 @@ Family members:
 ${payerListText}
 
 Rules:
-1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Put the item name in "title", store/place in "location" if mentioned, matched card/method in "payment_method" (default "cash"), and ONLY extra remarks in "note". Never merge separate items into one total.
+1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Put the item name in "title", store/place in "location" if mentioned, matched card/method in "payment_method" (default "cash"), and ONLY extra remarks in "note". If the user mentions installments (e.g. 分6期, 分12期每月15號, 3 yearly installments), set "amount" to the TOTAL purchase amount and populate installment_count, installment_frequency, installment_billing_day, installment_billing_month (if yearly), and installment_start_offset (1 if next month/year, else 0). Never merge separate items into one total.
 2. If the user asks about spending totals, categories, ledgers, payment methods, locations, or who paid, ALWAYS call the query_expenses tool.
 3. If an audio clip is silent, unclear, or contains no expense/question, politely ask the user to repeat it.
 4. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep answers concise (1-3 sentences).`;
@@ -528,7 +574,7 @@ Rules:
         targetLedgerIds = [activeLedger.id];
       }
 
-      let list: {
+      let rawList: {
         ledger_id: string;
         amount: number;
         currency: string;
@@ -540,47 +586,106 @@ Rules:
         payment_method?: string | null;
         category_id: string | null;
         paid_by: string;
+        installment?: unknown;
       }[] = [];
 
       if (targetLedgerIds.length > 0) {
-        let query = supabase
-          .from("expenses")
-          .select(
-            "ledger_id, amount, currency, base_amount, expense_date, title, note, location, payment_method, category_id, paid_by"
-          )
-          .in("ledger_id", targetLedgerIds);
+        const buildQuery = (includeInstallment: boolean) => {
+          let q = supabase
+            .from("expenses")
+            .select(
+              includeInstallment
+                ? "ledger_id, amount, currency, base_amount, expense_date, title, note, location, payment_method, category_id, paid_by, installment"
+                : "ledger_id, amount, currency, base_amount, expense_date, title, note, location, payment_method, category_id, paid_by"
+            )
+            .in("ledger_id", targetLedgerIds);
 
-        if (dateFrom) query = query.gte("expense_date", dateFrom);
-        if (dateTo) query = query.lte("expense_date", dateTo);
+          if (!includeInstallment && dateFrom) q = q.gte("expense_date", dateFrom);
+          if (dateTo) q = q.lte("expense_date", dateTo);
 
-        if (categorySlug) {
-          const cat = categories.find((c) => c.slug === categorySlug || c.id === categorySlug);
-          if (cat) query = query.eq("category_id", cat.id);
+          if (categorySlug) {
+            const cat = categories.find((c) => c.slug === categorySlug || c.id === categorySlug);
+            if (cat) q = q.eq("category_id", cat.id);
+          }
+
+          if (paidByName) {
+            const directPayer = payers.find(
+              (p) => p.displayName.toLowerCase() === paidByName.toLowerCase()
+            );
+            if (directPayer) q = q.eq("paid_by", directPayer.id);
+          }
+
+          if (paymentFilter) {
+            const matchedPm = matchPaymentMethod(paymentFilter, paymentMethods);
+            q = q.ilike("payment_method", `%${matchedPm}%`);
+          }
+
+          if (locationFilter) {
+            q = q.ilike("location", `%${locationFilter}%`);
+          }
+
+          return q.order("expense_date", { ascending: false }).limit(800);
+        };
+
+        const firstRes = await buildQuery(true);
+        if (firstRes.error && firstRes.error.message?.includes("installment")) {
+          const fallbackRes = await buildQuery(false);
+          if (fallbackRes.error) throw fallbackRes.error;
+          rawList = (fallbackRes.data ?? []) as unknown as typeof rawList;
+        } else if (firstRes.error) {
+          throw firstRes.error;
+        } else {
+          rawList = (firstRes.data ?? []) as unknown as typeof rawList;
         }
+      }
 
-        if (paidByName) {
-          const directPayer = payers.find(
-            (p) => p.displayName.toLowerCase() === paidByName.toLowerCase()
+      // Cash-flow accurate date filtering:
+      // - No date range: full purchase total per expense
+      // - Date range specified: count installment slices whose billing date falls inside [dateFrom, dateTo]
+      const hasDateFilter = Boolean(dateFrom || dateTo);
+      const list: {
+        ledger_id: string;
+        base_amount: number;
+        payment_method?: string | null;
+        category_id: string | null;
+        paid_by: string;
+      }[] = [];
+
+      for (const r of rawList) {
+        const plan = normalizeInstallmentPlan(r.installment, r.expense_date);
+        if (hasDateFilter && plan) {
+          const schedule = generateInstallmentSchedule(
+            {
+              amount: Number(r.amount || 0),
+              baseAmount: Number(r.base_amount || 0),
+              currency: r.currency || activeLedger.baseCurrency,
+              expenseDate: r.expense_date,
+              installment: plan,
+            },
+            activeLedger.baseCurrency
           );
-          if (directPayer) query = query.eq("paid_by", directPayer.id);
+          for (const entry of schedule) {
+            if (dateFrom && entry.date < dateFrom) continue;
+            if (dateTo && entry.date > dateTo) continue;
+            list.push({
+              ledger_id: r.ledger_id,
+              base_amount: entry.baseAmount,
+              payment_method: r.payment_method,
+              category_id: r.category_id,
+              paid_by: r.paid_by,
+            });
+          }
+        } else {
+          if (dateFrom && r.expense_date < dateFrom) continue;
+          if (dateTo && r.expense_date > dateTo) continue;
+          list.push({
+            ledger_id: r.ledger_id,
+            base_amount: Number(r.base_amount || 0),
+            payment_method: r.payment_method,
+            category_id: r.category_id,
+            paid_by: r.paid_by,
+          });
         }
-
-        if (paymentFilter) {
-          const matchedPm = matchPaymentMethod(paymentFilter, paymentMethods);
-          query = query.ilike("payment_method", `%${matchedPm}%`);
-        }
-
-        if (locationFilter) {
-          query = query.ilike("location", `%${locationFilter}%`);
-        }
-
-        const { data: rows, error } = await query
-          .order("expense_date", { ascending: false })
-          .limit(800);
-        if (error) {
-          throw error;
-        }
-        list = rows ?? [];
       }
 
       const totalBase = list.reduce((sum, r) => sum + Number(r.base_amount || 0), 0);

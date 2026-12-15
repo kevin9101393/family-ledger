@@ -28,6 +28,10 @@ import {
   INITIAL_LEDGERS,
 } from "@/lib/mock-data";
 import { convertToBase, formatMoney } from "@/lib/currency";
+import {
+  generateInstallmentSchedule,
+  type InstallmentEntry,
+} from "@/lib/installments";
 import { compressAvatarFile } from "@/lib/avatar";
 import { LedgerIcon } from "@/lib/ledger-icons";
 import { createClient } from "@/lib/supabase/client";
@@ -76,6 +80,15 @@ import { DonutChart } from "@/components/stats/DonutChart";
 import { cn } from "@/lib/utils";
 
 type TabId = "expenses" | "ledgers" | "stats" | "settings";
+
+interface DisplayExpenseRow {
+  key: string;
+  expense: Expense;
+  displayDate: string;
+  effectiveAmount: number;
+  effectiveBaseAmount: number;
+  installmentOccurrence?: InstallmentEntry;
+}
 
 const CENTRAL_LEDGER_ID = "__all__";
 const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
@@ -345,38 +358,83 @@ export function AppShell() {
 
   const availableMonths = useMemo(() => {
     const months = new Set<string>();
+    const baseCur = activeLedger?.baseCurrency ?? "TWD";
     for (const e of ledgerExpensesAll) {
-      if (e.expenseDate.length >= 7) months.add(e.expenseDate.slice(0, 7));
+      if (e.installment) {
+        const schedule = generateInstallmentSchedule(e, baseCur);
+        for (const entry of schedule) {
+          months.add(entry.monthKey);
+        }
+      } else if (e.expenseDate.length >= 7) {
+        months.add(e.expenseDate.slice(0, 7));
+      }
     }
     return Array.from(months).sort((a, b) => b.localeCompare(a));
-  }, [ledgerExpensesAll]);
+  }, [ledgerExpensesAll, activeLedger?.baseCurrency]);
 
-  const activeExpenses = useMemo(() => {
-    if (!activeLedger || selectedMonth === "all") {
-      return ledgerExpensesAll;
+  const activeDisplayRows: DisplayExpenseRow[] = useMemo(() => {
+    if (!activeLedger) return [];
+    if (selectedMonth === "all") {
+      return ledgerExpensesAll.map((e) => ({
+        key: e.id,
+        expense: e,
+        displayDate: e.expenseDate,
+        effectiveAmount: e.amount,
+        effectiveBaseAmount: e.baseAmount,
+      }));
     }
-    return ledgerExpensesAll.filter((e) => e.expenseDate.startsWith(selectedMonth));
+
+    const rows: DisplayExpenseRow[] = [];
+    for (const e of ledgerExpensesAll) {
+      if (e.installment) {
+        const schedule = generateInstallmentSchedule(e, activeLedger.baseCurrency);
+        for (const entry of schedule) {
+          if (entry.monthKey === selectedMonth) {
+            rows.push({
+              key: `${e.id}#inst-${entry.index}`,
+              expense: e,
+              displayDate: entry.date,
+              effectiveAmount: entry.amount,
+              effectiveBaseAmount: entry.baseAmount,
+              installmentOccurrence: entry,
+            });
+          }
+        }
+      } else if (e.expenseDate.startsWith(selectedMonth)) {
+        rows.push({
+          key: e.id,
+          expense: e,
+          displayDate: e.expenseDate,
+          effectiveAmount: e.amount,
+          effectiveBaseAmount: e.baseAmount,
+        });
+      }
+    }
+    return rows.sort((a, b) => b.displayDate.localeCompare(a.displayDate));
   }, [ledgerExpensesAll, activeLedger, selectedMonth]);
 
   const totalBaseAmount = useMemo(
-    () => activeExpenses.reduce((sum, item) => sum + item.baseAmount, 0),
-    [activeExpenses]
+    () => activeDisplayRows.reduce((sum, row) => sum + row.effectiveBaseAmount, 0),
+    [activeDisplayRows]
   );
 
   const groupedByDate = useMemo(() => {
-    const map = new Map<string, Expense[]>();
-    for (const item of activeExpenses) {
-      const list = map.get(item.expenseDate) ?? [];
-      list.push(item);
-      map.set(item.expenseDate, list);
+    const map = new Map<string, DisplayExpenseRow[]>();
+    for (const row of activeDisplayRows) {
+      const list = map.get(row.displayDate) ?? [];
+      list.push(row);
+      map.set(row.displayDate, list);
     }
     return Array.from(map.entries());
-  }, [activeExpenses]);
+  }, [activeDisplayRows]);
 
   const statsByCategory = useMemo(() => {
     const totals = new Map<string, number>();
-    for (const item of activeExpenses) {
-      totals.set(item.categoryId, (totals.get(item.categoryId) ?? 0) + item.baseAmount);
+    for (const row of activeDisplayRows) {
+      totals.set(
+        row.expense.categoryId,
+        (totals.get(row.expense.categoryId) ?? 0) + row.effectiveBaseAmount
+      );
     }
     return Array.from(totals.entries())
       .map(([categoryId, amount]) => ({
@@ -388,15 +446,15 @@ export function AppShell() {
         pct: totalBaseAmount > 0 ? Math.round((amount / totalBaseAmount) * 100) : 0,
       }))
       .sort((a, b) => b.amount - a.amount);
-  }, [activeExpenses, categories, totalBaseAmount]);
+  }, [activeDisplayRows, categories, totalBaseAmount]);
 
   const statsByPayer = useMemo(() => {
     const totals = new Map<string, { amount: number; paidById?: string }>();
-    for (const item of activeExpenses) {
-      const existing = totals.get(item.paidBy);
-      totals.set(item.paidBy, {
-        amount: (existing?.amount ?? 0) + item.baseAmount,
-        paidById: existing?.paidById ?? item.paidById,
+    for (const row of activeDisplayRows) {
+      const existing = totals.get(row.expense.paidBy);
+      totals.set(row.expense.paidBy, {
+        amount: (existing?.amount ?? 0) + row.effectiveBaseAmount,
+        paidById: existing?.paidById ?? row.expense.paidById,
       });
     }
     return Array.from(totals.entries()).map(([payer, info]) => ({
@@ -405,7 +463,7 @@ export function AppShell() {
       amount: info.amount,
       pct: totalBaseAmount > 0 ? Math.round((info.amount / totalBaseAmount) * 100) : 0,
     }));
-  }, [activeExpenses, totalBaseAmount]);
+  }, [activeDisplayRows, totalBaseAmount]);
 
   const handleToggleLedgerSync = (ledger: Ledger) => {
     if (!family) {
@@ -613,6 +671,7 @@ export function AppShell() {
                 paymentMethod: proposal.paymentMethod || "cash",
                 paidBy: proposal.paidBy,
                 paidById: proposal.paidById,
+                installment: proposal.installment ?? null,
               }
             : item
         )
@@ -635,6 +694,8 @@ export function AppShell() {
             note: proposal.note,
             location: proposal.location,
             paymentMethod: proposal.paymentMethod || "cash",
+            installment: proposal.installment ?? null,
+            hadInstallment: Boolean(previous?.installment),
           })
             .catch(() => {
               if (previous) {
@@ -669,6 +730,7 @@ export function AppShell() {
       paidBy: proposal.paidBy,
       paidById: proposal.paidById,
       source,
+      installment: proposal.installment ?? null,
     };
 
     // Optimistic UI: appear immediately with 0ms wait
@@ -710,6 +772,7 @@ export function AppShell() {
           location: proposal.location,
           paymentMethod: proposal.paymentMethod || "cash",
           source,
+          installment: proposal.installment ?? null,
         })
           .then((created) => {
             setExpenses((prev) =>
@@ -1227,8 +1290,8 @@ export function AppShell() {
                   : t.expense.empty}
               </Card>
             ) : (
-              groupedByDate.map(([date, items]) => {
-                const dayTotal = items.reduce((sum, i) => sum + i.baseAmount, 0);
+              groupedByDate.map(([date, rows]) => {
+                const dayTotal = rows.reduce((sum, r) => sum + r.effectiveBaseAmount, 0);
                 return (
                   <section key={date} className="space-y-2">
                     <div className="flex items-center justify-between px-1 text-xs font-medium text-[var(--fl-text-muted)]">
@@ -1236,15 +1299,17 @@ export function AppShell() {
                       <span>{formatMoney(dayTotal, activeLedger.baseCurrency, locale)}</span>
                     </div>
                     <Card className="divide-y divide-[var(--fl-border)] overflow-hidden">
-                      {items.map((item) => {
+                      {rows.map((row) => {
+                        const item = row.expense;
                         const cat =
                           categories.find((c) => c.id === item.categoryId) ??
                           categories[categories.length - 1] ??
                           DEFAULT_CATEGORIES[6];
                         return (
                           <SwipeableExpenseRow
-                            key={item.id}
+                            key={row.key}
                             item={item}
+                            installmentOccurrence={row.installmentOccurrence}
                             category={cat}
                             sourceLedger={isCentral ? ledgerById.get(item.ledgerId) : undefined}
                             payerAvatarUrl={getAvatarForPayer(item.paidById, item.paidBy)}
@@ -1252,9 +1317,11 @@ export function AppShell() {
                             baseCurrency={activeLedger.baseCurrency}
                             locale={locale}
                             deleteLabel={t.expense.delete}
-                            isOpen={openSwipeId === item.id}
+                            isOpen={openSwipeId === row.key}
                             onOpenChange={(open) =>
-                              setOpenSwipeId(open ? item.id : openSwipeId === item.id ? null : openSwipeId)
+                              setOpenSwipeId(
+                                open ? row.key : openSwipeId === row.key ? null : openSwipeId
+                              )
                             }
                             onEdit={(expense) => {
                               setEditingExpense(expense);
@@ -1356,7 +1423,23 @@ export function AppShell() {
 
         {activeTab === "stats" && (
           <section className="space-y-4">
-            <h1 className="px-1 text-lg font-bold">{t.stats.title}</h1>
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h1 className="text-lg font-bold">{t.stats.title}</h1>
+              {availableMonths.length > 0 && (
+                <select
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  className="rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--fl-text)] outline-none"
+                >
+                  <option value="all">{locale === "zh-TW" ? "全部期間" : "All Time"}</option>
+                  {availableMonths.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
             {statsByCategory.length === 0 ? (
               <Card className="p-8 text-center text-sm text-[var(--fl-text-muted)]">
                 {t.stats.empty}
@@ -1746,7 +1829,9 @@ export function AppShell() {
               </p>
             </div>
             <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
-              {t.expense.deleteConfirmDesc}
+              {pendingDeleteExpense.installment
+                ? t.expense.installmentDeleteNote
+                : t.expense.deleteConfirmDesc}
             </p>
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
