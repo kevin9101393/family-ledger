@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, MapPin, Repeat, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Landmark, MapPin, Repeat, Trash2 } from "lucide-react";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
   formatInstallmentPillLabel,
@@ -15,6 +15,7 @@ import {
   type RecurringOccurrence,
   type RecurringSummary,
 } from "@/lib/recurring";
+import type { LoanScheduleEntry, LoanSummary } from "@/lib/loans";
 import {
   formatPaymentMethodLabel,
   getPaymentMethodEmoji,
@@ -40,6 +41,10 @@ interface SwipeableExpenseRowProps {
   recurringOccurrence?: RecurringOccurrence;
   /** Present in All Time view for recurring expenses (billed-up-to-today summary) */
   recurringSummary?: RecurringSummary;
+  /** Present when rendering a loan payment in a specific month */
+  loanOccurrence?: LoanScheduleEntry;
+  /** Present when rendering a loan in All Time view */
+  loanSummary?: LoanSummary;
   category: Category;
   sourceLedger?: Ledger;
   payerAvatarUrl?: string | null;
@@ -58,6 +63,8 @@ export function SwipeableExpenseRow({
   installmentOccurrence,
   recurringOccurrence,
   recurringSummary: recurringSummaryProp,
+  loanOccurrence,
+  loanSummary,
   category,
   sourceLedger,
   payerAvatarUrl,
@@ -157,21 +164,43 @@ export function SwipeableExpenseRow({
   const paymentEmoji = getPaymentMethodEmoji(item.paymentMethod, paymentMethods);
   const paymentLabel = formatPaymentMethodLabel(item.paymentMethod, locale);
 
-  const displayBaseAmount = installmentOccurrence
-    ? installmentOccurrence.baseAmount
-    : recurringOccurrence
-      ? recurringOccurrence.baseAmount
-      : item.recurring && recurringSummary
-        ? recurringSummary.totalBaseAmount
-        : item.baseAmount;
+  const displayBaseAmount = loanOccurrence
+    ? loanOccurrence.basePayment
+    : loanSummary
+      ? loanSummary.basePaidTotal
+      : installmentOccurrence
+        ? installmentOccurrence.baseAmount
+        : recurringOccurrence
+          ? recurringOccurrence.baseAmount
+          : item.recurring && recurringSummary
+            ? recurringSummary.totalBaseAmount
+            : item.baseAmount;
 
-  const displayOrigAmount = installmentOccurrence
-    ? installmentOccurrence.amount
-    : recurringOccurrence
-      ? recurringOccurrence.amount
-      : item.recurring && recurringSummary
-        ? recurringSummary.totalAmount
-        : item.amount;
+  const displayOrigAmount = loanOccurrence
+    ? loanOccurrence.payment
+    : loanSummary
+      ? loanSummary.paidTotal
+      : installmentOccurrence
+        ? installmentOccurrence.amount
+        : recurringOccurrence
+          ? recurringOccurrence.amount
+          : item.recurring && recurringSummary
+            ? recurringSummary.totalAmount
+            : item.amount;
+
+  const loanPillText = loanOccurrence
+    ? loanOccurrence.isGrace
+      ? locale === "zh-TW"
+        ? `寬限期 ${loanOccurrence.period}/${loanOccurrence.totalPeriods} · 僅繳利息`
+        : `Grace ${loanOccurrence.period}/${loanOccurrence.totalPeriods} · Interest only`
+      : locale === "zh-TW"
+        ? `貸款 ${loanOccurrence.period}/${loanOccurrence.totalPeriods} · 本 ${formatMoney(loanOccurrence.principal, item.currency, locale)} + 息 ${formatMoney(loanOccurrence.interest, item.currency, locale)}`
+        : `Loan ${loanOccurrence.period}/${loanOccurrence.totalPeriods} · P ${formatMoney(loanOccurrence.principal, item.currency, locale)} + I ${formatMoney(loanOccurrence.interest, item.currency, locale)}`
+    : loanSummary
+      ? locale === "zh-TW"
+        ? `貸款已繳 ${loanSummary.paidCount}/${loanSummary.totalPeriods} 期 · 剩餘本金 ${formatMoney(loanSummary.remainingPrincipal, item.currency, locale)}`
+        : `Loan ${loanSummary.paidCount}/${loanSummary.totalPeriods} paid · Rem. ${formatMoney(loanSummary.remainingPrincipal, item.currency, locale)}`
+      : null;
 
   const perPeriodBase =
     schedule.length > 0 ? schedule[schedule.length - 1].baseAmount : item.baseAmount;
@@ -335,6 +364,12 @@ export function SwipeableExpenseRow({
                   )}
                 </button>
               )}
+              {loanPillText && (
+                <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-500">
+                  <Landmark className="h-3 w-3 shrink-0" />
+                  <span>{loanPillText}</span>
+                </span>
+              )}
             </div>
           </div>
 
@@ -347,6 +382,27 @@ export function SwipeableExpenseRow({
             {item.currency !== baseCurrency && displayOrigAmount > 0 && (
               <p className="text-[11px] text-[var(--fl-text-muted)]">
                 {formatMoney(displayOrigAmount, item.currency, locale)}
+              </p>
+            )}
+            {loanSummary && !loanOccurrence && (
+              <p className="text-[10px] text-[var(--fl-text-subtle)]">
+                {loanSummary.isPaidOff
+                  ? locale === "zh-TW"
+                    ? "已結清"
+                    : "Paid Off"
+                  : loanSummary.paidCount === 0
+                    ? locale === "zh-TW"
+                      ? "尚未扣款"
+                      : "Upcoming"
+                    : locale === "zh-TW"
+                      ? "累計已繳"
+                      : "Paid so far"}
+              </p>
+            )}
+            {loanOccurrence && (
+              <p className="text-[10px] text-[var(--fl-text-subtle)]">
+                {locale === "zh-TW" ? "餘額" : "Bal."}{" "}
+                {formatMoney(loanOccurrence.remainingBalance, item.currency, locale)}
               </p>
             )}
             {item.installment && !installmentOccurrence && (

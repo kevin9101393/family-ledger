@@ -11,6 +11,7 @@ import {
   generateRecurringOccurrences,
   normalizeRecurringPlan,
 } from "@/lib/recurring";
+import { generateLoanSchedule } from "@/lib/loans";
 import type {
   Category,
   Ledger,
@@ -759,6 +760,66 @@ Rules:
             category_id: r.category_id,
             paid_by: r.paid_by,
           });
+        }
+      }
+
+      // Also include scheduled Loan payments (cash-flow accurate) when not filtering by location
+      if (targetLedgerIds.length > 0 && !locationFilter) {
+        let loanQuery = supabase
+          .from("loans")
+          .select(
+            "ledger_id, category_id, paid_by, principal, currency, exchange_rate, annual_rate, term_months, grace_months, repayment_method, start_date, billing_day, payment_method"
+          )
+          .in("ledger_id", targetLedgerIds);
+
+        if (categorySlug) {
+          const cat = categories.find((c) => c.slug === categorySlug || c.id === categorySlug);
+          if (cat) loanQuery = loanQuery.eq("category_id", cat.id);
+        }
+        if (paidByName) {
+          const directPayer = payers.find(
+            (p) => p.displayName.toLowerCase() === paidByName.toLowerCase()
+          );
+          if (directPayer) loanQuery = loanQuery.eq("paid_by", directPayer.id);
+        }
+        if (paymentFilter) {
+          const matchedPm = matchPaymentMethod(paymentFilter, paymentMethods);
+          loanQuery = loanQuery.ilike("payment_method", `%${matchedPm}%`);
+        }
+
+        const { data: loanRows, error: loanErr } = await loanQuery;
+        if (!loanErr && Array.isArray(loanRows)) {
+          const upperBound = dateTo || today;
+          for (const lr of loanRows) {
+            const schedule = generateLoanSchedule(
+              {
+                principal: Number(lr.principal || 0),
+                currency: (lr.currency as CurrencyCode) || activeLedger.baseCurrency,
+                exchangeRate: Number(lr.exchange_rate || 1),
+                annualRate: Number(lr.annual_rate || 0),
+                termMonths: Number(lr.term_months || 12),
+                graceMonths: Number(lr.grace_months || 0),
+                repaymentMethod:
+                  lr.repayment_method === "equal_principal"
+                    ? "equal_principal"
+                    : "equal_payment",
+                startDate: (lr.start_date as string) || today,
+                billingDay: Number(lr.billing_day || 1),
+              },
+              activeLedger.baseCurrency
+            );
+            for (const entry of schedule) {
+              if (dateFrom && entry.date < dateFrom) continue;
+              if (entry.date > upperBound) continue;
+              list.push({
+                ledger_id: lr.ledger_id as string,
+                base_amount: entry.basePayment,
+                payment_method: (lr.payment_method as string | null) ?? "cash",
+                category_id: (lr.category_id as string | null) ?? null,
+                paid_by: lr.paid_by as string,
+              });
+            }
+          }
         }
       }
 

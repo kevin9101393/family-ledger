@@ -1,0 +1,262 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Landmark, Pencil, Trash2 } from "lucide-react";
+import { formatMoney, type CurrencyCode } from "@/lib/currency";
+import { summarizeLoan } from "@/lib/loans";
+import { Badge } from "@/components/ui/badge";
+import type { Ledger, Loan, Locale } from "@/types/ledger";
+
+const ACTION_WIDTH = 84;
+const OPEN_THRESHOLD = 40;
+
+interface SwipeableLoanCardProps {
+  loan: Loan;
+  sourceLedger?: Ledger;
+  baseCurrency: CurrencyCode;
+  locale: Locale;
+  deleteLabel: string;
+  editLabel: string;
+  isOpen: boolean;
+  onOpenChange: (open: boolean) => void;
+  onInspect: (loan: Loan) => void;
+  onEdit: (loan: Loan) => void;
+  onRequestDelete: (loan: Loan) => void;
+}
+
+export function SwipeableLoanCard({
+  loan,
+  sourceLedger,
+  baseCurrency,
+  locale,
+  deleteLabel,
+  editLabel,
+  isOpen,
+  onOpenChange,
+  onInspect,
+  onEdit,
+  onRequestDelete,
+}: SwipeableLoanCardProps) {
+  const [offsetX, setOffsetX] = useState(isOpen ? -ACTION_WIDTH : 0);
+  const [dragging, setDragging] = useState(false);
+
+  const startXRef = useRef(0);
+  const startYRef = useRef(0);
+  const startOffsetRef = useRef(0);
+  const lockRef = useRef<"horizontal" | "vertical" | null>(null);
+  const didSwipeRef = useRef(false);
+  const pointerActiveRef = useRef(false);
+
+  const summary = useMemo(
+    () => summarizeLoan(loan, baseCurrency),
+    [loan, baseCurrency]
+  );
+
+  useEffect(() => {
+    if (!dragging) {
+      setOffsetX(isOpen ? -ACTION_WIDTH : 0);
+    }
+  }, [isOpen, dragging]);
+
+  const handleStart = (clientX: number, clientY: number) => {
+    startXRef.current = clientX;
+    startYRef.current = clientY;
+    startOffsetRef.current = isOpen ? -ACTION_WIDTH : 0;
+    lockRef.current = null;
+    didSwipeRef.current = false;
+    pointerActiveRef.current = true;
+  };
+
+  const handleMove = (clientX: number, clientY: number) => {
+    if (!pointerActiveRef.current) return;
+    const dx = clientX - startXRef.current;
+    const dy = clientY - startYRef.current;
+
+    if (lockRef.current === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      lockRef.current = Math.abs(dx) > Math.abs(dy) ? "horizontal" : "vertical";
+      if (lockRef.current === "horizontal") {
+        setDragging(true);
+        didSwipeRef.current = true;
+      }
+    }
+
+    if (lockRef.current !== "horizontal") return;
+    const raw = startOffsetRef.current + dx;
+    setOffsetX(Math.min(0, Math.max(-ACTION_WIDTH - 16, raw)));
+  };
+
+  const handleEnd = () => {
+    if (!pointerActiveRef.current) return;
+    pointerActiveRef.current = false;
+
+    if (lockRef.current === "horizontal") {
+      const shouldOpen = offsetX < -OPEN_THRESHOLD;
+      setDragging(false);
+      setOffsetX(shouldOpen ? -ACTION_WIDTH : 0);
+      onOpenChange(shouldOpen);
+    }
+    lockRef.current = null;
+  };
+
+  const handleCardClick = () => {
+    if (didSwipeRef.current) {
+      didSwipeRef.current = false;
+      return;
+    }
+    if (isOpen) {
+      onOpenChange(false);
+      return;
+    }
+    onInspect(loan);
+  };
+
+  const activePayment = summary.nextPayment?.payment ?? summary.firstAmortPayment;
+
+  return (
+    <div className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] shadow-[var(--fl-shadow-card)] select-none">
+      {/* Revealed Red Delete Action */}
+      <div
+        className="absolute inset-y-0 right-0 flex items-stretch"
+        style={{ width: ACTION_WIDTH }}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            onOpenChange(false);
+            onRequestDelete(loan);
+          }}
+          className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
+        >
+          <Trash2 className="h-4 w-4" />
+          <span>{deleteLabel}</span>
+        </button>
+      </div>
+
+      {/* Foreground Sliding Card */}
+      <div
+        onTouchStart={(e) => handleStart(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchMove={(e) => handleMove(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchEnd={handleEnd}
+        onTouchCancel={handleEnd}
+        onMouseDown={(e) => {
+          if (e.button === 0) handleStart(e.clientX, e.clientY);
+        }}
+        onMouseMove={(e) => handleMove(e.clientX, e.clientY)}
+        onMouseUp={handleEnd}
+        onMouseLeave={handleEnd}
+        onClick={handleCardClick}
+        style={{
+          transform: `translate3d(${offsetX}px, 0, 0)`,
+          transition: dragging ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+          touchAction: "pan-y",
+        }}
+        className="relative z-10 cursor-pointer space-y-3 bg-[var(--fl-surface)] p-4"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-500">
+              <Landmark className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-[var(--fl-text)]">
+                {loan.name}
+              </p>
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--fl-text-muted)]">
+                {sourceLedger && (
+                  <span className="inline-flex items-center gap-1">
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: sourceLedger.accentColor }}
+                    />
+                    {locale === "zh-TW" ? sourceLedger.nameZh : sourceLedger.nameEn}
+                  </span>
+                )}
+                <span>·</span>
+                <span>{loan.annualRate}%</span>
+                <span>·</span>
+                <span>
+                  {loan.repaymentMethod === "equal_payment"
+                    ? locale === "zh-TW"
+                      ? "本息平均"
+                      : "Equal Pmt"
+                    : locale === "zh-TW"
+                      ? "本金平均"
+                      : "Equal Prin."}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {summary.isInGracePeriod && (
+              <Badge variant="muted" className="text-[10px]">
+                {locale === "zh-TW" ? "寬限期" : "Grace"}
+              </Badge>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit(loan);
+              }}
+              aria-label={editLabel}
+              className="rounded-full p-1.5 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)] hover:text-[var(--fl-accent)]"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Progress Bar */}
+        <div>
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-[var(--fl-text-muted)]">
+              {locale === "zh-TW" ? "剩餘本金" : "Remaining"}{" "}
+              <strong className="text-[var(--fl-text)]">
+                {formatMoney(summary.remainingPrincipal, loan.currency, locale)}
+              </strong>
+            </span>
+            <span className="font-semibold text-[var(--fl-accent)]">
+              {summary.progressPct}% ({summary.paidCount}/{summary.totalPeriods})
+            </span>
+          </div>
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
+            <div
+              className="h-full rounded-full bg-[var(--fl-accent)]"
+              style={{ width: `${summary.progressPct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Compact 3-Column Side Info */}
+        <div className="grid grid-cols-3 gap-2 border-t border-[var(--fl-border)] pt-2.5 text-[11px]">
+          <div>
+            <p className="text-[10px] text-[var(--fl-text-subtle)]">
+              {locale === "zh-TW" ? "每月應繳" : "Monthly"}
+            </p>
+            <p className="font-semibold text-[var(--fl-text)]">
+              {formatMoney(activePayment, loan.currency, locale)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[10px] text-[var(--fl-text-subtle)]">
+              {locale === "zh-TW" ? "預估總利息" : "Total Int."}
+            </p>
+            <p className="font-semibold text-[var(--fl-warning)]">
+              {formatMoney(summary.totalInterest, loan.currency, locale)}
+            </p>
+          </div>
+          <div className="text-right">
+            <p className="text-[10px] text-[var(--fl-text-subtle)]">
+              {locale === "zh-TW" ? "預計結清" : "Payoff"}
+            </p>
+            <p className="font-semibold text-[var(--fl-text)]">
+              {summary.payoffDate.slice(0, 7)}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

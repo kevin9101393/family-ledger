@@ -5,6 +5,7 @@ export type LedgerType = "daily" | "travel";
 export type PaymentMethodType = "credit_card" | "ewallet" | "bank" | "other";
 export type InstallmentFrequency = "monthly" | "yearly";
 export type RecurringFrequency = "monthly" | "yearly";
+export type LoanRepaymentMethod = "equal_payment" | "equal_principal";
 
 export interface InstallmentPlan {
   count: number; // >= 2
@@ -102,4 +103,45 @@ export interface ProposedExpense {
   paidById?: string;
   installment?: InstallmentPlan | null;
   recurring?: RecurringPlan | null;
+}
+
+export interface Loan {
+  id: string;
+  ledgerId: string;
+  categoryId: string;
+  name: string;
+  principal: number;
+  currency: CurrencyCode;
+  exchangeRate: number;
+  annualRate: number; // e.g. 2.185 for 2.185%
+  termMonths: number;
+  graceMonths: number;
+  repaymentMethod: LoanRepaymentMethod;
+  startDate: string; // YYYY-MM-DD
+  billingDay: number; // 1..31
+  handlingFee: number;
+  paymentMethod: string;
+  paidBy: string;
+  paidById?: string;
+  note: string;
+}
+
+export interface LoanFormInput {
+  ledgerId: string;
+  categoryId: string;
+  name: string;
+  principal: number;
+  currency: CurrencyCode;
+  exchangeRate: number;
+  annualRate: number;
+  termMonths: number;
+  graceMonths: number;
+  repaymentMethod: LoanRepaymentMethod;
+  startDate: string;
+  billingDay: number;
+  handlingFee: number;
+  paymentMethod: string;
+  paidBy: string;
+  paidById?: string;
+  note: string;
 }

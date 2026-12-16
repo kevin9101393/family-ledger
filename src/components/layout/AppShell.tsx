@@ -20,6 +20,7 @@ import {
   Image as ImageIcon,
   Trash2,
   RefreshCw,
+  Landmark,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import {
@@ -39,6 +40,12 @@ import {
   type RecurringOccurrence,
   type RecurringSummary,
 } from "@/lib/recurring";
+import {
+  getLoanPaymentForMonth,
+  summarizeLoan,
+  type LoanScheduleEntry,
+  type LoanSummary,
+} from "@/lib/loans";
 import { compressAvatarFile } from "@/lib/avatar";
 import {
   clearLastActivity,
@@ -53,9 +60,11 @@ import {
   createExpenseRecord,
   createFamilyGroup,
   createLedgerRecord,
+  createLoanRecord,
   deleteExpenseRecord,
   deleteFamilyGroup,
   deleteLedgerRecord,
+  deleteLoanRecord,
   fetchWorkspaceData,
   joinFamilyByCode,
   leaveFamilyGroup,
@@ -65,6 +74,7 @@ import {
   updateExpenseRecord,
   updateLedgerRecord,
   updateLedgerSharing,
+  updateLoanRecord,
   updateProfileAvatar,
   updateProfileDisplayName,
   updateProfileExcludedLedgers,
@@ -76,6 +86,8 @@ import type {
   Expense,
   FamilyInfo,
   Ledger,
+  Loan,
+  LoanFormInput,
   Locale,
   MemberProfile,
   PaymentMethodItem,
@@ -93,6 +105,9 @@ import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewL
 import { SwipeableLedgerCard } from "@/components/ledgers/SwipeableLedgerCard";
 import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
 import { SwipeableExpenseRow } from "@/components/expenses/SwipeableExpenseRow";
+import { LoanModal } from "@/components/loans/LoanModal";
+import { LoanDetailModal } from "@/components/loans/LoanDetailModal";
+import { SwipeableLoanCard } from "@/components/loans/SwipeableLoanCard";
 import { FamilyPanel } from "@/components/settings/FamilyPanel";
 import { PaymentMethodsPanel } from "@/components/settings/PaymentMethodsPanel";
 import { BiometricsPanel } from "@/components/settings/BiometricsPanel";
@@ -110,6 +125,9 @@ interface DisplayExpenseRow {
   installmentOccurrence?: InstallmentEntry;
   recurringOccurrence?: RecurringOccurrence;
   recurringSummary?: RecurringSummary;
+  loan?: Loan;
+  loanOccurrence?: LoanScheduleEntry;
+  loanSummary?: LoanSummary;
 }
 
 const CENTRAL_LEDGER_ID = "__all__";
@@ -154,6 +172,7 @@ export function AppShell() {
   const [excludedLedgerIds, setExcludedLedgerIds] = useState<string[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>(liveMode ? [] : INITIAL_EXPENSES);
+  const [loans, setLoans] = useState<Loan[]>([]);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [statsSwitcherOpen, setStatsSwitcherOpen] = useState(false);
@@ -161,6 +180,11 @@ export function AppShell() {
   const [editingLedger, setEditingLedger] = useState<Ledger | null>(null);
   const [openLedgerSwipeId, setOpenLedgerSwipeId] = useState<string | null>(null);
   const [pendingDeleteLedger, setPendingDeleteLedger] = useState<Ledger | null>(null);
+  const [loanModalOpen, setLoanModalOpen] = useState(false);
+  const [editingLoan, setEditingLoan] = useState<Loan | null>(null);
+  const [inspectingLoan, setInspectingLoan] = useState<Loan | null>(null);
+  const [openLoanSwipeId, setOpenLoanSwipeId] = useState<string | null>(null);
+  const [pendingDeleteLoan, setPendingDeleteLoan] = useState<Loan | null>(null);
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
@@ -221,6 +245,7 @@ export function AppShell() {
     if (snapshot.categories.length > 0) setCategories(snapshot.categories);
     setLedgers(snapshot.ledgers);
     setExpenses(snapshot.expenses);
+    setLoans(snapshot.loans);
     setExcludedLedgerIds(snapshot.profile.excludedLedgerIds);
     setPaymentMethods(snapshot.profile.paymentMethods);
     try {
@@ -275,6 +300,11 @@ export function AppShell() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "ledgers" },
+        scheduleRealtimeRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "loans" },
         scheduleRealtimeRefresh
       )
       .subscribe();
@@ -380,6 +410,15 @@ export function AppShell() {
     }
   };
 
+  const ledgerLoansAll = useMemo(() => {
+    if (isCentral) {
+      const includedSet = new Set(includedLedgerIds);
+      return loans.filter((loan) => includedSet.has(loan.ledgerId));
+    }
+    if (!activeLedger) return [];
+    return loans.filter((loan) => loan.ledgerId === activeLedger.id);
+  }, [loans, activeLedger, isCentral, includedLedgerIds]);
+
   const earliestExpenseYear = useMemo(() => {
     let minY = new Date().getFullYear() - 5;
     for (const e of ledgerExpensesAll) {
@@ -388,46 +427,90 @@ export function AppShell() {
         minY = y;
       }
     }
+    for (const loan of ledgerLoansAll) {
+      const y = Number(loan.startDate.slice(0, 4));
+      if (Number.isFinite(y) && y > 1990 && y < minY) {
+        minY = y;
+      }
+    }
     return minY;
-  }, [ledgerExpensesAll]);
+  }, [ledgerExpensesAll, ledgerLoansAll]);
 
   const activeDisplayRows: DisplayExpenseRow[] = useMemo(() => {
     if (!activeLedger) return [];
     const todayYmd = getTodayLocalYmd();
+    const baseCur = activeLedger.baseCurrency;
+
+    const loanToPseudoExpense = (loan: Loan, date: string, amt: number, baseAmt: number): Expense => ({
+      id: `loan-${loan.id}`,
+      ledgerId: loan.ledgerId,
+      categoryId: loan.categoryId,
+      amount: amt,
+      currency: loan.currency,
+      exchangeRate: loan.exchangeRate,
+      baseAmount: baseAmt,
+      expenseDate: date,
+      title: loan.name,
+      note: loan.note,
+      location: "",
+      paymentMethod: loan.paymentMethod,
+      paidBy: loan.paidBy,
+      paidById: loan.paidById,
+      source: "manual",
+    });
 
     if (selectedMonth === "all") {
-      return ledgerExpensesAll
-        .map((e): DisplayExpenseRow => {
-          if (e.recurring && !e.installment) {
-            const summary = getRecurringSummaryToDate(e, todayYmd);
-            const latestDate =
-              summary.billed.length > 0
-                ? summary.billed[summary.billed.length - 1].date
-                : e.expenseDate;
-            return {
-              key: e.id,
-              expense: e,
-              displayDate: latestDate,
-              effectiveAmount: summary.totalAmount,
-              effectiveBaseAmount: summary.totalBaseAmount,
-              recurringSummary: summary,
-            };
-          }
+      const expRows = ledgerExpensesAll.map((e): DisplayExpenseRow => {
+        if (e.recurring && !e.installment) {
+          const summary = getRecurringSummaryToDate(e, todayYmd);
+          const latestDate =
+            summary.billed.length > 0
+              ? summary.billed[summary.billed.length - 1].date
+              : e.expenseDate;
           return {
             key: e.id,
             expense: e,
-            displayDate: e.expenseDate,
-            effectiveAmount: e.amount,
-            effectiveBaseAmount: e.baseAmount,
+            displayDate: latestDate,
+            effectiveAmount: summary.totalAmount,
+            effectiveBaseAmount: summary.totalBaseAmount,
+            recurringSummary: summary,
           };
-        })
-        .sort((a, b) => b.displayDate.localeCompare(a.displayDate));
+        }
+        return {
+          key: e.id,
+          expense: e,
+          displayDate: e.expenseDate,
+          effectiveAmount: e.amount,
+          effectiveBaseAmount: e.baseAmount,
+        };
+      });
+
+      const loanRows = ledgerLoansAll.map((loan): DisplayExpenseRow => {
+        const summary = summarizeLoan(loan, baseCur, todayYmd);
+        const latestDate =
+          summary.billedEntries.length > 0
+            ? summary.billedEntries[summary.billedEntries.length - 1].date
+            : loan.startDate;
+        return {
+          key: `loan-all-${loan.id}`,
+          expense: loanToPseudoExpense(loan, latestDate, summary.paidTotal, summary.basePaidTotal),
+          displayDate: latestDate,
+          effectiveAmount: summary.paidTotal,
+          effectiveBaseAmount: summary.basePaidTotal,
+          loan,
+          loanSummary: summary,
+        };
+      });
+
+      return [...expRows, ...loanRows].sort((a, b) =>
+        b.displayDate.localeCompare(a.displayDate)
+      );
     }
 
     const rows: DisplayExpenseRow[] = [];
     for (const e of ledgerExpensesAll) {
       if (e.installment) {
-        const schedule = generateInstallmentSchedule(e, activeLedger.baseCurrency);
+        const schedule = generateInstallmentSchedule(e, baseCur);
         for (const entry of schedule) {
           if (entry.monthKey === selectedMonth) {
             rows.push({
@@ -462,8 +545,24 @@ export function AppShell() {
         });
       }
     }
+
+    for (const loan of ledgerLoansAll) {
+      const occ = getLoanPaymentForMonth(loan, selectedMonth, baseCur);
+      if (occ) {
+        rows.push({
+          key: `loan-${loan.id}#p-${occ.period}`,
+          expense: loanToPseudoExpense(loan, occ.date, occ.payment, occ.basePayment),
+          displayDate: occ.date,
+          effectiveAmount: occ.payment,
+          effectiveBaseAmount: occ.basePayment,
+          loan,
+          loanOccurrence: occ,
+        });
+      }
+    }
+
     return rows.sort((a, b) => b.displayDate.localeCompare(a.displayDate));
-  }, [ledgerExpensesAll, activeLedger, selectedMonth]);
+  }, [ledgerExpensesAll, ledgerLoansAll, activeLedger, selectedMonth]);
 
   const totalBaseAmount = useMemo(
     () => activeDisplayRows.reduce((sum, row) => sum + row.effectiveBaseAmount, 0),
@@ -672,6 +771,7 @@ export function AppShell() {
     setPendingDeleteLedger(null);
     setLedgers((prev) => prev.filter((l) => l.id !== removedLedger.id));
     setExpenses((prev) => prev.filter((e) => e.ledgerId !== removedLedger.id));
+    setLoans((prev) => prev.filter((loan) => loan.ledgerId !== removedLedger.id));
     setExcludedLedgerIds((prev) => prev.filter((id) => id !== removedLedger.id));
     if (activeLedgerId === removedLedger.id) {
       setActiveLedgerId(CENTRAL_LEDGER_ID);
@@ -864,6 +964,105 @@ export function AppShell() {
           .catch(() => {
             setExpenses((prev) => [removed, ...prev]);
             showSyncError("刪除消費失敗，已還原。", "Failed to delete expense. Restored.");
+          })
+          .finally(() => {
+            inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          });
+      }
+    }
+  };
+
+  const handleSaveLoan = (input: LoanFormInput, editingId?: string) => {
+    if (editingId) {
+      const previous = loans.find((item) => item.id === editingId);
+      setLoans((prev) =>
+        prev.map((item) => (item.id === editingId ? { ...item, ...input } : item))
+      );
+
+      if (liveMode && userId && !editingId.startsWith("temp-")) {
+        const supabase = createClient();
+        if (supabase) {
+          inFlightWritesRef.current += 1;
+          suppressRealtimeUntilRef.current = Date.now() + 2000;
+          updateLoanRecord(supabase, editingId, { ...input, fallbackPaidBy: userId })
+            .catch(() => {
+              if (previous) {
+                setLoans((prev) =>
+                  prev.map((item) => (item.id === editingId ? previous : item))
+                );
+              }
+              showSyncError("更新貸款失敗，已還原。", "Failed to update loan.");
+            })
+            .finally(() => {
+              inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+            });
+        }
+      }
+      return;
+    }
+
+    const tempId = `temp-loan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const optimisticLoan: Loan = { id: tempId, ...input };
+    setLoans((prev) => [optimisticLoan, ...prev]);
+
+    const targetLedger = ledgerById.get(input.ledgerId);
+    const targetName = targetLedger
+      ? locale === "zh-TW"
+        ? targetLedger.nameZh
+        : targetLedger.nameEn
+      : "";
+    setSaveToast(
+      targetName
+        ? locale === "zh-TW"
+          ? `已新增貸款到「${targetName}」`
+          : `Loan added to ${targetName}`
+        : locale === "zh-TW"
+          ? "已新增貸款"
+          : "Loan added"
+    );
+    window.setTimeout(() => setSaveToast(null), 2400);
+
+    if (liveMode && userId) {
+      const supabase = createClient();
+      if (supabase) {
+        inFlightWritesRef.current += 1;
+        suppressRealtimeUntilRef.current = Date.now() + 2500;
+        createLoanRecord(supabase, { ...input, createdBy: userId })
+          .then((created) => {
+            setLoans((prev) =>
+              prev.map((item) => (item.id === tempId ? { ...item, id: created.id } : item))
+            );
+          })
+          .catch(() => {
+            setLoans((prev) => prev.filter((item) => item.id !== tempId));
+            showSyncError(
+              "儲存貸款失敗，請確認已執行 0010_loans.sql 並重試。",
+              "Failed to save loan. Make sure 0010_loans.sql has been run."
+            );
+          })
+          .finally(() => {
+            inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          });
+      }
+    }
+  };
+
+  const handleConfirmDeleteLoan = () => {
+    if (!pendingDeleteLoan) return;
+    const removed = pendingDeleteLoan;
+    setPendingDeleteLoan(null);
+    if (inspectingLoan?.id === removed.id) setInspectingLoan(null);
+    setLoans((prev) => prev.filter((l) => l.id !== removed.id));
+
+    if (liveMode && !removed.id.startsWith("temp-")) {
+      const supabase = createClient();
+      if (supabase) {
+        inFlightWritesRef.current += 1;
+        suppressRealtimeUntilRef.current = Date.now() + 2000;
+        deleteLoanRecord(supabase, removed.id)
+          .catch(() => {
+            setLoans((prev) => [removed, ...prev]);
+            showSyncError("刪除貸款失敗，已還原。", "Failed to delete loan. Restored.");
           })
           .finally(() => {
             inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
@@ -1501,6 +1700,8 @@ export function AppShell() {
                             installmentOccurrence={row.installmentOccurrence}
                             recurringOccurrence={row.recurringOccurrence}
                             recurringSummary={row.recurringSummary}
+                            loanOccurrence={row.loanOccurrence}
+                            loanSummary={row.loanSummary}
                             category={cat}
                             sourceLedger={isCentral ? ledgerById.get(item.ledgerId) : undefined}
                             payerAvatarUrl={getAvatarForPayer(item.paidById, item.paidBy)}
@@ -1515,10 +1716,20 @@ export function AppShell() {
                               )
                             }
                             onEdit={(expense) => {
-                              setEditingExpense(expense);
-                              setAddExpenseOpen(true);
+                              if (row.loan) {
+                                setInspectingLoan(row.loan);
+                              } else {
+                                setEditingExpense(expense);
+                                setAddExpenseOpen(true);
+                              }
                             }}
-                            onRequestDelete={(expense) => setPendingDeleteExpense(expense)}
+                            onRequestDelete={(expense) => {
+                              if (row.loan) {
+                                setPendingDeleteLoan(row.loan);
+                              } else {
+                                setPendingDeleteExpense(expense);
+                              }
+                            }}
                           />
                         );
                       })}
@@ -1621,6 +1832,61 @@ export function AppShell() {
                 />
               );
             })}
+
+            {/* Dedicated Loan Tracking Section inside Ledgers Tab */}
+            <div className="space-y-3 pt-4">
+              <div className="flex items-center justify-between px-1">
+                <div className="flex items-center gap-2">
+                  <Landmark className="h-4 w-4 text-indigo-500" />
+                  <h2 className="text-base font-bold">{t.loan.sectionTitle}</h2>
+                  {loans.length > 0 && (
+                    <Badge variant="muted">{loans.length}</Badge>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={ledgers.length === 0}
+                  onClick={() => {
+                    setEditingLoan(null);
+                    setLoanModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-accent)]/40 bg-[var(--fl-accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--fl-accent)] transition active:scale-95 disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t.loan.addLoan}
+                </button>
+              </div>
+
+              {loans.length === 0 ? (
+                <Card className="p-5 text-center text-xs leading-relaxed text-[var(--fl-text-muted)]">
+                  {t.loan.empty}
+                </Card>
+              ) : (
+                loans.map((loan) => (
+                  <SwipeableLoanCard
+                    key={loan.id}
+                    loan={loan}
+                    sourceLedger={ledgerById.get(loan.ledgerId)}
+                    baseCurrency={ledgerById.get(loan.ledgerId)?.baseCurrency ?? "TWD"}
+                    locale={locale}
+                    deleteLabel={t.expense.delete}
+                    editLabel={t.loan.editLoan}
+                    isOpen={openLoanSwipeId === loan.id}
+                    onOpenChange={(open) =>
+                      setOpenLoanSwipeId(
+                        open ? loan.id : openLoanSwipeId === loan.id ? null : openLoanSwipeId
+                      )
+                    }
+                    onInspect={(target) => setInspectingLoan(target)}
+                    onEdit={(target) => {
+                      setEditingLoan(target);
+                      setLoanModalOpen(true);
+                    }}
+                    onRequestDelete={(target) => setPendingDeleteLoan(target)}
+                  />
+                ))
+              )}
+            </div>
           </section>
         )}
 
@@ -2090,6 +2356,74 @@ export function AppShell() {
         }}
         onSave={(p, editingId) => handleSaveExpense(p, "manual", editingId)}
       />
+
+      <LoanModal
+        open={loanModalOpen}
+        ledgers={ledgers}
+        defaultLedgerId={isCentral ? ledgers[0]?.id : activeLedger.id}
+        categories={categories}
+        payers={payers}
+        paymentMethods={paymentMethods}
+        currentUserId={userId}
+        editingLoan={editingLoan}
+        onClose={() => {
+          setLoanModalOpen(false);
+          setEditingLoan(null);
+        }}
+        onSave={handleSaveLoan}
+      />
+
+      <LoanDetailModal
+        loan={inspectingLoan}
+        sourceLedger={inspectingLoan ? ledgerById.get(inspectingLoan.ledgerId) : undefined}
+        baseCurrency={
+          inspectingLoan
+            ? (ledgerById.get(inspectingLoan.ledgerId)?.baseCurrency ?? "TWD")
+            : activeLedger.baseCurrency
+        }
+        onClose={() => setInspectingLoan(null)}
+        onEdit={(loan) => {
+          setEditingLoan(loan);
+          setLoanModalOpen(true);
+        }}
+      />
+
+      {/* Delete Loan Confirmation Modal */}
+      {pendingDeleteLoan && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]">
+          <div className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
+            <h2 className="text-base font-bold text-[var(--fl-text)]">
+              {t.loan.deleteConfirmTitle}
+            </h2>
+            <div className="mt-3 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm">
+              <p className="font-medium text-[var(--fl-text)]">{pendingDeleteLoan.name}</p>
+              <p className="mt-0.5 text-xs text-[var(--fl-text-muted)]">
+                {formatMoney(pendingDeleteLoan.principal, pendingDeleteLoan.currency, locale)} ·{" "}
+                {pendingDeleteLoan.annualRate}%
+              </p>
+            </div>
+            <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
+              {t.loan.deleteConfirmDesc}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteLoan(null)}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+              >
+                {t.ai.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteLoan}
+                className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98]"
+              >
+                {t.expense.deleteConfirmAction}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Ledger Confirmation Modal */}
       {pendingDeleteLedger && (

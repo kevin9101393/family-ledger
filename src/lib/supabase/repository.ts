@@ -6,6 +6,9 @@ import type {
   InstallmentPlan,
   Ledger,
   LedgerType,
+  Loan,
+  LoanFormInput,
+  LoanRepaymentMethod,
   Locale,
   MemberProfile,
   PaymentMethodItem,
@@ -29,6 +32,7 @@ export interface WorkspaceSnapshot {
   ledgers: Ledger[];
   categories: Category[];
   expenses: Expense[];
+  loans: Loan[];
 }
 
 function formatDateRange(start?: string | null, end?: string | null): string | undefined {
@@ -132,15 +136,23 @@ export async function fetchWorkspaceData(
 
   const ledgerIds = ledgers.map((l) => l.id);
   let expenses: Expense[] = [];
+  let loans: Loan[] = [];
 
   if (ledgerIds.length > 0) {
-    const { data: expenseRows } = await supabase
-      .from("expenses")
-      .select("*")
-      .in("ledger_id", ledgerIds)
-      .order("expense_date", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(300);
+    const [{ data: expenseRows }, { data: loanRows, error: loanErr }] = await Promise.all([
+      supabase
+        .from("expenses")
+        .select("*")
+        .in("ledger_id", ledgerIds)
+        .order("expense_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(300),
+      supabase
+        .from("loans")
+        .select("*")
+        .in("ledger_id", ledgerIds)
+        .order("created_at", { ascending: false }),
+    ]);
 
     expenses = (expenseRows ?? []).map((row) => {
       const hasTitle = typeof row.title === "string" && row.title.trim().length > 0;
@@ -167,6 +179,41 @@ export async function fetchWorkspaceData(
         recurring: normalizeRecurringPlan(row.recurring, row.expense_date),
       };
     });
+
+    if (!loanErr && Array.isArray(loanRows)) {
+      const defaultLoanCatId =
+        categories.find((c) => c.slug === "loan")?.id ??
+        categories.find((c) => c.slug === "bills")?.id ??
+        categories[categories.length - 1]?.id ??
+        "other";
+
+      loans = loanRows.map((row) => ({
+        id: row.id as string,
+        ledgerId: row.ledger_id as string,
+        categoryId: (row.category_id as string | null) ?? defaultLoanCatId,
+        name: (row.name as string) || "Loan",
+        principal: Number(row.principal) || 0,
+        currency: (row.currency as CurrencyCode) || "TWD",
+        exchangeRate: Number(row.exchange_rate) || 1,
+        annualRate: Number(row.annual_rate) || 0,
+        termMonths: Math.max(1, Number(row.term_months) || 12),
+        graceMonths: Math.max(0, Number(row.grace_months) || 0),
+        repaymentMethod:
+          row.repayment_method === "equal_principal"
+            ? ("equal_principal" as LoanRepaymentMethod)
+            : ("equal_payment" as LoanRepaymentMethod),
+        startDate: (row.start_date as string) || new Date().toISOString().slice(0, 10),
+        billingDay: Math.min(31, Math.max(1, Number(row.billing_day) || 1)),
+        handlingFee: Math.max(0, Number(row.handling_fee) || 0),
+        paymentMethod:
+          typeof row.payment_method === "string" && row.payment_method.trim()
+            ? row.payment_method
+            : "cash",
+        paidBy: profileNameMap.get(row.paid_by) ?? "Member",
+        paidById: row.paid_by as string,
+        note: typeof row.note === "string" ? row.note : "",
+      }));
+    }
   }
 
   const rawExcluded = profileRow?.excluded_ledger_ids;
@@ -201,6 +248,7 @@ export async function fetchWorkspaceData(
     ledgers,
     categories,
     expenses,
+    loans,
   };
 }
 
@@ -495,6 +543,74 @@ export async function updateExpenseRecord(
 
 export async function deleteExpenseRecord(supabase: SupabaseClient, expenseId: string) {
   const { error } = await supabase.from("expenses").delete().eq("id", expenseId);
+  if (error) throw error;
+}
+
+export async function createLoanRecord(
+  supabase: SupabaseClient,
+  input: LoanFormInput & { createdBy: string }
+) {
+  const { data, error } = await supabase
+    .from("loans")
+    .insert({
+      ledger_id: input.ledgerId,
+      category_id: input.categoryId,
+      created_by: input.createdBy,
+      paid_by: input.paidById ?? input.createdBy,
+      name: input.name,
+      principal: input.principal,
+      currency: input.currency,
+      exchange_rate: input.exchangeRate,
+      annual_rate: input.annualRate,
+      term_months: input.termMonths,
+      grace_months: input.graceMonths,
+      repayment_method: input.repaymentMethod,
+      start_date: input.startDate,
+      billing_day: input.billingDay,
+      handling_fee: input.handlingFee,
+      payment_method: input.paymentMethod || "cash",
+      note: input.note,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function updateLoanRecord(
+  supabase: SupabaseClient,
+  loanId: string,
+  input: LoanFormInput & { fallbackPaidBy: string }
+) {
+  const { data, error } = await supabase
+    .from("loans")
+    .update({
+      ledger_id: input.ledgerId,
+      category_id: input.categoryId,
+      paid_by: input.paidById ?? input.fallbackPaidBy,
+      name: input.name,
+      principal: input.principal,
+      currency: input.currency,
+      exchange_rate: input.exchangeRate,
+      annual_rate: input.annualRate,
+      term_months: input.termMonths,
+      grace_months: input.graceMonths,
+      repayment_method: input.repaymentMethod,
+      start_date: input.startDate,
+      billing_day: input.billingDay,
+      handling_fee: input.handlingFee,
+      payment_method: input.paymentMethod || "cash",
+      note: input.note,
+    })
+    .eq("id", loanId)
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteLoanRecord(supabase: SupabaseClient, loanId: string) {
+  const { error } = await supabase.from("loans").delete().eq("id", loanId);
   if (error) throw error;
 }
 

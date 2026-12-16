@@ -16,6 +16,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: "tickets", slug: "tickets", nameZh: "門票娛樂", nameEn: "Activities", emoji: "🎟️", color: "#06b6d4" },
   { id: "hotel", slug: "hotel", nameZh: "住宿", nameEn: "Lodging", emoji: "🏨", color: "#8b5cf6" },
   { id: "gifts", slug: "gifts", nameZh: "交際禮金", nameEn: "Gifts & Social", emoji: "🎁", color: "#e11d48" },
+  { id: "loan", slug: "loan", nameZh: "貸款", nameEn: "Loan", emoji: "🏦", color: "#4f46e5" },
   { id: "other", slug: "other", nameZh: "其他", nameEn: "Other", emoji: "✨", color: "#64748b" },
 ];
 
