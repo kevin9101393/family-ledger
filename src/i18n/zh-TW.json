@@ -25,6 +25,7 @@
   "nav": {
     "expenses": "明細",
     "ledgers": "帳本",
+    "loans": "貸款",
     "stats": "統計",
     "settings": "設定"
   },
@@ -153,7 +154,10 @@
     "save": "儲存貸款",
     "deleteConfirmTitle": "確認刪除這筆貸款？",
     "deleteConfirmDesc": "刪除後此貸款及自動計入的每月還款試算將一併移除，且無法復原。",
-    "viewDetails": "檢視貸款詳情"
+    "viewDetails": "檢視貸款詳情",
+    "totalRemainingDebt": "總剩餘本金",
+    "totalMonthlyBurden": "本月貸款合計",
+    "loansChipLabel": "貸款"
   },
   "ai": {
     "placeholder": "說或輸入：幫我記帳中餐200元...",

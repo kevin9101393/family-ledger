@@ -75,6 +75,7 @@ import {
   updateLedgerRecord,
   updateLedgerSharing,
   updateLoanRecord,
+  updateLoanSharing,
   updateProfileAvatar,
   updateProfileDisplayName,
   updateProfileExcludedLedgers,
@@ -114,7 +115,7 @@ import { BiometricsPanel } from "@/components/settings/BiometricsPanel";
 import { DonutChart } from "@/components/stats/DonutChart";
 import { cn } from "@/lib/utils";
 
-type TabId = "expenses" | "ledgers" | "stats" | "settings";
+type TabId = "expenses" | "ledgers" | "loans" | "stats" | "settings";
 
 interface DisplayExpenseRow {
   key: string;
@@ -132,6 +133,7 @@ interface DisplayExpenseRow {
 
 const CENTRAL_LEDGER_ID = "__all__";
 const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
+const INCLUDE_LOANS_STORAGE_KEY = "fl-include-loans-central";
 const PAYMENT_METHODS_STORAGE_KEY = "fl-payment-methods";
 
 const PREVIEW_FAMILY: FamilyInfo = {
@@ -170,6 +172,7 @@ export function AppShell() {
   const [ledgers, setLedgers] = useState<Ledger[]>(liveMode ? [] : INITIAL_LEDGERS);
   const [activeLedgerId, setActiveLedgerId] = useState<string>(CENTRAL_LEDGER_ID);
   const [excludedLedgerIds, setExcludedLedgerIds] = useState<string[]>([]);
+  const [includeLoansInCentral, setIncludeLoansInCentral] = useState<boolean>(true);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>(liveMode ? [] : INITIAL_EXPENSES);
   const [loans, setLoans] = useState<Loan[]>([]);
@@ -222,6 +225,10 @@ export function AppShell() {
         if (Array.isArray(parsed)) {
           setPaymentMethods(parsed);
         }
+      }
+      const savedIncLoans = window.localStorage.getItem(INCLUDE_LOANS_STORAGE_KEY);
+      if (savedIncLoans === "false") {
+        setIncludeLoansInCentral(false);
       }
     } catch {
       // ignore localStorage read errors
@@ -411,13 +418,42 @@ export function AppShell() {
   };
 
   const ledgerLoansAll = useMemo(() => {
-    if (isCentral) {
-      const includedSet = new Set(includedLedgerIds);
-      return loans.filter((loan) => includedSet.has(loan.ledgerId));
+    if (!isCentral) return [];
+    return includeLoansInCentral ? loans : [];
+  }, [loans, isCentral, includeLoansInCentral]);
+
+  const loansOverviewTotals = useMemo(() => {
+    const todayYmd = getTodayLocalYmd();
+    let totalRemaining = 0;
+    let totalMonthly = 0;
+    let totalInterest = 0;
+    for (const loan of loans) {
+      const s = summarizeLoan(loan, "TWD", todayYmd);
+      totalRemaining += convertToBase(s.remainingPrincipal, loan.exchangeRate);
+      if (!s.isPaidOff) {
+        totalMonthly += convertToBase(
+          s.nextPayment?.payment ?? s.firstAmortPayment,
+          loan.exchangeRate
+        );
+      }
+      totalInterest += s.baseTotalInterest;
     }
-    if (!activeLedger) return [];
-    return loans.filter((loan) => loan.ledgerId === activeLedger.id);
-  }, [loans, activeLedger, isCentral, includedLedgerIds]);
+    return {
+      totalRemaining: Math.round(totalRemaining),
+      totalMonthly: Math.round(totalMonthly),
+      totalInterest: Math.round(totalInterest),
+    };
+  }, [loans]);
+
+  const handleToggleLoansInCentral = () => {
+    const next = !includeLoansInCentral;
+    setIncludeLoansInCentral(next);
+    try {
+      window.localStorage.setItem(INCLUDE_LOANS_STORAGE_KEY, String(next));
+    } catch {
+      // ignore
+    }
+  };
 
   const earliestExpenseYear = useMemo(() => {
     let minY = new Date().getFullYear() - 5;
@@ -443,7 +479,7 @@ export function AppShell() {
 
     const loanToPseudoExpense = (loan: Loan, date: string, amt: number, baseAmt: number): Expense => ({
       id: `loan-${loan.id}`,
-      ledgerId: loan.ledgerId,
+      ledgerId: loan.ledgerId ?? "__loans__",
       categoryId: loan.categoryId,
       amount: amt,
       currency: loan.currency,
@@ -771,7 +807,6 @@ export function AppShell() {
     setPendingDeleteLedger(null);
     setLedgers((prev) => prev.filter((l) => l.id !== removedLedger.id));
     setExpenses((prev) => prev.filter((e) => e.ledgerId !== removedLedger.id));
-    setLoans((prev) => prev.filter((loan) => loan.ledgerId !== removedLedger.id));
     setExcludedLedgerIds((prev) => prev.filter((id) => id !== removedLedger.id));
     if (activeLedgerId === removedLedger.id) {
       setActiveLedgerId(CENTRAL_LEDGER_ID);
@@ -976,7 +1011,15 @@ export function AppShell() {
     if (editingId) {
       const previous = loans.find((item) => item.id === editingId);
       setLoans((prev) =>
-        prev.map((item) => (item.id === editingId ? { ...item, ...input } : item))
+        prev.map((item) =>
+          item.id === editingId
+            ? {
+                ...item,
+                ...input,
+                familyId: input.isShared ? (family?.id ?? null) : null,
+              }
+            : item
+        )
       );
 
       if (liveMode && userId && !editingId.startsWith("temp-")) {
@@ -984,7 +1027,11 @@ export function AppShell() {
         if (supabase) {
           inFlightWritesRef.current += 1;
           suppressRealtimeUntilRef.current = Date.now() + 2000;
-          updateLoanRecord(supabase, editingId, { ...input, fallbackPaidBy: userId })
+          updateLoanRecord(supabase, editingId, {
+            ...input,
+            familyId: family?.id ?? null,
+            fallbackPaidBy: userId,
+          })
             .catch(() => {
               if (previous) {
                 setLoans((prev) =>
@@ -1002,24 +1049,16 @@ export function AppShell() {
     }
 
     const tempId = `temp-loan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const optimisticLoan: Loan = { id: tempId, ...input };
+    const optimisticLoan: Loan = {
+      id: tempId,
+      ownerId: userId,
+      familyId: input.isShared ? (family?.id ?? null) : null,
+      ledgerId: null,
+      ...input,
+    };
     setLoans((prev) => [optimisticLoan, ...prev]);
 
-    const targetLedger = ledgerById.get(input.ledgerId);
-    const targetName = targetLedger
-      ? locale === "zh-TW"
-        ? targetLedger.nameZh
-        : targetLedger.nameEn
-      : "";
-    setSaveToast(
-      targetName
-        ? locale === "zh-TW"
-          ? `已新增貸款到「${targetName}」`
-          : `Loan added to ${targetName}`
-        : locale === "zh-TW"
-          ? "已新增貸款"
-          : "Loan added"
-    );
+    setSaveToast(locale === "zh-TW" ? `已新增貸款「${input.name}」` : `Added loan "${input.name}"`);
     window.setTimeout(() => setSaveToast(null), 2400);
 
     if (liveMode && userId) {
@@ -1027,7 +1066,11 @@ export function AppShell() {
       if (supabase) {
         inFlightWritesRef.current += 1;
         suppressRealtimeUntilRef.current = Date.now() + 2500;
-        createLoanRecord(supabase, { ...input, createdBy: userId })
+        createLoanRecord(supabase, {
+          ...input,
+          ownerId: userId,
+          familyId: family?.id ?? null,
+        })
           .then((created) => {
             setLoans((prev) =>
               prev.map((item) => (item.id === tempId ? { ...item, id: created.id } : item))
@@ -1036,9 +1079,43 @@ export function AppShell() {
           .catch(() => {
             setLoans((prev) => prev.filter((item) => item.id !== tempId));
             showSyncError(
-              "儲存貸款失敗，請確認已執行 0010_loans.sql 並重試。",
-              "Failed to save loan. Make sure 0010_loans.sql has been run."
+              "儲存貸款失敗，請確認已執行 0011_standalone_loans.sql 並重試。",
+              "Failed to save loan. Make sure 0011_standalone_loans.sql has been run."
             );
+          })
+          .finally(() => {
+            inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          });
+      }
+    }
+  };
+
+  const handleToggleLoanSync = (loan: Loan) => {
+    if (!family) {
+      setActiveTab("settings");
+      return;
+    }
+    const prevShared = loan.isShared;
+    const nextShared = !prevShared;
+    setLoans((prev) =>
+      prev.map((l) =>
+        l.id === loan.id
+          ? { ...l, isShared: nextShared, familyId: nextShared ? family.id : null }
+          : l
+      )
+    );
+
+    if (liveMode && !loan.id.startsWith("temp-")) {
+      const supabase = createClient();
+      if (supabase) {
+        inFlightWritesRef.current += 1;
+        suppressRealtimeUntilRef.current = Date.now() + 2000;
+        updateLoanSharing(supabase, loan.id, nextShared, family.id)
+          .catch(() => {
+            setLoans((prev) =>
+              prev.map((l) => (l.id === loan.id ? { ...l, isShared: prevShared } : l))
+            );
+            showSyncError("同步狀態更新失敗，已還原。", "Failed to update loan sync setting.");
           })
           .finally(() => {
             inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
@@ -1635,8 +1712,8 @@ export function AppShell() {
                 </div>
               </div>
 
-              {/* 1-Tap Ledger Include/Exclude Chips in Central Ledger */}
-              {isCentral && ledgers.length > 0 && (
+              {/* 1-Tap Ledger + Loans Include/Exclude Chips in Central Ledger */}
+              {isCentral && (ledgers.length > 0 || loans.length > 0) && (
                 <div className="mt-4 border-t border-[var(--fl-border)] pt-3">
                   <div className="flex flex-wrap gap-1.5">
                     {ledgers.map((l) => {
@@ -1662,6 +1739,24 @@ export function AppShell() {
                         </button>
                       );
                     })}
+                    {loans.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleToggleLoansInCentral}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-[var(--fl-radius-full)] border px-2.5 py-1 text-xs font-medium transition active:scale-95",
+                          includeLoansInCentral
+                            ? "border-indigo-500/35 bg-indigo-500/10 text-[var(--fl-text)]"
+                            : "border-transparent bg-transparent text-[var(--fl-text-subtle)] line-through opacity-55"
+                        )}
+                      >
+                        <span className="h-2 w-2 rounded-full bg-indigo-500" />
+                        <span>🏦 {t.loan.loansChipLabel}</span>
+                        {includeLoansInCentral && (
+                          <Check className="h-3 w-3 text-[var(--fl-success)]" />
+                        )}
+                      </button>
+                    )}
                   </div>
                   <p className="mt-2 text-[11px] text-[var(--fl-text-subtle)]">
                     {t.ledger.centralTapHint}
@@ -1703,7 +1798,23 @@ export function AppShell() {
                             loanOccurrence={row.loanOccurrence}
                             loanSummary={row.loanSummary}
                             category={cat}
-                            sourceLedger={isCentral ? ledgerById.get(item.ledgerId) : undefined}
+                            sourceLedger={
+                              isCentral
+                                ? row.loan
+                                  ? {
+                                      id: "__loans__",
+                                      nameZh: "貸款",
+                                      nameEn: "Loans",
+                                      type: "daily",
+                                      icon: "book",
+                                      isShared: row.loan.isShared,
+                                      baseCurrency: activeLedger.baseCurrency,
+                                      defaultEntryCurrency: row.loan.currency,
+                                      accentColor: "#4f46e5",
+                                    }
+                                  : ledgerById.get(item.ledgerId)
+                                : undefined
+                            }
                             payerAvatarUrl={getAvatarForPayer(item.paidById, item.paidBy)}
                             paymentMethods={paymentMethods}
                             baseCurrency={activeLedger.baseCurrency}
@@ -1832,43 +1943,84 @@ export function AppShell() {
                 />
               );
             })}
+          </section>
+        )}
 
-            {/* Dedicated Loan Tracking Section inside Ledgers Tab */}
-            <div className="space-y-3 pt-4">
-              <div className="flex items-center justify-between px-1">
-                <div className="flex items-center gap-2">
-                  <Landmark className="h-4 w-4 text-indigo-500" />
-                  <h2 className="text-base font-bold">{t.loan.sectionTitle}</h2>
-                  {loans.length > 0 && (
-                    <Badge variant="muted">{loans.length}</Badge>
-                  )}
-                </div>
+        {activeTab === "loans" && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <h1 className="text-lg font-bold">{t.loan.sectionTitle}</h1>
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={ledgers.length === 0}
+                  onClick={handleManualReload}
+                  disabled={refreshing}
+                  aria-label={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
+                  title={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)] transition hover:text-[var(--fl-text)] active:scale-95 disabled:opacity-60"
+                >
+                  <RefreshCw className={cn("h-3.5 w-3.5", refreshing ? "animate-spin text-[var(--fl-accent)]" : "")} />
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setEditingLoan(null);
                     setLoanModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-accent)]/40 bg-[var(--fl-accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--fl-accent)] transition active:scale-95 disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] bg-[var(--fl-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   {t.loan.addLoan}
                 </button>
               </div>
+            </div>
 
-              {loans.length === 0 ? (
-                <Card className="p-5 text-center text-xs leading-relaxed text-[var(--fl-text-muted)]">
-                  {t.loan.empty}
-                </Card>
-              ) : (
-                loans.map((loan) => (
+            {loans.length > 0 && (
+              <Card className="p-4">
+                <p className="text-xs font-medium text-[var(--fl-text-muted)]">
+                  {t.loan.totalRemainingDebt}
+                </p>
+                <p className="mt-1 text-2xl font-bold tracking-tight">
+                  {formatMoney(loansOverviewTotals.totalRemaining, "TWD", locale)}
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-[var(--fl-border)] pt-3 text-xs">
+                  <div>
+                    <p className="text-[11px] text-[var(--fl-text-subtle)]">
+                      {t.loan.totalMonthlyBurden}
+                    </p>
+                    <p className="mt-0.5 font-semibold text-[var(--fl-accent)]">
+                      {formatMoney(loansOverviewTotals.totalMonthly, "TWD", locale)}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[11px] text-[var(--fl-text-subtle)]">
+                      {t.loan.totalInterest}
+                    </p>
+                    <p className="mt-0.5 font-semibold text-[var(--fl-warning)]">
+                      {formatMoney(loansOverviewTotals.totalInterest, "TWD", locale)}
+                    </p>
+                  </div>
+                </div>
+              </Card>
+            )}
+
+            {loans.length === 0 ? (
+              <Card className="p-8 text-center text-sm leading-relaxed text-[var(--fl-text-muted)]">
+                {t.loan.empty}
+              </Card>
+            ) : (
+              loans.map((loan) => {
+                const isOwner = !liveMode || !loan.ownerId || loan.ownerId === userId;
+                return (
                   <SwipeableLoanCard
                     key={loan.id}
                     loan={loan}
-                    sourceLedger={ledgerById.get(loan.ledgerId)}
-                    baseCurrency={ledgerById.get(loan.ledgerId)?.baseCurrency ?? "TWD"}
+                    isOwner={isOwner}
+                    baseCurrency="TWD"
                     locale={locale}
+                    sharedLabel={t.ledger.shared}
+                    privateLabel={t.ledger.private}
+                    syncToggleLabel={t.ledger.syncToggle}
                     deleteLabel={t.expense.delete}
                     editLabel={t.loan.editLoan}
                     isOpen={openLoanSwipeId === loan.id}
@@ -1882,11 +2034,12 @@ export function AppShell() {
                       setEditingLoan(target);
                       setLoanModalOpen(true);
                     }}
+                    onToggleSync={handleToggleLoanSync}
                     onRequestDelete={(target) => setPendingDeleteLoan(target)}
                   />
-                ))
-              )}
-            </div>
+                );
+              })
+            )}
           </section>
         )}
 
@@ -2317,6 +2470,7 @@ export function AppShell() {
               isCentral={isCentral}
               allLedgers={ledgers}
               includedLedgerIds={includedLedgerIds}
+              includeLoansInCentral={includeLoansInCentral}
               paymentMethods={paymentMethods}
               categories={categories}
               payers={payers}
@@ -2359,8 +2513,8 @@ export function AppShell() {
 
       <LoanModal
         open={loanModalOpen}
-        ledgers={ledgers}
-        defaultLedgerId={isCentral ? ledgers[0]?.id : activeLedger.id}
+        hasFamily={Boolean(family)}
+        baseCurrency="TWD"
         categories={categories}
         payers={payers}
         paymentMethods={paymentMethods}
@@ -2375,12 +2529,7 @@ export function AppShell() {
 
       <LoanDetailModal
         loan={inspectingLoan}
-        sourceLedger={inspectingLoan ? ledgerById.get(inspectingLoan.ledgerId) : undefined}
-        baseCurrency={
-          inspectingLoan
-            ? (ledgerById.get(inspectingLoan.ledgerId)?.baseCurrency ?? "TWD")
-            : activeLedger.baseCurrency
-        }
+        baseCurrency="TWD"
         onClose={() => setInspectingLoan(null)}
         onEdit={(loan) => {
           setEditingLoan(loan);
@@ -2513,11 +2662,12 @@ export function AppShell() {
       )}
 
       {/* Bottom Tab Navigation */}
-      <nav className="pb-safe fixed right-0 bottom-0 left-0 z-40 mx-auto max-w-[460px] border-t border-[var(--fl-border)] bg-[var(--fl-surface)]/95 px-2 pt-2 backdrop-blur-md">
-        <div className="grid grid-cols-4">
+      <nav className="pb-safe fixed right-0 bottom-0 left-0 z-40 mx-auto max-w-[460px] border-t border-[var(--fl-border)] bg-[var(--fl-surface)]/95 px-1 pt-2 backdrop-blur-md">
+        <div className="grid grid-cols-5">
           {[
             { id: "expenses" as const, label: t.nav.expenses, icon: ReceiptText },
             { id: "ledgers" as const, label: t.nav.ledgers, icon: BookOpen },
+            { id: "loans" as const, label: t.nav.loans, icon: Landmark },
             { id: "stats" as const, label: t.nav.stats, icon: PieChart },
             { id: "settings" as const, label: t.nav.settings, icon: Settings },
           ].map(({ id, label, icon: Icon }) => {

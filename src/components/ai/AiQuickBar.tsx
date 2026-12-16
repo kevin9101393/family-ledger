@@ -38,6 +38,7 @@ interface AiQuickBarProps {
   isCentral?: boolean;
   allLedgers: Ledger[];
   includedLedgerIds: string[];
+  includeLoansInCentral?: boolean;
   paymentMethods: PaymentMethodItem[];
   categories: Category[];
   payers: MemberProfile[];
@@ -222,6 +223,7 @@ export function AiQuickBar({
   isCentral = false,
   allLedgers,
   includedLedgerIds,
+  includeLoansInCentral = true,
   paymentMethods,
   categories,
   payers,
@@ -363,6 +365,7 @@ export function AiQuickBar({
           isCentral,
           allLedgers,
           includedLedgerIds,
+          includeLoansInCentral,
           paymentMethods,
           categories,
           payers,
@@ -516,6 +519,7 @@ export function AiQuickBar({
           isCentral,
           allLedgers,
           includedLedgerIds,
+          includeLoansInCentral,
           paymentMethods,
           categories,
           payers,

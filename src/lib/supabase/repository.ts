@@ -138,82 +138,86 @@ export async function fetchWorkspaceData(
   let expenses: Expense[] = [];
   let loans: Loan[] = [];
 
-  if (ledgerIds.length > 0) {
-    const [{ data: expenseRows }, { data: loanRows, error: loanErr }] = await Promise.all([
-      supabase
-        .from("expenses")
-        .select("*")
-        .in("ledger_id", ledgerIds)
-        .order("expense_date", { ascending: false })
-        .order("created_at", { ascending: false })
-        .limit(300),
-      supabase
-        .from("loans")
-        .select("*")
-        .in("ledger_id", ledgerIds)
-        .order("created_at", { ascending: false }),
-    ]);
+  const [expenseResult, loanResult] = await Promise.all([
+    ledgerIds.length > 0
+      ? supabase
+          .from("expenses")
+          .select("*")
+          .in("ledger_id", ledgerIds)
+          .order("expense_date", { ascending: false })
+          .order("created_at", { ascending: false })
+          .limit(300)
+      : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+    supabase.from("loans").select("*").order("created_at", { ascending: false }),
+  ]);
 
-    expenses = (expenseRows ?? []).map((row) => {
-      const hasTitle = typeof row.title === "string" && row.title.trim().length > 0;
-      return {
-        id: row.id,
-        ledgerId: row.ledger_id,
-        categoryId: row.category_id ?? categories[categories.length - 1]?.id ?? "other",
-        amount: Number(row.amount),
-        currency: row.currency,
-        exchangeRate: Number(row.exchange_rate),
-        baseAmount: Number(row.base_amount),
-        expenseDate: row.expense_date,
-        title: hasTitle ? row.title : row.note || "",
-        note: hasTitle ? row.note || "" : "",
-        location: typeof row.location === "string" ? row.location : "",
-        paymentMethod:
-          typeof row.payment_method === "string" && row.payment_method.trim()
-            ? row.payment_method
-            : "cash",
-        paidBy: profileNameMap.get(row.paid_by) ?? "Member",
-        paidById: row.paid_by,
-        source: row.source === "ai" ? "ai" : "manual",
-        installment: normalizeInstallmentPlan(row.installment, row.expense_date),
-        recurring: normalizeRecurringPlan(row.recurring, row.expense_date),
-      };
-    });
+  const expenseRows = expenseResult.data ?? [];
+  expenses = expenseRows.map((row) => {
+    const r = row as Record<string, unknown>;
+    const rawTitle = r.title;
+    const rawNote = typeof r.note === "string" ? r.note : "";
+    const hasTitle = typeof rawTitle === "string" && rawTitle.trim().length > 0;
+    const expDate = String(r.expense_date ?? "");
+    return {
+      id: String(r.id),
+      ledgerId: String(r.ledger_id),
+      categoryId: (r.category_id as string | null) ?? categories[categories.length - 1]?.id ?? "other",
+      amount: Number(r.amount),
+      currency: String(r.currency || "TWD"),
+      exchangeRate: Number(r.exchange_rate),
+      baseAmount: Number(r.base_amount),
+      expenseDate: expDate,
+      title: hasTitle ? String(rawTitle) : rawNote,
+      note: hasTitle ? rawNote : "",
+      location: typeof r.location === "string" ? r.location : "",
+      paymentMethod:
+        typeof r.payment_method === "string" && r.payment_method.trim()
+          ? r.payment_method
+          : "cash",
+      paidBy: profileNameMap.get(String(r.paid_by)) ?? "Member",
+      paidById: String(r.paid_by),
+      source: r.source === "ai" ? "ai" : "manual",
+      installment: normalizeInstallmentPlan(r.installment, expDate),
+      recurring: normalizeRecurringPlan(r.recurring, expDate),
+    };
+  });
 
-    if (!loanErr && Array.isArray(loanRows)) {
-      const defaultLoanCatId =
-        categories.find((c) => c.slug === "loan")?.id ??
-        categories.find((c) => c.slug === "bills")?.id ??
-        categories[categories.length - 1]?.id ??
-        "other";
+  if (!loanResult.error && Array.isArray(loanResult.data)) {
+    const defaultLoanCatId =
+      categories.find((c) => c.slug === "loan")?.id ??
+      categories.find((c) => c.slug === "bills")?.id ??
+      categories[categories.length - 1]?.id ??
+      "other";
 
-      loans = loanRows.map((row) => ({
-        id: row.id as string,
-        ledgerId: row.ledger_id as string,
-        categoryId: (row.category_id as string | null) ?? defaultLoanCatId,
-        name: (row.name as string) || "Loan",
-        principal: Number(row.principal) || 0,
-        currency: (row.currency as CurrencyCode) || "TWD",
-        exchangeRate: Number(row.exchange_rate) || 1,
-        annualRate: Number(row.annual_rate) || 0,
-        termMonths: Math.max(1, Number(row.term_months) || 12),
-        graceMonths: Math.max(0, Number(row.grace_months) || 0),
-        repaymentMethod:
-          row.repayment_method === "equal_principal"
-            ? ("equal_principal" as LoanRepaymentMethod)
-            : ("equal_payment" as LoanRepaymentMethod),
-        startDate: (row.start_date as string) || new Date().toISOString().slice(0, 10),
-        billingDay: Math.min(31, Math.max(1, Number(row.billing_day) || 1)),
-        handlingFee: Math.max(0, Number(row.handling_fee) || 0),
-        paymentMethod:
-          typeof row.payment_method === "string" && row.payment_method.trim()
-            ? row.payment_method
-            : "cash",
-        paidBy: profileNameMap.get(row.paid_by) ?? "Member",
-        paidById: row.paid_by as string,
-        note: typeof row.note === "string" ? row.note : "",
-      }));
-    }
+    loans = loanResult.data.map((row) => ({
+      id: row.id as string,
+      ownerId: (row.owner_id as string | null) ?? (row.created_by as string | undefined),
+      familyId: (row.family_id as string | null) ?? null,
+      isShared: Boolean(row.is_shared),
+      ledgerId: (row.ledger_id as string | null) ?? null,
+      categoryId: (row.category_id as string | null) ?? defaultLoanCatId,
+      name: (row.name as string) || "Loan",
+      principal: Number(row.principal) || 0,
+      currency: (row.currency as CurrencyCode) || "TWD",
+      exchangeRate: Number(row.exchange_rate) || 1,
+      annualRate: Number(row.annual_rate) || 0,
+      termMonths: Math.max(1, Number(row.term_months) || 12),
+      graceMonths: Math.max(0, Number(row.grace_months) || 0),
+      repaymentMethod:
+        row.repayment_method === "equal_principal"
+          ? ("equal_principal" as LoanRepaymentMethod)
+          : ("equal_payment" as LoanRepaymentMethod),
+      startDate: (row.start_date as string) || new Date().toISOString().slice(0, 10),
+      billingDay: Math.min(31, Math.max(1, Number(row.billing_day) || 1)),
+      handlingFee: Math.max(0, Number(row.handling_fee) || 0),
+      paymentMethod:
+        typeof row.payment_method === "string" && row.payment_method.trim()
+          ? row.payment_method
+          : "cash",
+      paidBy: profileNameMap.get(row.paid_by) ?? "Member",
+      paidById: row.paid_by as string,
+      note: typeof row.note === "string" ? row.note : "",
+    }));
   }
 
   const rawExcluded = profileRow?.excluded_ledger_ids;
@@ -548,15 +552,18 @@ export async function deleteExpenseRecord(supabase: SupabaseClient, expenseId: s
 
 export async function createLoanRecord(
   supabase: SupabaseClient,
-  input: LoanFormInput & { createdBy: string }
+  input: LoanFormInput & { ownerId: string; familyId: string | null }
 ) {
   const { data, error } = await supabase
     .from("loans")
     .insert({
-      ledger_id: input.ledgerId,
+      owner_id: input.ownerId,
+      family_id: input.isShared ? input.familyId : null,
+      is_shared: input.isShared && Boolean(input.familyId),
+      ledger_id: null,
       category_id: input.categoryId,
-      created_by: input.createdBy,
-      paid_by: input.paidById ?? input.createdBy,
+      created_by: input.ownerId,
+      paid_by: input.paidById ?? input.ownerId,
       name: input.name,
       principal: input.principal,
       currency: input.currency,
@@ -580,12 +587,13 @@ export async function createLoanRecord(
 export async function updateLoanRecord(
   supabase: SupabaseClient,
   loanId: string,
-  input: LoanFormInput & { fallbackPaidBy: string }
+  input: LoanFormInput & { familyId: string | null; fallbackPaidBy: string }
 ) {
   const { data, error } = await supabase
     .from("loans")
     .update({
-      ledger_id: input.ledgerId,
+      family_id: input.isShared ? input.familyId : null,
+      is_shared: input.isShared && Boolean(input.familyId),
       category_id: input.categoryId,
       paid_by: input.paidById ?? input.fallbackPaidBy,
       name: input.name,
@@ -607,6 +615,22 @@ export async function updateLoanRecord(
     .single();
   if (error) throw error;
   return data;
+}
+
+export async function updateLoanSharing(
+  supabase: SupabaseClient,
+  loanId: string,
+  isShared: boolean,
+  familyId: string | null
+) {
+  const { error } = await supabase
+    .from("loans")
+    .update({
+      is_shared: isShared && Boolean(familyId),
+      family_id: isShared ? familyId : null,
+    })
+    .eq("id", loanId);
+  if (error) throw error;
 }
 
 export async function deleteLoanRecord(supabase: SupabaseClient, loanId: string) {

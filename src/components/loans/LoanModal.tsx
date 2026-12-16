@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Landmark, X } from "lucide-react";
+import { Landmark, Lock, Users, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { parseYmd } from "@/lib/installments";
@@ -15,7 +15,6 @@ import {
 import { FALLBACK_RATES_TO_TWD } from "@/lib/rates";
 import type {
   Category,
-  Ledger,
   Loan,
   LoanFormInput,
   LoanRepaymentMethod,
@@ -28,8 +27,8 @@ const CURRENCIES: CurrencyCode[] = ["TWD", "RMB", "JPY", "USD", "EUR", "KRW", "G
 
 interface LoanModalProps {
   open: boolean;
-  ledgers: Ledger[];
-  defaultLedgerId?: string;
+  hasFamily: boolean;
+  baseCurrency?: CurrencyCode;
   categories: Category[];
   payers: MemberProfile[];
   paymentMethods: PaymentMethodItem[];
@@ -41,8 +40,8 @@ interface LoanModalProps {
 
 export function LoanModal({
   open,
-  ledgers,
-  defaultLedgerId,
+  hasFamily,
+  baseCurrency = "TWD",
   categories,
   payers,
   paymentMethods,
@@ -64,7 +63,7 @@ export function LoanModal({
     );
   }, [categories]);
 
-  const [ledgerId, setLedgerId] = useState("");
+  const [isShared, setIsShared] = useState(hasFamily);
   const [name, setName] = useState("");
   const [principal, setPrincipal] = useState("");
   const [currency, setCurrency] = useState<CurrencyCode>("TWD");
@@ -89,10 +88,6 @@ export function LoanModal({
     setMounted(true);
   }, []);
 
-  const effectiveLedger =
-    ledgers.find((l) => l.id === ledgerId) ?? ledgers[0];
-  const baseCurrency = effectiveLedger?.baseCurrency ?? "TWD";
-
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -111,7 +106,7 @@ export function LoanModal({
   useEffect(() => {
     if (!open) return;
     if (editingLoan) {
-      setLedgerId(editingLoan.ledgerId);
+      setIsShared(editingLoan.isShared);
       setName(editingLoan.name);
       setPrincipal(String(editingLoan.principal));
       setCurrency(editingLoan.currency);
@@ -143,14 +138,12 @@ export function LoanModal({
       if (matchedPayer) setPaidById(matchedPayer.id);
       setNote(editingLoan.note || "");
     } else {
-      const initialLedger =
-        ledgers.find((l) => l.id === defaultLedgerId) ?? ledgers[0];
       const todayStr = getTodayLocalYmd();
       const parsed = parseYmd(todayStr);
-      setLedgerId(initialLedger?.id ?? "");
+      setIsShared(hasFamily);
       setName("");
       setPrincipal("");
-      setCurrency(initialLedger?.defaultEntryCurrency ?? "TWD");
+      setCurrency(baseCurrency);
       setExchangeRate("1");
       setAnnualRate("2.185");
       setTermUnit("years");
@@ -258,14 +251,14 @@ export function LoanModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ledgerId || !name.trim() || numericPrincipal <= 0) return;
+    if (!name.trim() || numericPrincipal <= 0) return;
 
     setSaving(true);
     try {
       const payer = payers.find((p) => p.id === paidById) ?? payers[0];
       await onSave(
         {
-          ledgerId,
+          isShared: hasFamily && isShared,
           categoryId,
           name: name.trim(),
           principal: numericPrincipal,
@@ -336,25 +329,6 @@ export function LoanModal({
               placeholder={t.loan.namePlaceholder}
               className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3.5 py-2.5 text-sm outline-none focus:border-[var(--fl-accent)]"
             />
-          </label>
-
-          {/* Linked Ledger */}
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-              {t.ledger.targetLedger} <span className="text-[var(--fl-danger)]">*</span>
-            </span>
-            <select
-              required
-              value={ledgerId}
-              onChange={(e) => setLedgerId(e.target.value)}
-              className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm font-medium outline-none focus:border-[var(--fl-accent)]"
-            >
-              {ledgers.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {locale === "zh-TW" ? l.nameZh : l.nameEn} ({l.defaultEntryCurrency})
-                </option>
-              ))}
-            </select>
           </label>
 
           {/* Principal + Currency */}
@@ -726,9 +700,48 @@ export function LoanModal({
             </label>
           </div>
 
+          {/* Family Sync Toggle */}
+          <div className="flex items-center justify-between gap-3 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/60 px-3 py-2.5">
+            <div className="flex items-center gap-2">
+              {isShared && hasFamily ? (
+                <Users className="h-4 w-4 text-[var(--fl-success)]" />
+              ) : (
+                <Lock className="h-4 w-4 text-[var(--fl-text-muted)]" />
+              )}
+              <div>
+                <p className="text-xs font-semibold text-[var(--fl-text)]">
+                  {t.ledger.syncToggle}
+                </p>
+                {!hasFamily && (
+                  <p className="text-[10px] text-[var(--fl-text-subtle)]">
+                    {t.ledger.needFamilyFirst}
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hasFamily && isShared}
+              disabled={!hasFamily}
+              onClick={() => setIsShared((prev) => !prev)}
+              className={cn(
+                "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-40",
+                hasFamily && isShared ? "bg-[var(--fl-success)]" : "bg-[var(--fl-border)]"
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform",
+                  hasFamily && isShared ? "translate-x-4" : "translate-x-0.5"
+                )}
+              />
+            </button>
+          </div>
+
           <button
             type="submit"
-            disabled={saving || !ledgerId || !name.trim() || numericPrincipal <= 0}
+            disabled={saving || !name.trim() || numericPrincipal <= 0}
             className="w-full rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] py-2.5 text-sm font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-[0.99] disabled:opacity-50"
           >
             {saving ? "..." : t.loan.save}

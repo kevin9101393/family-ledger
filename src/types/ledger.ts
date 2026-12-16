@@ -107,7 +107,10 @@ export interface ProposedExpense {
 
 export interface Loan {
   id: string;
-  ledgerId: string;
+  ownerId?: string;
+  familyId?: string | null;
+  isShared: boolean;
+  ledgerId?: string | null;
   categoryId: string;
   name: string;
   principal: number;
@@ -127,7 +130,7 @@ export interface Loan {
 }
 
 export interface LoanFormInput {
-  ledgerId: string;
+  isShared: boolean;
   categoryId: string;
   name: string;
   principal: number;

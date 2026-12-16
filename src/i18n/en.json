@@ -25,6 +25,7 @@
   "nav": {
     "expenses": "Feed",
     "ledgers": "Ledgers",
+    "loans": "Loans",
     "stats": "Stats",
     "settings": "Settings"
   },
@@ -153,7 +154,10 @@
     "save": "Save Loan",
     "deleteConfirmTitle": "Delete this loan?",
     "deleteConfirmDesc": "This permanently removes the loan and its projected monthly payments from all ledgers.",
-    "viewDetails": "Loan Details"
+    "viewDetails": "Loan Details",
+    "totalRemainingDebt": "Total Remaining Principal",
+    "totalMonthlyBurden": "Monthly Loan Total",
+    "loansChipLabel": "Loans"
   },
   "ai": {
     "placeholder": "Try: Lunch 200 TWD or 幫我記帳中餐200元...",

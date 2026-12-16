@@ -2,17 +2,16 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Landmark, Pencil, X } from "lucide-react";
+import { Landmark, Lock, Pencil, Users, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { summarizeLoan } from "@/lib/loans";
 import { Badge } from "@/components/ui/badge";
-import type { Ledger, Loan } from "@/types/ledger";
+import type { Loan } from "@/types/ledger";
 import { cn } from "@/lib/utils";
 
 interface LoanDetailModalProps {
   loan: Loan | null;
-  sourceLedger?: Ledger;
   baseCurrency: CurrencyCode;
   onClose: () => void;
   onEdit: (loan: Loan) => void;
@@ -20,7 +19,6 @@ interface LoanDetailModalProps {
 
 export function LoanDetailModal({
   loan,
-  sourceLedger,
   baseCurrency,
   onClose,
   onEdit,
@@ -87,15 +85,19 @@ export function LoanDetailModal({
               </h2>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--fl-text-muted)]">
-              {sourceLedger && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--fl-surface-subtle)] px-2 py-0.5 font-semibold text-[var(--fl-text)]">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: sourceLedger.accentColor }}
-                  />
-                  {locale === "zh-TW" ? sourceLedger.nameZh : sourceLedger.nameEn}
-                </span>
-              )}
+              <Badge variant={loan.isShared ? "success" : "muted"} className="text-[10px]">
+                {loan.isShared ? (
+                  <>
+                    <Users className="h-3 w-3" />
+                    {t.ledger.shared}
+                  </>
+                ) : (
+                  <>
+                    <Lock className="h-3 w-3" />
+                    {t.ledger.private}
+                  </>
+                )}
+              </Badge>
               <span>{loan.annualRate}%</span>
               <span>·</span>
               <span>

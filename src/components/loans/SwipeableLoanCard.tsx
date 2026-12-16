@@ -1,40 +1,49 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Landmark, Pencil, Trash2 } from "lucide-react";
+import { Landmark, Lock, Pencil, Trash2, Users } from "lucide-react";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { summarizeLoan } from "@/lib/loans";
 import { Badge } from "@/components/ui/badge";
-import type { Ledger, Loan, Locale } from "@/types/ledger";
+import type { Loan, Locale } from "@/types/ledger";
+import { cn } from "@/lib/utils";
 
 const ACTION_WIDTH = 84;
 const OPEN_THRESHOLD = 40;
 
 interface SwipeableLoanCardProps {
   loan: Loan;
-  sourceLedger?: Ledger;
+  isOwner: boolean;
   baseCurrency: CurrencyCode;
   locale: Locale;
+  sharedLabel: string;
+  privateLabel: string;
+  syncToggleLabel: string;
   deleteLabel: string;
   editLabel: string;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   onInspect: (loan: Loan) => void;
   onEdit: (loan: Loan) => void;
+  onToggleSync: (loan: Loan) => void;
   onRequestDelete: (loan: Loan) => void;
 }
 
 export function SwipeableLoanCard({
   loan,
-  sourceLedger,
+  isOwner,
   baseCurrency,
   locale,
+  sharedLabel,
+  privateLabel,
+  syncToggleLabel,
   deleteLabel,
   editLabel,
   isOpen,
   onOpenChange,
   onInspect,
   onEdit,
+  onToggleSync,
   onRequestDelete,
 }: SwipeableLoanCardProps) {
   const [offsetX, setOffsetX] = useState(isOpen ? -ACTION_WIDTH : 0);
@@ -54,11 +63,12 @@ export function SwipeableLoanCard({
 
   useEffect(() => {
     if (!dragging) {
-      setOffsetX(isOpen ? -ACTION_WIDTH : 0);
+      setOffsetX(isOpen && isOwner ? -ACTION_WIDTH : 0);
     }
-  }, [isOpen, dragging]);
+  }, [isOpen, dragging, isOwner]);
 
   const handleStart = (clientX: number, clientY: number) => {
+    if (!isOwner) return;
     startXRef.current = clientX;
     startYRef.current = clientY;
     startOffsetRef.current = isOpen ? -ACTION_WIDTH : 0;
@@ -115,23 +125,25 @@ export function SwipeableLoanCard({
 
   return (
     <div className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] shadow-[var(--fl-shadow-card)] select-none">
-      {/* Revealed Red Delete Action */}
-      <div
-        className="absolute inset-y-0 right-0 flex items-stretch"
-        style={{ width: ACTION_WIDTH }}
-      >
-        <button
-          type="button"
-          onClick={() => {
-            onOpenChange(false);
-            onRequestDelete(loan);
-          }}
-          className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
+      {/* Revealed Red Delete Action (Owner Only) */}
+      {isOwner && (
+        <div
+          className="absolute inset-y-0 right-0 flex items-stretch"
+          style={{ width: ACTION_WIDTH }}
         >
-          <Trash2 className="h-4 w-4" />
-          <span>{deleteLabel}</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenChange(false);
+              onRequestDelete(loan);
+            }}
+            className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
+          >
+            <Trash2 className="h-4 w-4" />
+            <span>{deleteLabel}</span>
+          </button>
+        </div>
+      )}
 
       {/* Foreground Sliding Card */}
       <div
@@ -163,16 +175,6 @@ export function SwipeableLoanCard({
                 {loan.name}
               </p>
               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--fl-text-muted)]">
-                {sourceLedger && (
-                  <span className="inline-flex items-center gap-1">
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: sourceLedger.accentColor }}
-                    />
-                    {locale === "zh-TW" ? sourceLedger.nameZh : sourceLedger.nameEn}
-                  </span>
-                )}
-                <span>·</span>
                 <span>{loan.annualRate}%</span>
                 <span>·</span>
                 <span>
@@ -184,16 +186,32 @@ export function SwipeableLoanCard({
                       ? "本金平均"
                       : "Equal Prin."}
                 </span>
+                {summary.isInGracePeriod && (
+                  <>
+                    <span>·</span>
+                    <span className="font-semibold text-[var(--fl-warning)]">
+                      {locale === "zh-TW" ? "寬限期" : "Grace"}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {summary.isInGracePeriod && (
-              <Badge variant="muted" className="text-[10px]">
-                {locale === "zh-TW" ? "寬限期" : "Grace"}
-              </Badge>
-            )}
+          <div className="flex shrink-0 items-center gap-1">
+            <Badge variant={loan.isShared ? "success" : "muted"} className="text-[10px]">
+              {loan.isShared ? (
+                <>
+                  <Users className="h-3 w-3" />
+                  {sharedLabel}
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3 w-3" />
+                  {privateLabel}
+                </>
+              )}
+            </Badge>
             <button
               type="button"
               onClick={(e) => {
@@ -256,6 +274,33 @@ export function SwipeableLoanCard({
             </p>
           </div>
         </div>
+
+        {/* Family Sync Toggle Row (Owner Only) */}
+        {isOwner && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center justify-between border-t border-[var(--fl-border)] pt-2.5 text-xs"
+          >
+            <span className="text-[var(--fl-text-muted)]">{syncToggleLabel}</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={loan.isShared}
+              onClick={() => onToggleSync(loan)}
+              className={cn(
+                "relative inline-flex h-5 w-9 items-center rounded-full transition-colors",
+                loan.isShared ? "bg-[var(--fl-success)]" : "bg-[var(--fl-border)]"
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform",
+                  loan.isShared ? "translate-x-4" : "translate-x-0.5"
+                )}
+              />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

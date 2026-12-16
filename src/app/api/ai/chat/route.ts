@@ -28,6 +28,7 @@ interface ChatRequestPayload {
   isCentral?: boolean;
   allLedgers?: Ledger[];
   includedLedgerIds?: string[];
+  includeLoansInCentral?: boolean;
   paymentMethods?: PaymentMethodItem[];
   categories: Category[];
   payers: MemberProfile[];
@@ -763,14 +764,14 @@ Rules:
         }
       }
 
-      // Also include scheduled Loan payments (cash-flow accurate) when not filtering by location
-      if (targetLedgerIds.length > 0 && !locationFilter) {
+      // Also include standalone Loan payments in All Ledgers view (cash-flow accurate) when enabled
+      const includeLoans = isCentral && body.includeLoansInCentral !== false && !ledgerNameFilter;
+      if (includeLoans && !locationFilter) {
         let loanQuery = supabase
           .from("loans")
           .select(
-            "ledger_id, category_id, paid_by, principal, currency, exchange_rate, annual_rate, term_months, grace_months, repayment_method, start_date, billing_day, payment_method"
-          )
-          .in("ledger_id", targetLedgerIds);
+            "category_id, paid_by, principal, currency, exchange_rate, annual_rate, term_months, grace_months, repayment_method, start_date, billing_day, payment_method"
+          );
 
         if (categorySlug) {
           const cat = categories.find((c) => c.slug === categorySlug || c.id === categorySlug);
@@ -812,7 +813,7 @@ Rules:
               if (dateFrom && entry.date < dateFrom) continue;
               if (entry.date > upperBound) continue;
               list.push({
-                ledger_id: lr.ledger_id as string,
+                ledger_id: "__loans__",
                 base_amount: entry.basePayment,
                 payment_method: (lr.payment_method as string | null) ?? "cash",
                 category_id: (lr.category_id as string | null) ?? null,
@@ -838,8 +839,15 @@ Rules:
         const pLabel = pObj?.displayName ?? "Member";
         payerMap.set(pLabel, (payerMap.get(pLabel) ?? 0) + Number(r.base_amount || 0));
 
-        const lObj = allLedgers.find((l) => l.id === r.ledger_id);
-        const lLabel = lObj ? (locale === "zh-TW" ? lObj.nameZh : lObj.nameEn) : "Ledger";
+        const lLabel =
+          r.ledger_id === "__loans__"
+            ? locale === "zh-TW"
+              ? "貸款"
+              : "Loans"
+            : (() => {
+                const lObj = allLedgers.find((l) => l.id === r.ledger_id);
+                return lObj ? (locale === "zh-TW" ? lObj.nameZh : lObj.nameEn) : "Ledger";
+              })();
         ledgerMap.set(lLabel, (ledgerMap.get(lLabel) ?? 0) + Number(r.base_amount || 0));
 
         const pmRaw = r.payment_method || "cash";
