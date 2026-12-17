@@ -76,7 +76,12 @@ function formatTimer(seconds: number): string {
 
 function resolveCategoryId(slugOrHint: string, categories: Category[]): string {
   const match = categories.find((c) => c.slug === slugOrHint || c.id === slugOrHint);
-  return match?.id ?? categories[categories.length - 1]?.id ?? "other";
+  return (
+    match?.id ??
+    categories.find((c) => c.slug === "other")?.id ??
+    categories[categories.length - 1]?.id ??
+    "other"
+  );
 }
 
 function parseFallbackPrompt(

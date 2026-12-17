@@ -66,6 +66,15 @@ export interface Category {
   nameEn: string;
   emoji: string;
   color: string;
+  isSystem?: boolean;
+  ownerId?: string;
+  familyId?: string | null;
+}
+
+export interface CategoryFormInput {
+  name: string;
+  emoji: string;
+  color: string;
 }
 
 export interface Expense {

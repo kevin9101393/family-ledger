@@ -302,9 +302,16 @@ function buildProposalFromRaw(
       : (ctx.ratesToBase[currency] ?? 1);
 
   const slug =
-    typeof raw.category_slug === "string" ? raw.category_slug.toLowerCase() : "other";
+    typeof raw.category_slug === "string" ? raw.category_slug.trim().toLowerCase() : "other";
   const matchedCategory =
-    ctx.categories.find((c) => c.slug === slug || c.id === slug) ??
+    ctx.categories.find(
+      (c) =>
+        c.slug?.toLowerCase() === slug ||
+        c.id.toLowerCase() === slug ||
+        c.nameZh.toLowerCase() === slug ||
+        c.nameEn.toLowerCase() === slug
+    ) ??
+    ctx.categories.find((c) => c.slug === "other") ??
     ctx.categories[ctx.categories.length - 1];
 
   const rawPayer = typeof raw.paid_by_name === "string" ? raw.paid_by_name.trim() : "";
@@ -643,7 +650,13 @@ Rules:
           if (dateTo) q = q.lte("expense_date", dateTo);
 
           if (categorySlug) {
-            const cat = categories.find((c) => c.slug === categorySlug || c.id === categorySlug);
+            const cat = categories.find(
+              (c) =>
+                c.slug?.toLowerCase() === categorySlug ||
+                c.id.toLowerCase() === categorySlug ||
+                c.nameZh.toLowerCase() === categorySlug ||
+                c.nameEn.toLowerCase() === categorySlug
+            );
             if (cat) q = q.eq("category_id", cat.id);
           }
 
@@ -777,7 +790,13 @@ Rules:
             );
 
           if (categorySlug) {
-            const cat = categories.find((c) => c.slug === categorySlug || c.id === categorySlug);
+            const cat = categories.find(
+              (c) =>
+                c.slug?.toLowerCase() === categorySlug ||
+                c.id.toLowerCase() === categorySlug ||
+                c.nameZh.toLowerCase() === categorySlug ||
+                c.nameEn.toLowerCase() === categorySlug
+            );
             if (cat) q = q.eq("category_id", cat.id);
           }
           if (paidByName) {

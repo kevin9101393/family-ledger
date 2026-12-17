@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   Category,
+  CategoryFormInput,
   Expense,
   FamilyInfo,
   InstallmentPlan,
@@ -134,6 +135,9 @@ export async function fetchWorkspaceData(
     nameEn: row.name_en,
     emoji: row.icon || "✨",
     color: row.color || "#64748b",
+    isSystem: Boolean(row.is_system),
+    ownerId: (row.owner_id as string | null) ?? undefined,
+    familyId: (row.family_id as string | null) ?? null,
   }));
 
   const ledgerIds = ledgers.map((l) => l.id);
@@ -163,7 +167,11 @@ export async function fetchWorkspaceData(
     return {
       id: String(r.id),
       ledgerId: String(r.ledger_id),
-      categoryId: (r.category_id as string | null) ?? categories[categories.length - 1]?.id ?? "other",
+      categoryId:
+        (r.category_id as string | null) ??
+        categories.find((c) => c.slug === "other")?.id ??
+        categories[categories.length - 1]?.id ??
+        "other",
       amount: Number(r.amount),
       currency: String(r.currency || "TWD"),
       exchangeRate: Number(r.exchange_rate),
@@ -188,6 +196,7 @@ export async function fetchWorkspaceData(
     const defaultLoanCatId =
       categories.find((c) => c.slug === "loan")?.id ??
       categories.find((c) => c.slug === "bills")?.id ??
+      categories.find((c) => c.slug === "other")?.id ??
       categories[categories.length - 1]?.id ??
       "other";
 
@@ -717,6 +726,82 @@ export async function updateProfilePaymentMethods(
     .from("profiles")
     .update({ payment_methods: paymentMethods })
     .eq("id", userId);
+  if (error) throw error;
+}
+
+export async function createCategoryRecord(
+  supabase: SupabaseClient,
+  userId: string,
+  familyId: string | null,
+  input: CategoryFormInput
+): Promise<Category> {
+  const trimmed = input.name.trim();
+  const slug = `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const { data, error } = await supabase
+    .from("categories")
+    .insert({
+      owner_id: userId,
+      family_id: familyId,
+      slug,
+      name_zh: trimmed,
+      name_en: trimmed,
+      icon: input.emoji.trim() || "✨",
+      color: input.color || "#64748b",
+      sort_order: 100,
+      is_system: false,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return {
+    id: data.id,
+    slug: data.slug ?? undefined,
+    nameZh: data.name_zh,
+    nameEn: data.name_en,
+    emoji: data.icon || "✨",
+    color: data.color || "#64748b",
+    isSystem: false,
+    ownerId: data.owner_id ?? undefined,
+    familyId: data.family_id ?? null,
+  };
+}
+
+export async function updateCategoryRecord(
+  supabase: SupabaseClient,
+  categoryId: string,
+  input: CategoryFormInput
+): Promise<Category> {
+  const trimmed = input.name.trim();
+  const { data, error } = await supabase
+    .from("categories")
+    .update({
+      name_zh: trimmed,
+      name_en: trimmed,
+      icon: input.emoji.trim() || "✨",
+      color: input.color || "#64748b",
+    })
+    .eq("id", categoryId)
+    .select("*")
+    .single();
+  if (error) throw error;
+  return {
+    id: data.id,
+    slug: data.slug ?? undefined,
+    nameZh: data.name_zh,
+    nameEn: data.name_en,
+    emoji: data.icon || "✨",
+    color: data.color || "#64748b",
+    isSystem: false,
+    ownerId: data.owner_id ?? undefined,
+    familyId: data.family_id ?? null,
+  };
+}
+
+export async function deleteCategoryRecord(
+  supabase: SupabaseClient,
+  categoryId: string
+) {
+  const { error } = await supabase.from("categories").delete().eq("id", categoryId);
   if (error) throw error;
 }
 

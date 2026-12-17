@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { CalendarClock, Repeat, X } from "lucide-react";
+import { CalendarClock, Plus, Repeat, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
@@ -46,6 +46,8 @@ interface AddExpenseModalProps {
   paymentMethods: PaymentMethodItem[];
   currentUserId?: string;
   editingExpense?: Expense | null;
+  selectedCategoryOverride?: string | null;
+  onQuickAddCategory?: () => void;
   onClose: () => void;
   onSave: (expense: ProposedExpense, editingId?: string) => Promise<void> | void;
 }
@@ -60,6 +62,8 @@ export function AddExpenseModal({
   paymentMethods,
   currentUserId,
   editingExpense,
+  selectedCategoryOverride,
+  onQuickAddCategory,
   onClose,
   onSave,
 }: AddExpenseModalProps) {
@@ -93,6 +97,12 @@ export function AddExpenseModal({
     String(new Date().getMonth() + 1)
   );
   const [recEndDate, setRecEndDate] = useState("");
+
+  useEffect(() => {
+    if (open && selectedCategoryOverride) {
+      setCategoryId(selectedCategoryOverride);
+    }
+  }, [open, selectedCategoryOverride]);
   const [saving, setSaving] = useState(false);
 
   const effectiveLedger =
@@ -456,7 +466,7 @@ export function AddExpenseModal({
             <span className="text-xs font-medium text-[var(--fl-text-muted)]">
               {t.expense.category}
             </span>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid max-h-52 grid-cols-4 gap-1.5 overflow-y-auto pr-0.5">
               {categories.map((cat) => (
                 <button
                   key={cat.id}
@@ -470,11 +480,21 @@ export function AddExpenseModal({
                   )}
                 >
                   <span className="text-base">{cat.emoji}</span>
-                  <span className="truncate px-1">
+                  <span className="max-w-full truncate px-1">
                     {locale === "zh-TW" ? cat.nameZh : cat.nameEn}
                   </span>
                 </button>
               ))}
+              {onQuickAddCategory && (
+                <button
+                  type="button"
+                  onClick={onQuickAddCategory}
+                  className="flex flex-col items-center justify-center gap-1 rounded-[var(--fl-radius-sm)] border border-dashed border-[var(--fl-accent)]/50 bg-[var(--fl-accent-soft)]/40 py-2 text-[11px] font-semibold text-[var(--fl-accent)] transition active:scale-95"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{t.settings.categoryAddTile}</span>
+                </button>
+              )}
             </div>
           </div>
 

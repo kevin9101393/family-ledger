@@ -61,10 +61,12 @@ import { LedgerIcon } from "@/lib/ledger-icons";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
+  createCategoryRecord,
   createExpenseRecord,
   createFamilyGroup,
   createLedgerRecord,
   createLoanRecord,
+  deleteCategoryRecord,
   deleteExpenseRecord,
   deleteFamilyGroup,
   deleteLedgerRecord,
@@ -75,6 +77,7 @@ import {
   regenerateFamilyInviteCode,
   removeFamilyMember,
   renameFamilyGroup,
+  updateCategoryRecord,
   updateExpenseRecord,
   updateLedgerRecord,
   updateLedgerSharing,
@@ -88,6 +91,7 @@ import {
 } from "@/lib/supabase/repository";
 import type {
   Category,
+  CategoryFormInput,
   Expense,
   FamilyInfo,
   Ledger,
@@ -115,6 +119,8 @@ import { LoanDetailModal } from "@/components/loans/LoanDetailModal";
 import { SwipeableLoanCard } from "@/components/loans/SwipeableLoanCard";
 import { FamilyPanel } from "@/components/settings/FamilyPanel";
 import { PaymentMethodsPanel } from "@/components/settings/PaymentMethodsPanel";
+import { CategoriesPanel } from "@/components/settings/CategoriesPanel";
+import { CategoryModal } from "@/components/categories/CategoryModal";
 import { BiometricsPanel } from "@/components/settings/BiometricsPanel";
 import { DonutChart } from "@/components/stats/DonutChart";
 import { cn } from "@/lib/utils";
@@ -139,6 +145,7 @@ const CENTRAL_LEDGER_ID = "__all__";
 const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
 const INCLUDE_LOANS_STORAGE_KEY = "fl-include-loans-central";
 const PAYMENT_METHODS_STORAGE_KEY = "fl-payment-methods";
+const CUSTOM_CATEGORIES_STORAGE_KEY = "fl-custom-categories";
 
 const PREVIEW_FAMILY: FamilyInfo = {
   id: "preview-family",
@@ -195,6 +202,9 @@ export function AppShell() {
   const [pendingDeleteLoan, setPendingDeleteLoan] = useState<Loan | null>(null);
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
+  const [quickCreatedCategoryId, setQuickCreatedCategoryId] = useState<string | null>(null);
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [pendingDeleteExpense, setPendingDeleteExpense] = useState<Expense | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -235,10 +245,19 @@ export function AppShell() {
       if (savedIncLoans === "false") {
         setIncludeLoansInCentral(false);
       }
+      if (!liveMode) {
+        const savedCustomCats = window.localStorage.getItem(CUSTOM_CATEGORIES_STORAGE_KEY);
+        if (savedCustomCats) {
+          const parsed = JSON.parse(savedCustomCats);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setCategories([...DEFAULT_CATEGORIES, ...parsed]);
+          }
+        }
+      }
     } catch {
       // ignore localStorage read errors
     }
-  }, []);
+  }, [liveMode]);
 
   const loadLiveWorkspace = useCallback(async () => {
     const supabase = createClient();
@@ -317,6 +336,11 @@ export function AppShell() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "loans" },
+        scheduleRealtimeRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "categories" },
         scheduleRealtimeRefresh
       )
       .subscribe();
@@ -632,6 +656,7 @@ export function AppShell() {
       .map(([categoryId, amount]) => ({
         category:
           categories.find((c) => c.id === categoryId) ??
+          categories.find((c) => c.slug === "other") ??
           categories[categories.length - 1] ??
           DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1],
         amount,
@@ -1399,6 +1424,119 @@ export function AppShell() {
     persistPaymentMethods(paymentMethods.filter((m) => m.id !== id));
   };
 
+  const persistPreviewCustomCategories = (nextCategories: Category[]) => {
+    try {
+      const customOnly = nextCategories.filter((c) => c.isSystem === false);
+      window.localStorage.setItem(
+        CUSTOM_CATEGORIES_STORAGE_KEY,
+        JSON.stringify(customOnly)
+      );
+    } catch {
+      // ignore storage failures
+    }
+  };
+
+  const handleSaveCategory = async (
+    input: CategoryFormInput,
+    editingId?: string
+  ) => {
+    if (liveMode && userId) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        if (editingId) {
+          const updated = await updateCategoryRecord(supabase, editingId, input);
+          setCategories((prev) =>
+            prev.map((c) => (c.id === editingId ? updated : c))
+          );
+        } else {
+          const created = await createCategoryRecord(
+            supabase,
+            userId,
+            family?.id ?? null,
+            input
+          );
+          setCategories((prev) => [...prev, created]);
+          if (addExpenseOpen) {
+            setQuickCreatedCategoryId(created.id);
+          }
+        }
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+      return;
+    }
+
+    if (editingId) {
+      const next = categories.map((c) =>
+        c.id === editingId
+          ? {
+              ...c,
+              nameZh: input.name,
+              nameEn: input.name,
+              emoji: input.emoji,
+              color: input.color,
+            }
+          : c
+      );
+      setCategories(next);
+      persistPreviewCustomCategories(next);
+    } else {
+      const created: Category = {
+        id: `custom-${Date.now()}`,
+        slug: `custom-${Date.now()}`,
+        nameZh: input.name,
+        nameEn: input.name,
+        emoji: input.emoji,
+        color: input.color,
+        isSystem: false,
+      };
+      const next = [...categories, created];
+      setCategories(next);
+      persistPreviewCustomCategories(next);
+      if (addExpenseOpen) {
+        setQuickCreatedCategoryId(created.id);
+      }
+    }
+  };
+
+  const handleDeleteCategory = async (categoryId: string) => {
+    const fallbackOtherId =
+      categories.find((c) => c.slug === "other")?.id ??
+      categories.find((c) => c.id !== categoryId)?.id ??
+      "other";
+
+    const nextCategories = categories.filter((c) => c.id !== categoryId);
+    setCategories(nextCategories);
+    setExpenses((prev) =>
+      prev.map((e) =>
+        e.categoryId === categoryId ? { ...e, categoryId: fallbackOtherId } : e
+      )
+    );
+
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await deleteCategoryRecord(supabase, categoryId);
+      } catch {
+        await loadLiveWorkspace();
+        showSyncError(
+          "刪除分類失敗，請重試。",
+          "Failed to delete category. Please try again."
+        );
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    } else {
+      persistPreviewCustomCategories(nextCategories);
+    }
+  };
+
   const handleLanguageChange = async (next: Locale) => {
     setLocale(next);
     if (liveMode && userId) {
@@ -1802,6 +1940,7 @@ export function AppShell() {
                         const item = row.expense;
                         const cat =
                           categories.find((c) => c.id === item.categoryId) ??
+                          categories.find((c) => c.slug === "other") ??
                           categories[categories.length - 1] ??
                           DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1];
                         return (
@@ -2431,6 +2570,21 @@ export function AppShell() {
               onRemove={handleRemovePaymentMethod}
             />
 
+            {/* Foldable Custom Expense Categories Panel */}
+            <CategoriesPanel
+              categories={categories}
+              hasFamily={Boolean(family)}
+              onAdd={() => {
+                setEditingCategory(null);
+                setCategoryModalOpen(true);
+              }}
+              onEdit={(cat) => {
+                setEditingCategory(cat);
+                setCategoryModalOpen(true);
+              }}
+              onDelete={handleDeleteCategory}
+            />
+
             {/* Foldable Family Group Pairing & Management Panel */}
             <FamilyPanel
               family={family}
@@ -2579,11 +2733,27 @@ export function AppShell() {
         paymentMethods={paymentMethods}
         currentUserId={userId}
         editingExpense={editingExpense}
+        selectedCategoryOverride={quickCreatedCategoryId}
+        onQuickAddCategory={() => {
+          setEditingCategory(null);
+          setCategoryModalOpen(true);
+        }}
         onClose={() => {
           setAddExpenseOpen(false);
           setEditingExpense(null);
+          setQuickCreatedCategoryId(null);
         }}
         onSave={(p, editingId) => handleSaveExpense(p, "manual", editingId)}
+      />
+
+      <CategoryModal
+        open={categoryModalOpen}
+        editingCategory={editingCategory}
+        onClose={() => {
+          setCategoryModalOpen(false);
+          setEditingCategory(null);
+        }}
+        onSave={handleSaveCategory}
       />
 
       <LoanModal
