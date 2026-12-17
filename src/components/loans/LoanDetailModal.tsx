@@ -333,22 +333,23 @@ export function LoanDetailModal({
               </div>
             </div>
 
-            <div className="max-h-64 overflow-y-auto rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)]">
+            <div className="max-h-64 overflow-auto rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)]">
               <table className="w-full border-collapse text-right text-[11px]">
-                <thead className="sticky top-0 bg-[var(--fl-surface-subtle)] text-[10px] text-[var(--fl-text-muted)]">
+                <thead className="sticky top-0 z-10 bg-[var(--fl-surface-subtle)] text-[10px] text-[var(--fl-text-muted)]">
                   <tr>
-                    <th className="px-2 py-2 text-left">{t.loan.colPeriod}</th>
-                    <th className="px-2 py-2 text-left">{t.loan.colDate}</th>
-                    <th className="px-2 py-2">{t.loan.colPrincipal}</th>
-                    <th className="px-2 py-2">{t.loan.colInterest}</th>
-                    <th className="px-2 py-2">{t.loan.colPayment}</th>
+                    <th className="whitespace-nowrap px-2 py-2 text-left">{t.loan.colPeriod}</th>
+                    <th className="whitespace-nowrap px-2 py-2 text-left">{t.loan.colDate}</th>
+                    <th className="whitespace-nowrap px-2 py-2">{t.loan.colRate}</th>
+                    <th className="whitespace-nowrap px-2 py-2">{t.loan.colPrincipal}</th>
+                    <th className="whitespace-nowrap px-2 py-2">{t.loan.colInterest}</th>
+                    <th className="whitespace-nowrap px-2 py-2">{t.loan.colPayment}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--fl-border)]/70 bg-[var(--fl-surface)]">
                   {filteredSchedule.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={5}
+                        colSpan={6}
                         className="px-3 py-5 text-center text-xs text-[var(--fl-text-subtle)]"
                       >
                         {locale === "zh-TW" ? "無符合條件的期數" : "No periods in this view"}
@@ -362,29 +363,35 @@ export function LoanDetailModal({
                           key={row.period}
                           className={cn(isNext ? "bg-[var(--fl-accent-soft)]/50 font-semibold" : "")}
                         >
-                          <td className="px-2 py-1.5 text-left font-mono text-[10px]">
+                          <td className="whitespace-nowrap px-2 py-1.5 text-left font-mono text-[10px]">
                             #{row.period}
                             {row.isGrace && (
                               <span className="ml-1 rounded bg-[var(--fl-warning-soft)] px-1 text-[9px] text-[var(--fl-warning)]">
                                 {locale === "zh-TW" ? "寬" : "G"}
                               </span>
                             )}
-                            {row.rateChanged && (
-                              <span className="ml-1 rounded bg-[var(--fl-accent-soft)] px-1 text-[9px] font-semibold text-[var(--fl-accent)]">
+                          </td>
+                          <td className="whitespace-nowrap px-2 py-1.5 text-left font-mono text-[10px] text-[var(--fl-text-muted)]">
+                            {row.date}
+                          </td>
+                          <td className="whitespace-nowrap px-2 py-1.5 font-mono text-[10px]">
+                            {row.rateChanged ? (
+                              <span className="rounded bg-[var(--fl-warning-soft)] px-1 py-0.5 font-semibold text-[var(--fl-warning)]">
+                                {row.annualRate}%
+                              </span>
+                            ) : (
+                              <span className="text-[var(--fl-text-muted)]">
                                 {row.annualRate}%
                               </span>
                             )}
                           </td>
-                          <td className="px-2 py-1.5 text-left font-mono text-[10px] text-[var(--fl-text-muted)]">
-                            {row.date}
-                          </td>
-                          <td className="px-2 py-1.5">
+                          <td className="whitespace-nowrap px-2 py-1.5">
                             {formatMoney(row.principal, loan.currency, locale)}
                           </td>
-                          <td className="px-2 py-1.5 text-[var(--fl-text-muted)]">
+                          <td className="whitespace-nowrap px-2 py-1.5 text-[var(--fl-text-muted)]">
                             {formatMoney(row.interest, loan.currency, locale)}
                           </td>
-                          <td className="px-2 py-1.5 font-semibold text-[var(--fl-text)]">
+                          <td className="whitespace-nowrap px-2 py-1.5 font-semibold text-[var(--fl-text)]">
                             {formatMoney(row.payment, loan.currency, locale)}
                           </td>
                         </tr>

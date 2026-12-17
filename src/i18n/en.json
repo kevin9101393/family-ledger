@@ -147,6 +147,7 @@
     "scheduleTitle": "Amortization Schedule",
     "colPeriod": "#",
     "colDate": "Date",
+    "colRate": "Rate",
     "colPrincipal": "Principal",
     "colInterest": "Interest",
     "colPayment": "Payment",

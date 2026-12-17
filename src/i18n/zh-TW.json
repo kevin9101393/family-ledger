@@ -147,6 +147,7 @@
     "scheduleTitle": "還款明細表",
     "colPeriod": "期數",
     "colDate": "日期",
+    "colRate": "利率",
     "colPrincipal": "本金",
     "colInterest": "利息",
     "colPayment": "月付金",
