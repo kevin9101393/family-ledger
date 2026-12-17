@@ -682,39 +682,57 @@ export function LoanModal({
             </div>
 
             {!hasInitialRateSaved ? (
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="0.001"
-                    min="0"
-                    max="100"
-                    required
-                    value={annualRate}
-                    onChange={(e) => setAnnualRate(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        handleSaveFirstRate();
-                      }
-                    }}
-                    placeholder="2.185"
-                    aria-label={t.loan.annualRate}
-                    className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] py-2 pl-3 pr-8 text-sm font-semibold outline-none focus:border-[var(--fl-accent)]"
-                  />
-                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[var(--fl-text-muted)]">
-                    %
-                  </span>
+              <div className="space-y-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-accent)]/30 bg-[var(--fl-surface)] p-2.5">
+                <p className="text-[11px] font-semibold text-[var(--fl-accent)]">
+                  {t.loan.initialRate}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[10px] font-medium text-[var(--fl-text-muted)]">
+                      {t.loan.startDate}
+                    </span>
+                    <input
+                      type="date"
+                      required
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      className="w-full rounded border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs outline-none focus:border-[var(--fl-accent)]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[10px] font-medium text-[var(--fl-text-muted)]">
+                      {t.loan.annualRate}
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="0.001"
+                      min="0"
+                      max="100"
+                      required
+                      value={annualRate}
+                      onChange={(e) => setAnnualRate(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleSaveFirstRate();
+                        }
+                      }}
+                      placeholder="2.185"
+                      className="w-full rounded border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs font-semibold outline-none focus:border-[var(--fl-accent)]"
+                    />
+                  </label>
                 </div>
-                <button
-                  type="button"
-                  disabled={!isInitialRateValid}
-                  onClick={handleSaveFirstRate}
-                  className="shrink-0 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {t.loan.saveRateEdit}
-                </button>
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    disabled={!isInitialRateValid || !startDate}
+                    onClick={handleSaveFirstRate}
+                    className="rounded bg-[var(--fl-accent)] px-3 py-1 text-[11px] font-semibold text-[var(--fl-accent-fg)] transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {t.loan.saveRateEdit}
+                  </button>
+                </div>
               </div>
             ) : (
               <>
@@ -895,21 +913,8 @@ export function LoanModal({
             </div>
           </div>
 
-          {/* Start Date + Billing Day */}
+          {/* Billing Day + Handling Fee */}
           <div className="grid grid-cols-2 gap-2.5">
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-                {t.loan.startDate}
-              </span>
-              <input
-                type="date"
-                required
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
-              />
-            </label>
-
             <label className="block space-y-1">
               <span className="text-xs font-medium text-[var(--fl-text-muted)]">
                 {t.loan.billingDay}
@@ -925,6 +930,22 @@ export function LoanModal({
                   </option>
                 ))}
               </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+                {t.loan.handlingFee}
+              </span>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                value={handlingFee}
+                onChange={(e) => setHandlingFee(e.target.value)}
+                placeholder="0"
+                className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--fl-accent)]"
+              />
             </label>
           </div>
 
@@ -1088,7 +1109,7 @@ export function LoanModal({
             </label>
           </div>
 
-          {/* Category + Handling Fee */}
+          {/* Category + Note */}
           <div className="grid grid-cols-2 gap-2.5">
             <label className="block space-y-1">
               <span className="text-xs font-medium text-[var(--fl-text-muted)]">
@@ -1109,34 +1130,17 @@ export function LoanModal({
 
             <label className="block space-y-1">
               <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-                {t.loan.handlingFee}
+                {t.expense.note}
               </span>
               <input
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="any"
-                value={handlingFee}
-                onChange={(e) => setHandlingFee(e.target.value)}
-                placeholder="0"
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder={t.expense.notePlaceholder}
                 className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-xs outline-none focus:border-[var(--fl-accent)]"
               />
             </label>
           </div>
-
-          {/* Note */}
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-[var(--fl-text-muted)]">
-              {t.expense.note}
-            </span>
-            <input
-              type="text"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder={t.expense.notePlaceholder}
-              className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2 text-xs outline-none focus:border-[var(--fl-accent)]"
-            />
-          </label>
 
           {/* Family Sync Toggle */}
           <div className="flex items-center justify-between gap-3 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/60 px-3 py-2.5">
