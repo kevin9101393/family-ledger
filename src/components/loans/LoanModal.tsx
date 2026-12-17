@@ -104,15 +104,22 @@ function SwipeableRateRow({
     lockRef.current = null;
   };
 
+  const showActions = dragging || offsetX < -1;
+
   return (
     <div className="relative overflow-hidden select-none">
       <div
-        className="absolute inset-y-0 right-0 flex items-stretch"
+        aria-hidden={!showActions}
+        className={cn(
+          "absolute inset-y-0 right-0 flex items-stretch transition-opacity duration-150",
+          showActions ? "opacity-100" : "pointer-events-none opacity-0"
+        )}
         style={{ width: actionWidth }}
       >
         <button
           type="button"
           onClick={() => {
+            setOffsetX(0);
             onOpenChange(false);
             onEdit();
           }}
@@ -125,6 +132,7 @@ function SwipeableRateRow({
           <button
             type="button"
             onClick={() => {
+              setOffsetX(0);
               onOpenChange(false);
               onRemove();
             }}
@@ -156,8 +164,8 @@ function SwipeableRateRow({
           touchAction: "pan-y",
         }}
         className={cn(
-          "relative z-10 flex items-center justify-between gap-2 px-3 py-2.5 text-xs",
-          isEditing ? "bg-[var(--fl-accent-soft)]/50" : "bg-[var(--fl-surface)]"
+          "relative z-10 flex items-center justify-between gap-2 bg-[var(--fl-surface)] px-3 py-2.5 text-xs",
+          isEditing && "shadow-[inset_3px_0_0_0_var(--fl-accent)]"
         )}
       >
         <div className="flex min-w-0 items-center">
