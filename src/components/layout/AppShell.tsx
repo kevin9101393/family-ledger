@@ -146,6 +146,144 @@ const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
 const INCLUDE_LOANS_STORAGE_KEY = "fl-include-loans-central";
 const PAYMENT_METHODS_STORAGE_KEY = "fl-payment-methods";
 const CUSTOM_CATEGORIES_STORAGE_KEY = "fl-custom-categories";
+const STATS_EXCLUDED_LEDGERS_STORAGE_KEY = "fl-stats-excluded-ledgers";
+const STATS_EXCLUDED_LOANS_STORAGE_KEY = "fl-stats-excluded-loans";
+
+function buildDisplayRows(
+  targetExpenses: Expense[],
+  targetLoans: Loan[],
+  baseCur: string,
+  selectedMonth: string
+): DisplayExpenseRow[] {
+  const todayYmd = getTodayLocalYmd();
+
+  const loanToPseudoExpense = (
+    loan: Loan,
+    date: string,
+    amt: number,
+    baseAmt: number
+  ): Expense => ({
+    id: `loan-${loan.id}`,
+    ledgerId: loan.ledgerId ?? "__loans__",
+    categoryId: loan.categoryId,
+    amount: amt,
+    currency: loan.currency,
+    exchangeRate: loan.exchangeRate,
+    baseAmount: baseAmt,
+    expenseDate: date,
+    title: loan.name,
+    note: loan.note,
+    location: "",
+    paymentMethod: loan.paymentMethod,
+    paidBy: loan.paidBy,
+    paidById: loan.paidById,
+    source: "manual",
+  });
+
+  if (selectedMonth === "all") {
+    const expRows = targetExpenses.map((e): DisplayExpenseRow => {
+      if (e.recurring && !e.installment) {
+        const summary = getRecurringSummaryToDate(e, todayYmd);
+        const latestDate =
+          summary.billed.length > 0
+            ? summary.billed[summary.billed.length - 1].date
+            : e.expenseDate;
+        return {
+          key: e.id,
+          expense: e,
+          displayDate: latestDate,
+          effectiveAmount: summary.totalAmount,
+          effectiveBaseAmount: summary.totalBaseAmount,
+          recurringSummary: summary,
+        };
+      }
+      return {
+        key: e.id,
+        expense: e,
+        displayDate: e.expenseDate,
+        effectiveAmount: e.amount,
+        effectiveBaseAmount: e.baseAmount,
+      };
+    });
+
+    const loanRows = targetLoans.map((loan): DisplayExpenseRow => {
+      const summary = summarizeLoan(loan, baseCur, todayYmd);
+      const latestDate =
+        summary.billedEntries.length > 0
+          ? summary.billedEntries[summary.billedEntries.length - 1].date
+          : loan.startDate;
+      return {
+        key: `loan-all-${loan.id}`,
+        expense: loanToPseudoExpense(loan, latestDate, summary.paidTotal, summary.basePaidTotal),
+        displayDate: latestDate,
+        effectiveAmount: summary.paidTotal,
+        effectiveBaseAmount: summary.basePaidTotal,
+        loan,
+        loanSummary: summary,
+      };
+    });
+
+    return [...expRows, ...loanRows].sort((a, b) =>
+      b.displayDate.localeCompare(a.displayDate)
+    );
+  }
+
+  const rows: DisplayExpenseRow[] = [];
+  for (const e of targetExpenses) {
+    if (e.installment) {
+      const schedule = generateInstallmentSchedule(e, baseCur);
+      for (const entry of schedule) {
+        if (entry.monthKey === selectedMonth) {
+          rows.push({
+            key: `${e.id}#inst-${entry.index}`,
+            expense: e,
+            displayDate: entry.date,
+            effectiveAmount: entry.amount,
+            effectiveBaseAmount: entry.baseAmount,
+            installmentOccurrence: entry,
+          });
+        }
+      }
+    } else if (e.recurring) {
+      const occ = getRecurringOccurrenceForMonth(e, selectedMonth);
+      if (occ) {
+        rows.push({
+          key: `${e.id}#rec-${occ.date}`,
+          expense: e,
+          displayDate: occ.date,
+          effectiveAmount: occ.amount,
+          effectiveBaseAmount: occ.baseAmount,
+          recurringOccurrence: occ,
+        });
+      }
+    } else if (e.expenseDate.startsWith(selectedMonth)) {
+      rows.push({
+        key: e.id,
+        expense: e,
+        displayDate: e.expenseDate,
+        effectiveAmount: e.amount,
+        effectiveBaseAmount: e.baseAmount,
+      });
+    }
+  }
+
+  for (const loan of targetLoans) {
+    const occ = getLoanPaymentForMonth(loan, selectedMonth, baseCur);
+    if (occ) {
+      rows.push({
+        key: `loan-${loan.id}#p-${occ.period}`,
+        expense: loanToPseudoExpense(loan, occ.date, occ.payment, occ.basePayment),
+        displayDate: occ.date,
+        effectiveAmount: occ.payment,
+        effectiveBaseAmount: occ.basePayment,
+        loan,
+        loanOccurrence: occ,
+      });
+    }
+  }
+
+  return rows.sort((a, b) => b.displayDate.localeCompare(a.displayDate));
+}
 
 const PREVIEW_FAMILY: FamilyInfo = {
   id: "preview-family",
@@ -185,6 +323,8 @@ export function AppShell() {
   const [activeLedgerId, setActiveLedgerId] = useState<string>(CENTRAL_LEDGER_ID);
   const [excludedLedgerIds, setExcludedLedgerIds] = useState<string[]>([]);
   const [includeLoansInCentral, setIncludeLoansInCentral] = useState<boolean>(true);
+  const [statsExcludedLedgerIds, setStatsExcludedLedgerIds] = useState<string[]>([]);
+  const [statsExcludedLoanIds, setStatsExcludedLoanIds] = useState<string[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>(liveMode ? [] : INITIAL_EXPENSES);
   const [loans, setLoans] = useState<Loan[]>([]);
@@ -244,6 +384,28 @@ export function AppShell() {
       const savedIncLoans = window.localStorage.getItem(INCLUDE_LOANS_STORAGE_KEY);
       if (savedIncLoans === "false") {
         setIncludeLoansInCentral(false);
+      }
+      const savedStatsExLedgers = window.localStorage.getItem(
+        STATS_EXCLUDED_LEDGERS_STORAGE_KEY
+      );
+      if (savedStatsExLedgers) {
+        const parsed = JSON.parse(savedStatsExLedgers);
+        if (Array.isArray(parsed)) {
+          setStatsExcludedLedgerIds(
+            parsed.filter((v): v is string => typeof v === "string")
+          );
+        }
+      }
+      const savedStatsExLoans = window.localStorage.getItem(
+        STATS_EXCLUDED_LOANS_STORAGE_KEY
+      );
+      if (savedStatsExLoans) {
+        const parsed = JSON.parse(savedStatsExLoans);
+        if (Array.isArray(parsed)) {
+          setStatsExcludedLoanIds(
+            parsed.filter((v): v is string => typeof v === "string")
+          );
+        }
       }
       if (!liveMode) {
         const savedCustomCats = window.localStorage.getItem(CUSTOM_CATEGORIES_STORAGE_KEY);
@@ -486,147 +648,29 @@ export function AppShell() {
 
   const earliestExpenseYear = useMemo(() => {
     let minY = new Date().getFullYear() - 5;
-    for (const e of ledgerExpensesAll) {
+    for (const e of expenses) {
       const y = Number(e.expenseDate.slice(0, 4));
       if (Number.isFinite(y) && y > 1990 && y < minY) {
         minY = y;
       }
     }
-    for (const loan of ledgerLoansAll) {
+    for (const loan of loans) {
       const y = Number(loan.startDate.slice(0, 4));
       if (Number.isFinite(y) && y > 1990 && y < minY) {
         minY = y;
       }
     }
     return minY;
-  }, [ledgerExpensesAll, ledgerLoansAll]);
+  }, [expenses, loans]);
 
   const activeDisplayRows: DisplayExpenseRow[] = useMemo(() => {
     if (!activeLedger) return [];
-    const todayYmd = getTodayLocalYmd();
-    const baseCur = activeLedger.baseCurrency;
-
-    const loanToPseudoExpense = (loan: Loan, date: string, amt: number, baseAmt: number): Expense => ({
-      id: `loan-${loan.id}`,
-      ledgerId: loan.ledgerId ?? "__loans__",
-      categoryId: loan.categoryId,
-      amount: amt,
-      currency: loan.currency,
-      exchangeRate: loan.exchangeRate,
-      baseAmount: baseAmt,
-      expenseDate: date,
-      title: loan.name,
-      note: loan.note,
-      location: "",
-      paymentMethod: loan.paymentMethod,
-      paidBy: loan.paidBy,
-      paidById: loan.paidById,
-      source: "manual",
-    });
-
-    if (selectedMonth === "all") {
-      const expRows = ledgerExpensesAll.map((e): DisplayExpenseRow => {
-        if (e.recurring && !e.installment) {
-          const summary = getRecurringSummaryToDate(e, todayYmd);
-          const latestDate =
-            summary.billed.length > 0
-              ? summary.billed[summary.billed.length - 1].date
-              : e.expenseDate;
-          return {
-            key: e.id,
-            expense: e,
-            displayDate: latestDate,
-            effectiveAmount: summary.totalAmount,
-            effectiveBaseAmount: summary.totalBaseAmount,
-            recurringSummary: summary,
-          };
-        }
-        return {
-          key: e.id,
-          expense: e,
-          displayDate: e.expenseDate,
-          effectiveAmount: e.amount,
-          effectiveBaseAmount: e.baseAmount,
-        };
-      });
-
-      const loanRows = ledgerLoansAll.map((loan): DisplayExpenseRow => {
-        const summary = summarizeLoan(loan, baseCur, todayYmd);
-        const latestDate =
-          summary.billedEntries.length > 0
-            ? summary.billedEntries[summary.billedEntries.length - 1].date
-            : loan.startDate;
-        return {
-          key: `loan-all-${loan.id}`,
-          expense: loanToPseudoExpense(loan, latestDate, summary.paidTotal, summary.basePaidTotal),
-          displayDate: latestDate,
-          effectiveAmount: summary.paidTotal,
-          effectiveBaseAmount: summary.basePaidTotal,
-          loan,
-          loanSummary: summary,
-        };
-      });
-
-      return [...expRows, ...loanRows].sort((a, b) =>
-        b.displayDate.localeCompare(a.displayDate)
-      );
-    }
-
-    const rows: DisplayExpenseRow[] = [];
-    for (const e of ledgerExpensesAll) {
-      if (e.installment) {
-        const schedule = generateInstallmentSchedule(e, baseCur);
-        for (const entry of schedule) {
-          if (entry.monthKey === selectedMonth) {
-            rows.push({
-              key: `${e.id}#inst-${entry.index}`,
-              expense: e,
-              displayDate: entry.date,
-              effectiveAmount: entry.amount,
-              effectiveBaseAmount: entry.baseAmount,
-              installmentOccurrence: entry,
-            });
-          }
-        }
-      } else if (e.recurring) {
-        const occ = getRecurringOccurrenceForMonth(e, selectedMonth);
-        if (occ) {
-          rows.push({
-            key: `${e.id}#rec-${occ.date}`,
-            expense: e,
-            displayDate: occ.date,
-            effectiveAmount: occ.amount,
-            effectiveBaseAmount: occ.baseAmount,
-            recurringOccurrence: occ,
-          });
-        }
-      } else if (e.expenseDate.startsWith(selectedMonth)) {
-        rows.push({
-          key: e.id,
-          expense: e,
-          displayDate: e.expenseDate,
-          effectiveAmount: e.amount,
-          effectiveBaseAmount: e.baseAmount,
-        });
-      }
-    }
-
-    for (const loan of ledgerLoansAll) {
-      const occ = getLoanPaymentForMonth(loan, selectedMonth, baseCur);
-      if (occ) {
-        rows.push({
-          key: `loan-${loan.id}#p-${occ.period}`,
-          expense: loanToPseudoExpense(loan, occ.date, occ.payment, occ.basePayment),
-          displayDate: occ.date,
-          effectiveAmount: occ.payment,
-          effectiveBaseAmount: occ.basePayment,
-          loan,
-          loanOccurrence: occ,
-        });
-      }
-    }
-
-    return rows.sort((a, b) => b.displayDate.localeCompare(a.displayDate));
+    return buildDisplayRows(
+      ledgerExpensesAll,
+      ledgerLoansAll,
+      activeLedger.baseCurrency,
+      selectedMonth
+    );
   }, [ledgerExpensesAll, ledgerLoansAll, activeLedger, selectedMonth]);
 
   const totalBaseAmount = useMemo(
@@ -644,9 +688,114 @@ export function AppShell() {
     return Array.from(map.entries());
   }, [activeDisplayRows]);
 
+  // Independent multi-select filter state & computed stats for the Stats tab
+  const persistStatsFilters = useCallback(
+    (nextExLedgers: string[], nextExLoans: string[]) => {
+      setStatsExcludedLedgerIds(nextExLedgers);
+      setStatsExcludedLoanIds(nextExLoans);
+      try {
+        window.localStorage.setItem(
+          STATS_EXCLUDED_LEDGERS_STORAGE_KEY,
+          JSON.stringify(nextExLedgers)
+        );
+        window.localStorage.setItem(
+          STATS_EXCLUDED_LOANS_STORAGE_KEY,
+          JSON.stringify(nextExLoans)
+        );
+      } catch {
+        // ignore storage errors
+      }
+    },
+    []
+  );
+
+  const statsIncludedLedgers = useMemo(
+    () => ledgers.filter((l) => !statsExcludedLedgerIds.includes(l.id)),
+    [ledgers, statsExcludedLedgerIds]
+  );
+
+  const statsIncludedLoans = useMemo(
+    () => loans.filter((loan) => !statsExcludedLoanIds.includes(loan.id)),
+    [loans, statsExcludedLoanIds]
+  );
+
+  const statsTotalSourceCount = ledgers.length + loans.length;
+  const statsSelectedSourceCount =
+    statsIncludedLedgers.length + statsIncludedLoans.length;
+
+  const statsBaseCurrency = useMemo(() => {
+    if (statsIncludedLedgers.length === 1 && statsIncludedLoans.length === 0) {
+      return statsIncludedLedgers[0].baseCurrency;
+    }
+    return "TWD";
+  }, [statsIncludedLedgers, statsIncludedLoans]);
+
+  const statsExpensesAll = useMemo(() => {
+    const idSet = new Set(statsIncludedLedgers.map((l) => l.id));
+    if (idSet.size === 0) return [];
+    return expenses.filter((e) => idSet.has(e.ledgerId));
+  }, [expenses, statsIncludedLedgers]);
+
+  const statsDisplayRows: DisplayExpenseRow[] = useMemo(
+    () =>
+      buildDisplayRows(
+        statsExpensesAll,
+        statsIncludedLoans,
+        statsBaseCurrency,
+        selectedMonth
+      ),
+    [statsExpensesAll, statsIncludedLoans, statsBaseCurrency, selectedMonth]
+  );
+
+  const statsTotalBaseAmount = useMemo(
+    () => statsDisplayRows.reduce((sum, row) => sum + row.effectiveBaseAmount, 0),
+    [statsDisplayRows]
+  );
+
+  const handleToggleStatsLedger = (ledgerId: string) => {
+    const nextExLedgers = statsExcludedLedgerIds.includes(ledgerId)
+      ? statsExcludedLedgerIds.filter((id) => id !== ledgerId)
+      : [...statsExcludedLedgerIds, ledgerId];
+    persistStatsFilters(nextExLedgers, statsExcludedLoanIds);
+  };
+
+  const handleToggleStatsLoan = (loanId: string) => {
+    const nextExLoans = statsExcludedLoanIds.includes(loanId)
+      ? statsExcludedLoanIds.filter((id) => id !== loanId)
+      : [...statsExcludedLoanIds, loanId];
+    persistStatsFilters(statsExcludedLedgerIds, nextExLoans);
+  };
+
+  const handleSelectAllStats = () => {
+    persistStatsFilters([], []);
+  };
+
+  const handleClearAllStats = () => {
+    persistStatsFilters(
+      ledgers.map((l) => l.id),
+      loans.map((loan) => loan.id)
+    );
+  };
+
+  const handleSelectOnlyStatsLedger = (ledgerId: string) => {
+    persistStatsFilters(
+      ledgers.filter((l) => l.id !== ledgerId).map((l) => l.id),
+      loans.map((loan) => loan.id)
+    );
+    setStatsSwitcherOpen(false);
+  };
+
+  const handleSelectOnlyStatsLoan = (loanId: string) => {
+    persistStatsFilters(
+      ledgers.map((l) => l.id),
+      loans.filter((loan) => loan.id !== loanId).map((loan) => loan.id)
+    );
+    setStatsSwitcherOpen(false);
+  };
+
   const statsByCategory = useMemo(() => {
     const totals = new Map<string, number>();
-    for (const row of activeDisplayRows) {
+    for (const row of statsDisplayRows) {
       totals.set(
         row.expense.categoryId,
         (totals.get(row.expense.categoryId) ?? 0) + row.effectiveBaseAmount
@@ -660,14 +809,17 @@ export function AppShell() {
           categories[categories.length - 1] ??
           DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1],
         amount,
-        pct: totalBaseAmount > 0 ? Math.round((amount / totalBaseAmount) * 100) : 0,
+        pct:
+          statsTotalBaseAmount > 0
+            ? Math.round((amount / statsTotalBaseAmount) * 100)
+            : 0,
       }))
       .sort((a, b) => b.amount - a.amount);
-  }, [activeDisplayRows, categories, totalBaseAmount]);
+  }, [statsDisplayRows, categories, statsTotalBaseAmount]);
 
   const statsByPayer = useMemo(() => {
     const totals = new Map<string, { amount: number; paidById?: string }>();
-    for (const row of activeDisplayRows) {
+    for (const row of statsDisplayRows) {
       const existing = totals.get(row.expense.paidBy);
       totals.set(row.expense.paidBy, {
         amount: (existing?.amount ?? 0) + row.effectiveBaseAmount,
@@ -678,9 +830,12 @@ export function AppShell() {
       payer,
       paidById: info.paidById,
       amount: info.amount,
-      pct: totalBaseAmount > 0 ? Math.round((info.amount / totalBaseAmount) * 100) : 0,
+      pct:
+        statsTotalBaseAmount > 0
+          ? Math.round((info.amount / statsTotalBaseAmount) * 100)
+          : 0,
     }));
-  }, [activeDisplayRows, totalBaseAmount]);
+  }, [statsDisplayRows, statsTotalBaseAmount]);
 
   const handleToggleLedgerSync = (ledger: Ledger) => {
     if (!family) {
@@ -2232,106 +2387,250 @@ export function AppShell() {
                 </div>
               </div>
 
-              {/* Inline Ledger Selector directly under Spending Stats title */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setStatsSwitcherOpen((o) => !o)}
-                  className="flex w-full items-center justify-between gap-2 rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-3.5 py-2.5 text-left transition hover:border-[var(--fl-accent)]/40 active:scale-[0.99]"
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <span
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
-                      style={
-                        isCentral
-                          ? { background: "linear-gradient(135deg, #0f172a, #2563eb)" }
-                          : { backgroundColor: activeLedger.accentColor }
-                      }
-                    >
-                      {isCentral ? (
-                        <Layers className="h-3.5 w-3.5" />
-                      ) : (
-                        <LedgerIcon name={activeLedger.icon} className="h-3.5 w-3.5" />
-                      )}
-                    </span>
-                    <span className="truncate text-sm font-semibold text-[var(--fl-text)]">
-                      {ledgerName(activeLedger)}
-                    </span>
-                  </span>
+              {/* Independent Multi-Select Ledger & Loan Filter directly under Spending Stats title */}
+              {(() => {
+                const singleLedger =
+                  statsIncludedLedgers.length === 1 && statsIncludedLoans.length === 0
+                    ? statsIncludedLedgers[0]
+                    : null;
+                const singleLoan =
+                  statsIncludedLedgers.length === 0 && statsIncludedLoans.length === 1
+                    ? statsIncludedLoans[0]
+                    : null;
+                const allSelected =
+                  statsTotalSourceCount > 0 &&
+                  statsSelectedSourceCount === statsTotalSourceCount;
 
-                  <span className="flex shrink-0 items-center gap-1.5">
-                    {isCentral && (
-                      <Badge variant="accent">
-                        {includedLedgerIds.length}/{ledgers.length}
-                      </Badge>
-                    )}
-                    <ChevronDown
-                      className={cn(
-                        "h-4 w-4 text-[var(--fl-text-muted)] transition-transform",
-                        statsSwitcherOpen ? "rotate-180" : ""
-                      )}
-                    />
-                  </span>
-                </button>
+                const primaryLabel =
+                  statsSelectedSourceCount === 0
+                    ? t.stats.noneSelected
+                    : allSelected
+                      ? loans.length > 0
+                        ? t.stats.allSources
+                        : t.stats.allLedgersOnly
+                      : singleLedger
+                        ? ledgerName(singleLedger)
+                        : singleLoan
+                          ? singleLoan.name
+                          : locale === "zh-TW"
+                            ? `已選 ${statsSelectedSourceCount} / ${statsTotalSourceCount} 項`
+                            : `${statsSelectedSourceCount} of ${statsTotalSourceCount} ${t.stats.selectedCount}`;
 
-                {statsSwitcherOpen && (
-                  <div className="mt-2 space-y-1 rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-2 shadow-[var(--fl-shadow-float)]">
+                const selectedPreviewNames =
+                  !allSelected && !singleLedger && !singleLoan && statsSelectedSourceCount > 1
+                    ? [
+                        ...statsIncludedLedgers.map((l) => ledgerName(l)),
+                        ...statsIncludedLoans.map((loan) => loan.name),
+                      ].join(locale === "zh-TW" ? "、" : ", ")
+                    : null;
+
+                return (
+                  <div className="relative">
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveLedgerId(CENTRAL_LEDGER_ID);
-                        setStatsSwitcherOpen(false);
-                      }}
-                      className={cn(
-                        "flex w-full items-center justify-between rounded-[var(--fl-radius-sm)] px-2.5 py-2 text-left text-sm transition",
-                        isCentral
-                          ? "bg-[var(--fl-accent-soft)] font-semibold text-[var(--fl-accent)]"
-                          : "hover:bg-[var(--fl-surface-subtle)]"
-                      )}
+                      onClick={() => setStatsSwitcherOpen((o) => !o)}
+                      className="flex w-full items-center justify-between gap-2 rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-3.5 py-2.5 text-left transition hover:border-[var(--fl-accent)]/40 active:scale-[0.99]"
                     >
-                      <span className="flex items-center gap-2">
-                        <Layers className="h-4 w-4" />
-                        <span>{t.ledger.centralName}</span>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
+                          style={
+                            singleLedger
+                              ? { backgroundColor: singleLedger.accentColor }
+                              : singleLoan
+                                ? { backgroundColor: "#4f46e5" }
+                                : { background: "linear-gradient(135deg, #0f172a, #2563eb)" }
+                          }
+                        >
+                          {singleLedger ? (
+                            <LedgerIcon name={singleLedger.icon} className="h-3.5 w-3.5" />
+                          ) : singleLoan ? (
+                            <Landmark className="h-3.5 w-3.5" />
+                          ) : (
+                            <Layers className="h-3.5 w-3.5" />
+                          )}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold text-[var(--fl-text)]">
+                            {primaryLabel}
+                          </span>
+                          {selectedPreviewNames && (
+                            <span className="block truncate text-[11px] text-[var(--fl-text-muted)]">
+                              {selectedPreviewNames}
+                            </span>
+                          )}
+                        </span>
                       </span>
-                      <span className="text-xs text-[var(--fl-text-muted)]">
-                        {includedLedgerIds.length}/{ledgers.length}
+
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        <Badge variant={statsSelectedSourceCount > 0 ? "accent" : "muted"}>
+                          {statsSelectedSourceCount}/{statsTotalSourceCount}
+                        </Badge>
+                        <ChevronDown
+                          className={cn(
+                            "h-4 w-4 text-[var(--fl-text-muted)] transition-transform",
+                            statsSwitcherOpen ? "rotate-180" : ""
+                          )}
+                        />
                       </span>
                     </button>
 
-                    <div className="my-1 border-t border-[var(--fl-border)]" />
+                    {statsSwitcherOpen && (
+                      <div className="mt-2 space-y-2 rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-2.5 shadow-[var(--fl-shadow-float)]">
+                        {/* Top Header: Prompt + Select All / Clear */}
+                        <div className="flex items-center justify-between border-b border-[var(--fl-border)] px-1 pb-2">
+                          <span className="text-[11px] font-medium text-[var(--fl-text-subtle)]">
+                            {t.stats.filterPrompt}
+                          </span>
+                          <div className="flex items-center gap-2.5 text-xs font-semibold">
+                            <button
+                              type="button"
+                              onClick={handleSelectAllStats}
+                              className="text-[var(--fl-accent)] hover:underline"
+                            >
+                              {t.stats.selectAll}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleClearAllStats}
+                              className="text-[var(--fl-text-muted)] hover:text-[var(--fl-text)]"
+                            >
+                              {t.stats.clearAll}
+                            </button>
+                          </div>
+                        </div>
 
-                    {ledgers.map((l) => {
-                      const selected = !isCentral && l.id === activeLedger.id;
-                      return (
-                        <button
-                          key={l.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveLedgerId(l.id);
-                            setStatsSwitcherOpen(false);
-                          }}
-                          className={cn(
-                            "flex w-full items-center justify-between rounded-[var(--fl-radius-sm)] px-2.5 py-2 text-left text-sm transition",
-                            selected
-                              ? "bg-[var(--fl-accent-soft)] font-semibold text-[var(--fl-accent)]"
-                              : "hover:bg-[var(--fl-surface-subtle)]"
-                          )}
-                        >
-                          <span className="flex items-center gap-2">
-                            <LedgerIcon name={l.icon} className="h-4 w-4" />
-                            <span>{ledgerName(l)}</span>
-                          </span>
-                          <span className="text-xs text-[var(--fl-text-muted)]">
-                            {l.defaultEntryCurrency} · {l.isShared ? "👥" : "🔒"}
-                          </span>
-                        </button>
-                      );
-                    })}
+                        {/* Ledgers Group */}
+                        <div className="space-y-0.5">
+                          <p className="px-1.5 pb-0.5 text-[10px] font-semibold tracking-wide text-[var(--fl-text-subtle)] uppercase">
+                            {t.stats.ledgersGroup}
+                          </p>
+                          {ledgers.map((l) => {
+                            const checked = !statsExcludedLedgerIds.includes(l.id);
+                            return (
+                              <div
+                                key={l.id}
+                                onClick={() => handleToggleStatsLedger(l.id)}
+                                className="flex cursor-pointer items-center justify-between gap-2 rounded-[var(--fl-radius-sm)] px-2 py-2 transition hover:bg-[var(--fl-surface-subtle)]"
+                              >
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <span
+                                    className={cn(
+                                      "flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-[5px] border transition",
+                                      checked
+                                        ? "border-[var(--fl-accent)] bg-[var(--fl-accent)] text-[var(--fl-accent-fg)]"
+                                        : "border-[var(--fl-border)] bg-[var(--fl-bg)]"
+                                    )}
+                                  >
+                                    {checked && <Check className="h-3 w-3" strokeWidth={3} />}
+                                  </span>
+                                  <span
+                                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white"
+                                    style={{ backgroundColor: l.accentColor }}
+                                  >
+                                    <LedgerIcon name={l.icon} className="h-3 w-3" />
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      "truncate text-sm",
+                                      checked
+                                        ? "font-medium text-[var(--fl-text)]"
+                                        : "text-[var(--fl-text-muted)]"
+                                    )}
+                                  >
+                                    {ledgerName(l)}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectOnlyStatsLedger(l.id);
+                                  }}
+                                  className="shrink-0 rounded-full border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--fl-text-muted)] transition hover:border-[var(--fl-accent)] hover:text-[var(--fl-accent)]"
+                                >
+                                  {t.stats.onlyThis}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Individual Loans Group */}
+                        {loans.length > 0 && (
+                          <div className="space-y-0.5 border-t border-[var(--fl-border)] pt-2">
+                            <p className="px-1.5 pb-0.5 text-[10px] font-semibold tracking-wide text-[var(--fl-text-subtle)] uppercase">
+                              {t.stats.loansGroup}
+                            </p>
+                            {loans.map((loan) => {
+                              const checked = !statsExcludedLoanIds.includes(loan.id);
+                              return (
+                                <div
+                                  key={loan.id}
+                                  onClick={() => handleToggleStatsLoan(loan.id)}
+                                  className="flex cursor-pointer items-center justify-between gap-2 rounded-[var(--fl-radius-sm)] px-2 py-2 transition hover:bg-[var(--fl-surface-subtle)]"
+                                >
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <span
+                                      className={cn(
+                                        "flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-[5px] border transition",
+                                        checked
+                                          ? "border-[var(--fl-accent)] bg-[var(--fl-accent)] text-[var(--fl-accent-fg)]"
+                                          : "border-[var(--fl-border)] bg-[var(--fl-bg)]"
+                                      )}
+                                    >
+                                      {checked && <Check className="h-3 w-3" strokeWidth={3} />}
+                                    </span>
+                                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-500">
+                                      <Landmark className="h-3 w-3" />
+                                    </span>
+                                    <span
+                                      className={cn(
+                                        "truncate text-sm",
+                                        checked
+                                          ? "font-medium text-[var(--fl-text)]"
+                                          : "text-[var(--fl-text-muted)]"
+                                      )}
+                                    >
+                                      {loan.name}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleSelectOnlyStatsLoan(loan.id);
+                                    }}
+                                    className="shrink-0 rounded-full border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--fl-text-muted)] transition hover:border-[var(--fl-accent)] hover:text-[var(--fl-accent)]"
+                                  >
+                                    {t.stats.onlyThis}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
             </div>
-            {statsByCategory.length === 0 ? (
+
+            {statsSelectedSourceCount === 0 ? (
+              <Card className="space-y-3 p-8 text-center">
+                <p className="text-sm text-[var(--fl-text-muted)]">
+                  {t.stats.noSourceHint}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleSelectAllStats}
+                  className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-full)] bg-[var(--fl-accent)] px-4 py-1.5 text-xs font-semibold text-[var(--fl-accent-fg)] active:scale-95"
+                >
+                  {t.stats.selectAll}
+                </button>
+              </Card>
+            ) : statsByCategory.length === 0 ? (
               <Card className="p-8 text-center text-sm text-[var(--fl-text-muted)]">
                 {t.stats.empty}
               </Card>
@@ -2350,7 +2649,7 @@ export function AppShell() {
                         ? t.ledger.totalSpending
                         : selectedMonth
                     }
-                    centerValue={formatMoney(totalBaseAmount, activeLedger.baseCurrency, locale)}
+                    centerValue={formatMoney(statsTotalBaseAmount, statsBaseCurrency, locale)}
                   />
                   <h2 className="text-sm font-semibold">{t.stats.byCategory}</h2>
                   {statsByCategory.map(({ category, amount, pct }) => (
@@ -2361,7 +2660,7 @@ export function AppShell() {
                           {locale === "zh-TW" ? category.nameZh : category.nameEn}
                         </span>
                         <span className="text-[var(--fl-text-muted)]">
-                          {formatMoney(amount, activeLedger.baseCurrency, locale)} ({pct}%)
+                          {formatMoney(amount, statsBaseCurrency, locale)} ({pct}%)
                         </span>
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
@@ -2387,7 +2686,7 @@ export function AppShell() {
                         <span>{payer}</span>
                       </span>
                       <span className="text-[var(--fl-text-muted)]">
-                        {formatMoney(amount, activeLedger.baseCurrency, locale)} ({pct}%)
+                        {formatMoney(amount, statsBaseCurrency, locale)} ({pct}%)
                       </span>
                     </div>
                   ))}

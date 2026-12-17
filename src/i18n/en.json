@@ -187,7 +187,18 @@
     "title": "Spending Stats",
     "byCategory": "By Category",
     "byPayer": "By Payer",
-    "empty": "No expenses to summarize yet."
+    "empty": "No expenses to summarize yet.",
+    "filterPrompt": "Select sources to include",
+    "allSources": "All Ledgers & Loans",
+    "allLedgersOnly": "All Ledgers",
+    "noneSelected": "No sources selected",
+    "selectedCount": "selected",
+    "selectAll": "Select All",
+    "clearAll": "Clear",
+    "onlyThis": "Only",
+    "ledgersGroup": "Ledgers",
+    "loansGroup": "Loans",
+    "noSourceHint": "Select at least one ledger or loan above to view stats."
   },
   "settings": {
     "title": "Settings",

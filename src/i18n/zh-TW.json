@@ -187,7 +187,18 @@
     "title": "消費統計",
     "byCategory": "分類佔比",
     "byPayer": "付款人分佈",
-    "empty": "尚無消費資料可統計。"
+    "empty": "尚無消費資料可統計。",
+    "filterPrompt": "勾選要納入統計的項目",
+    "allSources": "全部帳本與貸款",
+    "allLedgersOnly": "全部帳本",
+    "noneSelected": "未選取任何項目",
+    "selectedCount": "項已選",
+    "selectAll": "全選",
+    "clearAll": "清除",
+    "onlyThis": "僅看",
+    "ledgersGroup": "帳本",
+    "loansGroup": "貸款",
+    "noSourceHint": "請在上方至少勾選一本帳本或一筆貸款以檢視統計。"
   },
   "settings": {
     "title": "設定",
