@@ -175,7 +175,9 @@ export function SwipeableLoanCard({
                 {loan.name}
               </p>
               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--fl-text-muted)]">
-                <span>{loan.annualRate}%</span>
+                <span className={summary.currentAnnualRate !== loan.annualRate ? "font-semibold text-[var(--fl-warning)]" : ""}>
+                  {summary.currentAnnualRate}%
+                </span>
                 <span>·</span>
                 <span>
                   {loan.repaymentMethod === "equal_payment"

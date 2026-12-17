@@ -6,7 +6,7 @@ import { Landmark, Lock, Users, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { parseYmd } from "@/lib/installments";
-import { compareLoanMethods, summarizeLoan } from "@/lib/loans";
+import { compareLoanMethods, normalizeLoanRateChanges, summarizeLoan } from "@/lib/loans";
 import { getTodayLocalYmd } from "@/lib/recurring";
 import {
   DEFAULT_PAYMENT_METHOD,
@@ -17,6 +17,7 @@ import type {
   Category,
   Loan,
   LoanFormInput,
+  LoanRateChange,
   LoanRepaymentMethod,
   MemberProfile,
   PaymentMethodItem,
@@ -69,6 +70,7 @@ export function LoanModal({
   const [currency, setCurrency] = useState<CurrencyCode>("TWD");
   const [exchangeRate, setExchangeRate] = useState("1");
   const [annualRate, setAnnualRate] = useState("2.185");
+  const [rateChanges, setRateChanges] = useState<LoanRateChange[]>([]);
   const [termValue, setTermValue] = useState("20");
   const [termUnit, setTermUnit] = useState<"years" | "months">("years");
   const [graceValue, setGraceValue] = useState("0");
@@ -112,6 +114,7 @@ export function LoanModal({
       setCurrency(editingLoan.currency);
       setExchangeRate(String(editingLoan.exchangeRate));
       setAnnualRate(String(editingLoan.annualRate));
+      setRateChanges(normalizeLoanRateChanges(editingLoan.rateChanges));
       if (editingLoan.termMonths % 12 === 0 && editingLoan.termMonths >= 12) {
         setTermUnit("years");
         setTermValue(String(editingLoan.termMonths / 12));
@@ -146,6 +149,7 @@ export function LoanModal({
       setCurrency(baseCurrency);
       setExchangeRate("1");
       setAnnualRate("2.185");
+      setRateChanges([]);
       setTermUnit("years");
       setTermValue("20");
       setGraceUnit("years");
@@ -182,6 +186,7 @@ export function LoanModal({
         currency,
         exchangeRate: numericRate,
         annualRate: numericAnnualRate,
+        rateChanges,
         termMonths,
         graceMonths,
         repaymentMethod,
@@ -196,6 +201,7 @@ export function LoanModal({
     currency,
     numericRate,
     numericAnnualRate,
+    rateChanges,
     termMonths,
     graceMonths,
     repaymentMethod,
@@ -213,6 +219,7 @@ export function LoanModal({
         currency,
         exchangeRate: numericRate,
         annualRate: numericAnnualRate,
+        rateChanges,
         termMonths,
         graceMonths,
         repaymentMethod,
@@ -226,6 +233,7 @@ export function LoanModal({
     currency,
     numericRate,
     numericAnnualRate,
+    rateChanges,
     termMonths,
     graceMonths,
     repaymentMethod,
@@ -265,6 +273,7 @@ export function LoanModal({
           currency,
           exchangeRate: numericRate,
           annualRate: numericAnnualRate,
+          rateChanges,
           termMonths,
           graceMonths,
           repaymentMethod,

@@ -11,7 +11,7 @@ import {
   generateRecurringOccurrences,
   normalizeRecurringPlan,
 } from "@/lib/recurring";
-import { generateLoanSchedule } from "@/lib/loans";
+import { generateLoanSchedule, normalizeLoanRateChanges } from "@/lib/loans";
 import type {
   Category,
   Ledger,
@@ -767,29 +767,44 @@ Rules:
       // Also include standalone Loan payments in All Ledgers view (cash-flow accurate) when enabled
       const includeLoans = isCentral && body.includeLoansInCentral !== false && !ledgerNameFilter;
       if (includeLoans && !locationFilter) {
-        let loanQuery = supabase
-          .from("loans")
-          .select(
-            "category_id, paid_by, principal, currency, exchange_rate, annual_rate, term_months, grace_months, repayment_method, start_date, billing_day, payment_method"
-          );
+        const buildLoanQuery = (includeRateChanges: boolean) => {
+          let q = supabase
+            .from("loans")
+            .select(
+              includeRateChanges
+                ? "category_id, paid_by, principal, currency, exchange_rate, annual_rate, rate_changes, term_months, grace_months, repayment_method, start_date, billing_day, payment_method"
+                : "category_id, paid_by, principal, currency, exchange_rate, annual_rate, term_months, grace_months, repayment_method, start_date, billing_day, payment_method"
+            );
 
-        if (categorySlug) {
-          const cat = categories.find((c) => c.slug === categorySlug || c.id === categorySlug);
-          if (cat) loanQuery = loanQuery.eq("category_id", cat.id);
-        }
-        if (paidByName) {
-          const directPayer = payers.find(
-            (p) => p.displayName.toLowerCase() === paidByName.toLowerCase()
-          );
-          if (directPayer) loanQuery = loanQuery.eq("paid_by", directPayer.id);
-        }
-        if (paymentFilter) {
-          const matchedPm = matchPaymentMethod(paymentFilter, paymentMethods);
-          loanQuery = loanQuery.ilike("payment_method", `%${matchedPm}%`);
+          if (categorySlug) {
+            const cat = categories.find((c) => c.slug === categorySlug || c.id === categorySlug);
+            if (cat) q = q.eq("category_id", cat.id);
+          }
+          if (paidByName) {
+            const directPayer = payers.find(
+              (p) => p.displayName.toLowerCase() === paidByName.toLowerCase()
+            );
+            if (directPayer) q = q.eq("paid_by", directPayer.id);
+          }
+          if (paymentFilter) {
+            const matchedPm = matchPaymentMethod(paymentFilter, paymentMethods);
+            q = q.ilike("payment_method", `%${matchedPm}%`);
+          }
+          return q;
+        };
+
+        let loanRows: Record<string, unknown>[] = [];
+        const firstLoanRes = await buildLoanQuery(true);
+        if (firstLoanRes.error && firstLoanRes.error.message?.includes("rate_changes")) {
+          const fallbackLoanRes = await buildLoanQuery(false);
+          if (!fallbackLoanRes.error && Array.isArray(fallbackLoanRes.data)) {
+            loanRows = fallbackLoanRes.data as unknown as Record<string, unknown>[];
+          }
+        } else if (!firstLoanRes.error && Array.isArray(firstLoanRes.data)) {
+          loanRows = firstLoanRes.data as unknown as Record<string, unknown>[];
         }
 
-        const { data: loanRows, error: loanErr } = await loanQuery;
-        if (!loanErr && Array.isArray(loanRows)) {
+        if (loanRows.length > 0) {
           const upperBound = dateTo || today;
           for (const lr of loanRows) {
             const schedule = generateLoanSchedule(
@@ -798,6 +813,7 @@ Rules:
                 currency: (lr.currency as CurrencyCode) || activeLedger.baseCurrency,
                 exchangeRate: Number(lr.exchange_rate || 1),
                 annualRate: Number(lr.annual_rate || 0),
+                rateChanges: normalizeLoanRateChanges(lr.rate_changes),
                 termMonths: Number(lr.term_months || 12),
                 graceMonths: Number(lr.grace_months || 0),
                 repaymentMethod:

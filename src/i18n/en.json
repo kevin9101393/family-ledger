@@ -157,7 +157,15 @@
     "viewDetails": "Loan Details",
     "totalRemainingDebt": "Total Remaining Principal",
     "totalMonthlyBurden": "Monthly Loan Total",
-    "loansChipLabel": "Loans"
+    "loansChipLabel": "Loans",
+    "rateChangesTitle": "Interest Rate History",
+    "addRateChange": "Add Rate Change",
+    "initialRate": "Initial Rate",
+    "effectiveDate": "Effective Date",
+    "newRate": "New Rate (%)",
+    "rateNotePlaceholder": "Reason (e.g., Rate hike, Promo ended)",
+    "saveRateChange": "Apply Rate",
+    "rateChangeHint": "Re-amortizes remaining principal over remaining periods starting from the effective date; past months remain unchanged."
   },
   "ai": {
     "placeholder": "Try: Lunch 200 TWD or 幫我記帳中餐200元...",

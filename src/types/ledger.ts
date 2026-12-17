@@ -105,6 +105,13 @@ export interface ProposedExpense {
   recurring?: RecurringPlan | null;
 }
 
+export interface LoanRateChange {
+  id: string;
+  effectiveDate: string; // YYYY-MM-DD (applied to billing dates >= effectiveDate)
+  annualRate: number; // e.g. 2.435 for 2.435%
+  note?: string;
+}
+
 export interface Loan {
   id: string;
   ownerId?: string;
@@ -116,7 +123,8 @@ export interface Loan {
   principal: number;
   currency: CurrencyCode;
   exchangeRate: number;
-  annualRate: number; // e.g. 2.185 for 2.185%
+  annualRate: number; // initial rate e.g. 2.185 for 2.185%
+  rateChanges?: LoanRateChange[];
   termMonths: number;
   graceMonths: number;
   repaymentMethod: LoanRepaymentMethod;
@@ -137,6 +145,7 @@ export interface LoanFormInput {
   currency: CurrencyCode;
   exchangeRate: number;
   annualRate: number;
+  rateChanges?: LoanRateChange[];
   termMonths: number;
   graceMonths: number;
   repaymentMethod: LoanRepaymentMethod;

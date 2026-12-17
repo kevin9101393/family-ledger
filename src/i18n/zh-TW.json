@@ -157,7 +157,15 @@
     "viewDetails": "檢視貸款詳情",
     "totalRemainingDebt": "總剩餘本金",
     "totalMonthlyBurden": "本月貸款合計",
-    "loansChipLabel": "貸款"
+    "loansChipLabel": "貸款",
+    "rateChangesTitle": "利率調整紀錄",
+    "addRateChange": "調整利率",
+    "initialRate": "初始利率",
+    "effectiveDate": "生效日期",
+    "newRate": "新利率 (%)",
+    "rateNotePlaceholder": "原因（例：央行升息、優惠到期）",
+    "saveRateChange": "套用新利率",
+    "rateChangeHint": "生效日起將以剩餘本金與剩餘期數重新計算月付金，過去已繳月份不受影響。"
   },
   "ai": {
     "placeholder": "說或輸入：幫我記帳中餐200元...",

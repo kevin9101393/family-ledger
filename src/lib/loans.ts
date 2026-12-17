@@ -1,13 +1,14 @@
 import { convertToBase, type CurrencyCode } from "@/lib/currency";
 import { clampBillingDate, getCurrencyDecimals, parseYmd } from "@/lib/installments";
 import { getTodayLocalYmd } from "@/lib/recurring";
-import type { Loan, LoanRepaymentMethod } from "@/types/ledger";
+import type { Loan, LoanRateChange, LoanRepaymentMethod } from "@/types/ledger";
 
 export interface LoanCalcInput {
   principal: number;
   currency: CurrencyCode;
   exchangeRate: number;
   annualRate: number;
+  rateChanges?: LoanRateChange[];
   termMonths: number;
   graceMonths: number;
   repaymentMethod: LoanRepaymentMethod;
@@ -22,6 +23,8 @@ export interface LoanScheduleEntry {
   date: string; // YYYY-MM-DD
   monthKey: string; // YYYY-MM
   isGrace: boolean;
+  annualRate: number;
+  rateChanged: boolean;
   principal: number;
   interest: number;
   payment: number;
@@ -36,6 +39,7 @@ export interface LoanSummary {
   schedule: LoanScheduleEntry[];
   graceMonths: number;
   totalPeriods: number;
+  currentAnnualRate: number;
   totalInterest: number;
   totalRepayment: number; // principal + totalInterest
   totalCostWithFee: number; // principal + totalInterest + handlingFee
@@ -62,6 +66,54 @@ export interface LoanSummary {
 function roundToDecimals(value: number, decimals: number): number {
   const factor = Math.pow(10, decimals);
   return Math.round(value * factor) / factor;
+}
+
+export function normalizeLoanRateChanges(raw: unknown): LoanRateChange[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: LoanRateChange[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const rawDate =
+      typeof obj.effectiveDate === "string"
+        ? obj.effectiveDate.trim()
+        : typeof obj.effective_date === "string"
+          ? obj.effective_date.trim()
+          : "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) continue;
+    const rate = Number(obj.annualRate ?? obj.annual_rate);
+    if (!Number.isFinite(rate) || rate < 0) continue;
+    const id =
+      typeof obj.id === "string" && obj.id.trim()
+        ? obj.id.trim()
+        : `rc-${rawDate}-${i}`;
+    const note = typeof obj.note === "string" ? obj.note.trim() : "";
+    cleaned.push({
+      id,
+      effectiveDate: rawDate,
+      annualRate: Math.round(rate * 10000) / 10000,
+      ...(note ? { note } : {}),
+    });
+  }
+  return cleaned.sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
+}
+
+export function getEffectiveAnnualRate(
+  initialAnnualRate: number,
+  rateChanges: LoanRateChange[] | undefined,
+  dateYmd: string
+): number {
+  let active = Math.max(0, Number(initialAnnualRate) || 0);
+  if (!rateChanges || rateChanges.length === 0) return active;
+  for (const rc of rateChanges) {
+    if (rc.effectiveDate <= dateYmd) {
+      active = rc.annualRate;
+    } else {
+      break;
+    }
+  }
+  return active;
 }
 
 function getFirstLoanBillingAnchor(
@@ -93,21 +145,19 @@ export function generateLoanSchedule(
     Math.max(0, totalPeriods - 1)
   );
   const amortPeriods = Math.max(1, totalPeriods - graceMonths);
-  const monthlyRate = Math.max(0, Number(input.annualRate) || 0) / 100 / 12;
+  const initialAnnualRate = Math.max(0, Number(input.annualRate) || 0);
+  const sortedChanges = normalizeLoanRateChanges(input.rateChanges);
   const origDecimals = getCurrencyDecimals(input.currency);
   const baseDecimals = getCurrencyDecimals(baseCurrency);
-  const rate = Number(input.exchangeRate) > 0 ? Number(input.exchangeRate) : 1;
+  const fxRate = Number(input.exchangeRate) > 0 ? Number(input.exchangeRate) : 1;
 
   const anchor = getFirstLoanBillingAnchor(input.startDate, input.billingDay || 1);
-
-  const annuityPmt =
-    monthlyRate === 0
-      ? P / amortPeriods
-      : (P * monthlyRate * Math.pow(1 + monthlyRate, amortPeriods)) /
-        (Math.pow(1 + monthlyRate, amortPeriods) - 1);
   const equalPrincipal = P / amortPeriods;
 
   let balance = P;
+  let prevPeriodAnnualRate: number | null = null;
+  let prevAmortAnnualRate: number | null = null;
+  let currentAnnuityPmt = 0;
   const entries: LoanScheduleEntry[] = [];
 
   for (let i = 0; i < totalPeriods; i++) {
@@ -118,33 +168,61 @@ export function generateLoanSchedule(
     const m = (totalMonths % 12) + 1;
     const date = clampBillingDate(y, m, input.billingDay || 1);
 
+    const activeAnnualRate = getEffectiveAnnualRate(
+      initialAnnualRate,
+      sortedChanges,
+      date
+    );
+    const rateChanged =
+      prevPeriodAnnualRate !== null && activeAnnualRate !== prevPeriodAnnualRate;
+    prevPeriodAnnualRate = activeAnnualRate;
+
+    const monthlyRate = activeAnnualRate / 100 / 12;
     const interest = roundToDecimals(balance * monthlyRate, origDecimals);
     let principal = 0;
 
     if (!isGrace) {
-      if (period === totalPeriods) {
-        principal = roundToDecimals(balance, origDecimals);
-      } else if (input.repaymentMethod === "equal_payment") {
-        const target = roundToDecimals(annuityPmt, origDecimals);
-        principal = roundToDecimals(
-          Math.min(balance, Math.max(0, target - interest)),
-          origDecimals
-        );
+      if (input.repaymentMethod === "equal_payment") {
+        // Re-amortize remaining balance over remaining periods on first amortization month
+        // OR whenever the interest rate changes (standard Taiwan bank formula)
+        if (prevAmortAnnualRate === null || activeAnnualRate !== prevAmortAnnualRate) {
+          const remainingPeriods = totalPeriods - period + 1;
+          currentAnnuityPmt =
+            monthlyRate === 0
+              ? balance / remainingPeriods
+              : (balance * monthlyRate * Math.pow(1 + monthlyRate, remainingPeriods)) /
+                (Math.pow(1 + monthlyRate, remainingPeriods) - 1);
+          prevAmortAnnualRate = activeAnnualRate;
+        }
+
+        if (period === totalPeriods) {
+          principal = roundToDecimals(balance, origDecimals);
+        } else {
+          const target = roundToDecimals(currentAnnuityPmt, origDecimals);
+          principal = roundToDecimals(
+            Math.min(balance, Math.max(0, target - interest)),
+            origDecimals
+          );
+        }
       } else {
-        principal = roundToDecimals(
-          Math.min(balance, roundToDecimals(equalPrincipal, origDecimals)),
-          origDecimals
-        );
+        if (period === totalPeriods) {
+          principal = roundToDecimals(balance, origDecimals);
+        } else {
+          principal = roundToDecimals(
+            Math.min(balance, roundToDecimals(equalPrincipal, origDecimals)),
+            origDecimals
+          );
+        }
       }
     }
 
     const payment = roundToDecimals(principal + interest, origDecimals);
     balance = roundToDecimals(Math.max(0, balance - principal), origDecimals);
 
-    const basePrincipal = roundToDecimals(convertToBase(principal, rate), baseDecimals);
-    const baseInterest = roundToDecimals(convertToBase(interest, rate), baseDecimals);
+    const basePrincipal = roundToDecimals(convertToBase(principal, fxRate), baseDecimals);
+    const baseInterest = roundToDecimals(convertToBase(interest, fxRate), baseDecimals);
     const basePayment = roundToDecimals(basePrincipal + baseInterest, baseDecimals);
-    const baseRemainingBalance = roundToDecimals(convertToBase(balance, rate), baseDecimals);
+    const baseRemainingBalance = roundToDecimals(convertToBase(balance, fxRate), baseDecimals);
 
     entries.push({
       period,
@@ -152,6 +230,8 @@ export function generateLoanSchedule(
       date,
       monthKey: date.slice(0, 7),
       isGrace,
+      annualRate: activeAnnualRate,
+      rateChanged,
       principal,
       interest,
       payment,
@@ -179,6 +259,12 @@ export function summarizeLoan(
   const graceMonths = Math.min(
     Math.max(0, Math.round(Number(input.graceMonths) || 0)),
     Math.max(0, schedule.length - 1)
+  );
+  const sortedChanges = normalizeLoanRateChanges(input.rateChanges);
+  const currentAnnualRate = getEffectiveAnnualRate(
+    input.annualRate,
+    sortedChanges,
+    todayYmd
   );
 
   const totalInterest = roundToDecimals(
@@ -240,6 +326,7 @@ export function summarizeLoan(
     schedule,
     graceMonths,
     totalPeriods: schedule.length,
+    currentAnnualRate,
     totalInterest,
     totalRepayment,
     totalCostWithFee,

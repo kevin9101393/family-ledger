@@ -74,6 +74,7 @@ import {
   updateExpenseRecord,
   updateLedgerRecord,
   updateLedgerSharing,
+  updateLoanRateChanges,
   updateLoanRecord,
   updateLoanSharing,
   updateProfileAvatar,
@@ -89,6 +90,7 @@ import type {
   Ledger,
   Loan,
   LoanFormInput,
+  LoanRateChange,
   Locale,
   MemberProfile,
   PaymentMethodItem,
@@ -1031,6 +1033,7 @@ export function AppShell() {
             ...input,
             familyId: family?.id ?? null,
             fallbackPaidBy: userId,
+            hadRateChanges: Boolean(previous?.rateChanges && previous.rateChanges.length > 0),
           })
             .catch(() => {
               if (previous) {
@@ -1081,6 +1084,47 @@ export function AppShell() {
             showSyncError(
               "儲存貸款失敗，請確認已執行 0011_standalone_loans.sql 並重試。",
               "Failed to save loan. Make sure 0011_standalone_loans.sql has been run."
+            );
+          })
+          .finally(() => {
+            inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          });
+      }
+    }
+  };
+
+  const handleUpdateLoanRateChanges = (
+    loanId: string,
+    nextChanges: LoanRateChange[]
+  ) => {
+    const previous = loans.find((item) => item.id === loanId);
+    setLoans((prev) =>
+      prev.map((item) =>
+        item.id === loanId ? { ...item, rateChanges: nextChanges } : item
+      )
+    );
+    setInspectingLoan((prev) =>
+      prev && prev.id === loanId ? { ...prev, rateChanges: nextChanges } : prev
+    );
+
+    if (liveMode && !loanId.startsWith("temp-")) {
+      const supabase = createClient();
+      if (supabase) {
+        inFlightWritesRef.current += 1;
+        suppressRealtimeUntilRef.current = Date.now() + 2000;
+        updateLoanRateChanges(supabase, loanId, nextChanges)
+          .catch(() => {
+            if (previous) {
+              setLoans((prev) =>
+                prev.map((item) => (item.id === loanId ? previous : item))
+              );
+              setInspectingLoan((prev) =>
+                prev && prev.id === loanId ? previous : prev
+              );
+            }
+            showSyncError(
+              "儲存利率調整失敗，請確認已執行 0012_loan_rate_changes.sql。",
+              "Failed to save rate change. Make sure 0012_loan_rate_changes.sql has been run."
             );
           })
           .finally(() => {
@@ -2535,6 +2579,7 @@ export function AppShell() {
           setEditingLoan(loan);
           setLoanModalOpen(true);
         }}
+        onUpdateRateChanges={handleUpdateLoanRateChanges}
       />
 
       {/* Delete Loan Confirmation Modal */}

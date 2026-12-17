@@ -8,6 +8,7 @@ import type {
   LedgerType,
   Loan,
   LoanFormInput,
+  LoanRateChange,
   LoanRepaymentMethod,
   Locale,
   MemberProfile,
@@ -18,6 +19,7 @@ import type { CurrencyCode } from "@/lib/currency";
 import { convertToBase } from "@/lib/currency";
 import { normalizeInstallmentPlan } from "@/lib/installments";
 import { normalizeRecurringPlan } from "@/lib/recurring";
+import { normalizeLoanRateChanges } from "@/lib/loans";
 
 export interface WorkspaceSnapshot {
   userId: string;
@@ -201,6 +203,7 @@ export async function fetchWorkspaceData(
       currency: (row.currency as CurrencyCode) || "TWD",
       exchangeRate: Number(row.exchange_rate) || 1,
       annualRate: Number(row.annual_rate) || 0,
+      rateChanges: normalizeLoanRateChanges(row.rate_changes),
       termMonths: Math.max(1, Number(row.term_months) || 12),
       graceMonths: Math.max(0, Number(row.grace_months) || 0),
       repaymentMethod:
@@ -554,30 +557,34 @@ export async function createLoanRecord(
   supabase: SupabaseClient,
   input: LoanFormInput & { ownerId: string; familyId: string | null }
 ) {
+  const payload: Record<string, unknown> = {
+    owner_id: input.ownerId,
+    family_id: input.isShared ? input.familyId : null,
+    is_shared: input.isShared && Boolean(input.familyId),
+    ledger_id: null,
+    category_id: input.categoryId,
+    created_by: input.ownerId,
+    paid_by: input.paidById ?? input.ownerId,
+    name: input.name,
+    principal: input.principal,
+    currency: input.currency,
+    exchange_rate: input.exchangeRate,
+    annual_rate: input.annualRate,
+    term_months: input.termMonths,
+    grace_months: input.graceMonths,
+    repayment_method: input.repaymentMethod,
+    start_date: input.startDate,
+    billing_day: input.billingDay,
+    handling_fee: input.handlingFee,
+    payment_method: input.paymentMethod || "cash",
+    note: input.note,
+  };
+  if (input.rateChanges && input.rateChanges.length > 0) {
+    payload.rate_changes = input.rateChanges;
+  }
   const { data, error } = await supabase
     .from("loans")
-    .insert({
-      owner_id: input.ownerId,
-      family_id: input.isShared ? input.familyId : null,
-      is_shared: input.isShared && Boolean(input.familyId),
-      ledger_id: null,
-      category_id: input.categoryId,
-      created_by: input.ownerId,
-      paid_by: input.paidById ?? input.ownerId,
-      name: input.name,
-      principal: input.principal,
-      currency: input.currency,
-      exchange_rate: input.exchangeRate,
-      annual_rate: input.annualRate,
-      term_months: input.termMonths,
-      grace_months: input.graceMonths,
-      repayment_method: input.repaymentMethod,
-      start_date: input.startDate,
-      billing_day: input.billingDay,
-      handling_fee: input.handlingFee,
-      payment_method: input.paymentMethod || "cash",
-      note: input.note,
-    })
+    .insert(payload)
     .select("*")
     .single();
   if (error) throw error;
@@ -587,34 +594,54 @@ export async function createLoanRecord(
 export async function updateLoanRecord(
   supabase: SupabaseClient,
   loanId: string,
-  input: LoanFormInput & { familyId: string | null; fallbackPaidBy: string }
+  input: LoanFormInput & {
+    familyId: string | null;
+    fallbackPaidBy: string;
+    hadRateChanges?: boolean;
+  }
 ) {
+  const payload: Record<string, unknown> = {
+    family_id: input.isShared ? input.familyId : null,
+    is_shared: input.isShared && Boolean(input.familyId),
+    category_id: input.categoryId,
+    paid_by: input.paidById ?? input.fallbackPaidBy,
+    name: input.name,
+    principal: input.principal,
+    currency: input.currency,
+    exchange_rate: input.exchangeRate,
+    annual_rate: input.annualRate,
+    term_months: input.termMonths,
+    grace_months: input.graceMonths,
+    repayment_method: input.repaymentMethod,
+    start_date: input.startDate,
+    billing_day: input.billingDay,
+    handling_fee: input.handlingFee,
+    payment_method: input.paymentMethod || "cash",
+    note: input.note,
+  };
+  if ((input.rateChanges && input.rateChanges.length > 0) || input.hadRateChanges) {
+    payload.rate_changes = input.rateChanges ?? [];
+  }
   const { data, error } = await supabase
     .from("loans")
-    .update({
-      family_id: input.isShared ? input.familyId : null,
-      is_shared: input.isShared && Boolean(input.familyId),
-      category_id: input.categoryId,
-      paid_by: input.paidById ?? input.fallbackPaidBy,
-      name: input.name,
-      principal: input.principal,
-      currency: input.currency,
-      exchange_rate: input.exchangeRate,
-      annual_rate: input.annualRate,
-      term_months: input.termMonths,
-      grace_months: input.graceMonths,
-      repayment_method: input.repaymentMethod,
-      start_date: input.startDate,
-      billing_day: input.billingDay,
-      handling_fee: input.handlingFee,
-      payment_method: input.paymentMethod || "cash",
-      note: input.note,
-    })
+    .update(payload)
     .eq("id", loanId)
     .select("*")
     .single();
   if (error) throw error;
   return data;
+}
+
+export async function updateLoanRateChanges(
+  supabase: SupabaseClient,
+  loanId: string,
+  rateChanges: LoanRateChange[]
+) {
+  const { error } = await supabase
+    .from("loans")
+    .update({ rate_changes: rateChanges })
+    .eq("id", loanId);
+  if (error) throw error;
 }
 
 export async function updateLoanSharing(
