@@ -21,8 +21,12 @@ import {
   Trash2,
   RefreshCw,
   Landmark,
+  Monitor,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
+import { useTheme, type ThemePreference } from "@/components/theme/ThemeProvider";
 import {
   DEFAULT_CATEGORIES,
   INITIAL_EXPENSES,
@@ -149,6 +153,7 @@ const PREVIEW_FAMILY: FamilyInfo = {
 export function AppShell() {
   const router = useRouter();
   const { locale, setLocale, t } = useI18n();
+  const { theme, setTheme } = useTheme();
   const liveMode = isSupabaseConfigured();
 
   const [activeTab, setActiveTab] = useState<TabId>("expenses");
@@ -2438,6 +2443,54 @@ export function AppShell() {
               onLeaveFamily={handleLeaveFamily}
               onDeleteFamily={handleDeleteFamily}
             />
+
+            {/* Foldable Appearance / Theme Switch */}
+            <CollapsibleCard
+              icon={
+                theme === "dark" ? (
+                  <Moon className="h-4 w-4 text-[var(--fl-accent)]" />
+                ) : theme === "light" ? (
+                  <Sun className="h-4 w-4 text-[var(--fl-accent)]" />
+                ) : (
+                  <Monitor className="h-4 w-4 text-[var(--fl-accent)]" />
+                )
+              }
+              title={t.settings.theme}
+              summary={
+                <Badge variant="muted">
+                  {theme === "dark"
+                    ? t.settings.themeDark
+                    : theme === "light"
+                      ? t.settings.themeLight
+                      : t.settings.themeSystem}
+                </Badge>
+              }
+            >
+              <div className="grid grid-cols-3 gap-2 text-xs font-medium">
+                {(
+                  [
+                    { id: "system", label: t.settings.themeSystem, Icon: Monitor },
+                    { id: "light", label: t.settings.themeLight, Icon: Sun },
+                    { id: "dark", label: t.settings.themeDark, Icon: Moon },
+                  ] as { id: ThemePreference; label: string; Icon: typeof Monitor }[]
+                ).map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setTheme(id)}
+                    className={cn(
+                      "flex items-center justify-center gap-1.5 rounded-[var(--fl-radius-sm)] border py-2.5 transition",
+                      theme === id
+                        ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)] font-semibold text-[var(--fl-accent)]"
+                        : "border-[var(--fl-border)] bg-[var(--fl-bg)] text-[var(--fl-text-muted)]"
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </CollapsibleCard>
 
             {/* Foldable Bilingual Language Switch */}
             <CollapsibleCard
