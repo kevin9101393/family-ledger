@@ -110,6 +110,17 @@ function SwipeableRateRow({
         className="absolute inset-y-0 right-0 flex items-stretch"
         style={{ width: actionWidth }}
       >
+        <button
+          type="button"
+          onClick={() => {
+            onOpenChange(false);
+            onEdit();
+          }}
+          className="flex h-full flex-1 items-center justify-center gap-1 bg-amber-500 text-[11px] font-semibold text-white active:brightness-90"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+          <span>{editLabel}</span>
+        </button>
         {onRemove && (
           <button
             type="button"
@@ -123,17 +134,6 @@ function SwipeableRateRow({
             <span>{deleteLabel}</span>
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => {
-            onOpenChange(false);
-            onEdit();
-          }}
-          className="flex h-full flex-1 items-center justify-center gap-1 bg-[var(--fl-accent)] text-[11px] font-semibold text-[var(--fl-accent-fg)] active:brightness-90"
-        >
-          <Pencil className="h-3.5 w-3.5" />
-          <span>{editLabel}</span>
-        </button>
       </div>
 
       <div
@@ -226,7 +226,8 @@ export function LoanModal({
   const [principal, setPrincipal] = useState("");
   const [currency, setCurrency] = useState<CurrencyCode>("TWD");
   const [exchangeRate, setExchangeRate] = useState("1");
-  const [annualRate, setAnnualRate] = useState("2.185");
+  const [annualRate, setAnnualRate] = useState("");
+  const [hasInitialRateSaved, setHasInitialRateSaved] = useState(Boolean(editingLoan));
   const [rateChanges, setRateChanges] = useState<LoanRateChange[]>([]);
   const [editingRateTarget, setEditingRateTarget] = useState<null | "new" | "initial" | string>(
     null
@@ -278,6 +279,7 @@ export function LoanModal({
       setCurrency(editingLoan.currency);
       setExchangeRate(String(editingLoan.exchangeRate));
       setAnnualRate(String(editingLoan.annualRate));
+      setHasInitialRateSaved(true);
       setRateChanges(normalizeLoanRateChanges(editingLoan.rateChanges));
       setEditingRateTarget(null);
       setOpenRateSwipeId(null);
@@ -314,7 +316,8 @@ export function LoanModal({
       setPrincipal("");
       setCurrency(baseCurrency);
       setExchangeRate("1");
-      setAnnualRate("2.185");
+      setAnnualRate("");
+      setHasInitialRateSaved(false);
       setRateChanges([]);
       setEditingRateTarget(null);
       setOpenRateSwipeId(null);
@@ -461,7 +464,20 @@ export function LoanModal({
     }
   };
 
+  const isInitialRateValid =
+    annualRate.trim() !== "" &&
+    Number.isFinite(parseFloat(annualRate)) &&
+    parseFloat(annualRate) >= 0;
+
+  const handleSaveFirstRate = () => {
+    const parsed = parseFloat(annualRate);
+    if (annualRate.trim() === "" || !Number.isFinite(parsed) || parsed < 0) return;
+    setAnnualRate(String(Math.round(parsed * 10000) / 10000));
+    setHasInitialRateSaved(true);
+  };
+
   const openAddRateForm = () => {
+    if (!hasInitialRateSaved) return;
     if (editingRateTarget === "new") {
       setEditingRateTarget(null);
       return;
@@ -651,130 +667,177 @@ export function LoanModal({
               </span>
               <button
                 type="button"
+                disabled={!hasInitialRateSaved}
                 onClick={openAddRateForm}
-                className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-accent)]/40 bg-[var(--fl-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--fl-accent)] transition active:scale-95"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] border px-2.5 py-1 text-[11px] font-semibold transition",
+                  hasInitialRateSaved
+                    ? "border-[var(--fl-accent)] bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] shadow-xs active:scale-95"
+                    : "cursor-not-allowed border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-subtle)] opacity-45"
+                )}
               >
                 <Plus className="h-3 w-3" />
                 {t.loan.addRateChange}
               </button>
             </div>
 
-            <div className="divide-y divide-[var(--fl-border)] overflow-hidden rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)]">
-              <SwipeableRateRow
-                date={startDate}
-                rate={numericAnnualRate}
-                subtitle={t.loan.initialRate}
-                isInitial
-                isEditing={editingRateTarget === "initial"}
-                editLabel={t.loan.editRateBtn}
-                deleteLabel={t.expense.delete}
-                isOpen={openRateSwipeId === "__initial__"}
-                onOpenChange={(open) =>
-                  setOpenRateSwipeId(
-                    open
-                      ? "__initial__"
-                      : openRateSwipeId === "__initial__"
-                        ? null
-                        : openRateSwipeId
-                  )
-                }
-                onEdit={openEditInitialRateForm}
-              />
-              {rateChanges.map((rc) => (
-                <SwipeableRateRow
-                  key={rc.id}
-                  date={rc.effectiveDate}
-                  rate={rc.annualRate}
-                  subtitle={rc.note}
-                  isEditing={editingRateTarget === rc.id}
-                  editLabel={t.loan.editRateBtn}
-                  deleteLabel={t.expense.delete}
-                  isOpen={openRateSwipeId === rc.id}
-                  onOpenChange={(open) =>
-                    setOpenRateSwipeId(
-                      open ? rc.id : openRateSwipeId === rc.id ? null : openRateSwipeId
-                    )
-                  }
-                  onEdit={() => openEditRateChangeForm(rc)}
-                  onRemove={() => handleRemoveRateChange(rc.id)}
-                />
-              ))}
-            </div>
-
-            {editingRateTarget !== null ? (
-              <div className="space-y-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-accent)]/30 bg-[var(--fl-surface)] p-2.5">
-                <p className="text-[11px] font-semibold text-[var(--fl-accent)]">
-                  {editingRateTarget === "initial"
-                    ? t.loan.editInitialRate
-                    : editingRateTarget === "new"
-                      ? t.loan.addRateChange
-                      : t.loan.editRateChange}
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block space-y-1">
-                    <span className="text-[10px] font-medium text-[var(--fl-text-muted)]">
-                      {editingRateTarget === "initial" ? t.loan.startDate : t.loan.effectiveDate}
-                    </span>
-                    <input
-                      type="date"
-                      min={editingRateTarget === "initial" ? undefined : startDate}
-                      value={draftEffDate}
-                      onChange={(e) => setDraftEffDate(e.target.value)}
-                      className="w-full rounded border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs outline-none focus:border-[var(--fl-accent)]"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[10px] font-medium text-[var(--fl-text-muted)]">
-                      {editingRateTarget === "initial" ? t.loan.annualRate : t.loan.newRate}
-                    </span>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      step="0.001"
-                      min="0"
-                      max="100"
-                      value={draftRateVal}
-                      onChange={(e) => setDraftRateVal(e.target.value)}
-                      placeholder="2.435"
-                      className="w-full rounded border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs font-semibold outline-none focus:border-[var(--fl-accent)]"
-                    />
-                  </label>
+            {!hasInitialRateSaved ? (
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="0.001"
+                    min="0"
+                    max="100"
+                    required
+                    value={annualRate}
+                    onChange={(e) => setAnnualRate(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleSaveFirstRate();
+                      }
+                    }}
+                    placeholder="2.185"
+                    aria-label={t.loan.annualRate}
+                    className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] py-2 pl-3 pr-8 text-sm font-semibold outline-none focus:border-[var(--fl-accent)]"
+                  />
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[var(--fl-text-muted)]">
+                    %
+                  </span>
                 </div>
-                {editingRateTarget !== "initial" && (
-                  <>
-                    <input
-                      type="text"
-                      value={draftRateNote}
-                      onChange={(e) => setDraftRateNote(e.target.value)}
-                      placeholder={t.loan.rateNotePlaceholder}
-                      className="w-full rounded border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-1.5 text-xs outline-none focus:border-[var(--fl-accent)]"
-                    />
-                    <p className="text-[10px] leading-relaxed text-[var(--fl-text-subtle)]">
-                      {t.loan.rateChangeHint}
-                    </p>
-                  </>
-                )}
-                <div className="flex items-center justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setEditingRateTarget(null)}
-                    className="rounded border border-[var(--fl-border)] px-3 py-1 text-[11px] font-medium text-[var(--fl-text-muted)]"
-                  >
-                    {t.ai.cancel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveRateDraft}
-                    className="rounded bg-[var(--fl-accent)] px-3 py-1 text-[11px] font-semibold text-[var(--fl-accent-fg)]"
-                  >
-                    {editingRateTarget === "new" ? t.loan.saveRateChange : t.loan.saveRateEdit}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  disabled={!isInitialRateValid}
+                  onClick={handleSaveFirstRate}
+                  className="shrink-0 rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--fl-accent-fg)] transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {t.loan.saveRateEdit}
+                </button>
               </div>
             ) : (
-              <p className="text-[10px] text-[var(--fl-text-subtle)]">
-                {t.loan.rateSwipeHint}
-              </p>
+              <>
+                <div className="divide-y divide-[var(--fl-border)] overflow-hidden rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)]">
+                  <SwipeableRateRow
+                    date={startDate}
+                    rate={numericAnnualRate}
+                    subtitle={t.loan.initialRate}
+                    isInitial
+                    isEditing={editingRateTarget === "initial"}
+                    editLabel={t.loan.editRateBtn}
+                    deleteLabel={t.expense.delete}
+                    isOpen={openRateSwipeId === "__initial__"}
+                    onOpenChange={(open) =>
+                      setOpenRateSwipeId(
+                        open
+                          ? "__initial__"
+                          : openRateSwipeId === "__initial__"
+                            ? null
+                            : openRateSwipeId
+                      )
+                    }
+                    onEdit={openEditInitialRateForm}
+                  />
+                  {rateChanges.map((rc) => (
+                    <SwipeableRateRow
+                      key={rc.id}
+                      date={rc.effectiveDate}
+                      rate={rc.annualRate}
+                      subtitle={rc.note}
+                      isEditing={editingRateTarget === rc.id}
+                      editLabel={t.loan.editRateBtn}
+                      deleteLabel={t.expense.delete}
+                      isOpen={openRateSwipeId === rc.id}
+                      onOpenChange={(open) =>
+                        setOpenRateSwipeId(
+                          open ? rc.id : openRateSwipeId === rc.id ? null : openRateSwipeId
+                        )
+                      }
+                      onEdit={() => openEditRateChangeForm(rc)}
+                      onRemove={() => handleRemoveRateChange(rc.id)}
+                    />
+                  ))}
+                </div>
+
+                {editingRateTarget !== null ? (
+                  <div className="space-y-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-accent)]/30 bg-[var(--fl-surface)] p-2.5">
+                    <p className="text-[11px] font-semibold text-[var(--fl-accent)]">
+                      {editingRateTarget === "initial"
+                        ? t.loan.editInitialRate
+                        : editingRateTarget === "new"
+                          ? t.loan.addRateChange
+                          : t.loan.editRateChange}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-medium text-[var(--fl-text-muted)]">
+                          {editingRateTarget === "initial" ? t.loan.startDate : t.loan.effectiveDate}
+                        </span>
+                        <input
+                          type="date"
+                          min={editingRateTarget === "initial" ? undefined : startDate}
+                          value={draftEffDate}
+                          onChange={(e) => setDraftEffDate(e.target.value)}
+                          className="w-full rounded border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs outline-none focus:border-[var(--fl-accent)]"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-medium text-[var(--fl-text-muted)]">
+                          {editingRateTarget === "initial" ? t.loan.annualRate : t.loan.newRate}
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="0.001"
+                          min="0"
+                          max="100"
+                          value={draftRateVal}
+                          onChange={(e) => setDraftRateVal(e.target.value)}
+                          placeholder="2.435"
+                          className="w-full rounded border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs font-semibold outline-none focus:border-[var(--fl-accent)]"
+                        />
+                      </label>
+                    </div>
+                    {editingRateTarget !== "initial" && (
+                      <>
+                        <input
+                          type="text"
+                          value={draftRateNote}
+                          onChange={(e) => setDraftRateNote(e.target.value)}
+                          placeholder={t.loan.rateNotePlaceholder}
+                          className="w-full rounded border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-1.5 text-xs outline-none focus:border-[var(--fl-accent)]"
+                        />
+                        <p className="text-[10px] leading-relaxed text-[var(--fl-text-subtle)]">
+                          {t.loan.rateChangeHint}
+                        </p>
+                      </>
+                    )}
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingRateTarget(null)}
+                        className="rounded border border-[var(--fl-border)] px-3 py-1 text-[11px] font-medium text-[var(--fl-text-muted)]"
+                      >
+                        {t.ai.cancel}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveRateDraft}
+                        className="rounded bg-[var(--fl-accent)] px-3 py-1 text-[11px] font-semibold text-[var(--fl-accent-fg)]"
+                      >
+                        {editingRateTarget === "new"
+                          ? t.loan.saveRateChange
+                          : t.loan.saveRateEdit}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[10px] text-[var(--fl-text-subtle)]">
+                    {t.loan.rateSwipeHint}
+                  </p>
+                )}
+              </>
             )}
           </div>
 
@@ -1116,7 +1179,7 @@ export function LoanModal({
 
           <button
             type="submit"
-            disabled={saving || !name.trim() || numericPrincipal <= 0}
+            disabled={saving || !name.trim() || numericPrincipal <= 0 || !isInitialRateValid}
             className="w-full rounded-[var(--fl-radius-sm)] bg-[var(--fl-accent)] py-2.5 text-sm font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-[0.99] disabled:opacity-50"
           >
             {saving ? "..." : t.loan.save}
