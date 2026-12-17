@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Landmark, MapPin, Repeat, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Landmark, MapPin, Pencil, Repeat, Trash2 } from "lucide-react";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
   formatInstallmentPillLabel,
@@ -30,8 +30,8 @@ import type {
   PaymentMethodItem,
 } from "@/types/ledger";
 
-const ACTION_WIDTH = 84;
-const OPEN_THRESHOLD = 40;
+const ACTION_WIDTH = 152;
+const OPEN_THRESHOLD = 44;
 
 interface SwipeableExpenseRowProps {
   item: Expense;
@@ -51,9 +51,11 @@ interface SwipeableExpenseRowProps {
   paymentMethods: PaymentMethodItem[];
   baseCurrency: CurrencyCode;
   locale: Locale;
+  editLabel: string;
   deleteLabel: string;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
+  onInspect?: (item: Expense) => void;
   onEdit: (item: Expense) => void;
   onRequestDelete: (item: Expense) => void;
 }
@@ -71,9 +73,11 @@ export function SwipeableExpenseRow({
   paymentMethods,
   baseCurrency,
   locale,
+  editLabel,
   deleteLabel,
   isOpen,
   onOpenChange,
+  onInspect,
   onEdit,
   onRequestDelete,
 }: SwipeableExpenseRowProps) {
@@ -158,7 +162,11 @@ export function SwipeableExpenseRow({
       onOpenChange(false);
       return;
     }
-    onEdit(item);
+    if (onInspect) {
+      onInspect(item);
+    } else {
+      onEdit(item);
+    }
   };
 
   const paymentEmoji = getPaymentMethodEmoji(item.paymentMethod, paymentMethods);
@@ -233,20 +241,39 @@ export function SwipeableExpenseRow({
           )
       : null;
 
+  const showActions = dragging || offsetX < -1;
+
   return (
     <div className="relative overflow-hidden select-none">
-      {/* Revealed Red Delete Action Behind the Row */}
+      {/* Revealed Amber Edit + Red Delete Actions Behind the Row */}
       <div
-        className="absolute inset-y-0 right-0 flex items-stretch"
+        aria-hidden={!showActions}
+        className={cn(
+          "absolute inset-y-0 right-0 flex items-stretch transition-opacity duration-150",
+          showActions ? "opacity-100" : "pointer-events-none opacity-0"
+        )}
         style={{ width: ACTION_WIDTH }}
       >
         <button
           type="button"
           onClick={() => {
+            setOffsetX(0);
+            onOpenChange(false);
+            onEdit(item);
+          }}
+          className="flex h-full flex-1 flex-col items-center justify-center gap-1 bg-amber-500 text-xs font-semibold text-white transition active:brightness-90"
+        >
+          <Pencil className="h-4 w-4" />
+          <span>{editLabel}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setOffsetX(0);
             onOpenChange(false);
             onRequestDelete(item);
           }}
-          className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
+          className="flex h-full flex-1 flex-col items-center justify-center gap-1 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
         >
           <Trash2 className="h-4 w-4" />
           <span>{deleteLabel}</span>

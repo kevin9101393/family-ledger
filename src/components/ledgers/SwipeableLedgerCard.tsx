@@ -7,8 +7,8 @@ import type { Ledger } from "@/types/ledger";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-const ACTION_WIDTH = 84;
-const OPEN_THRESHOLD = 40;
+const ACTION_WIDTH = 152;
+const OPEN_THRESHOLD = 44;
 
 interface SwipeableLedgerCardProps {
   ledger: Ledger;
@@ -101,21 +101,40 @@ export function SwipeableLedgerCard({
     lockRef.current = null;
   };
 
+  const showActions = dragging || offsetX < -1;
+
   return (
     <div className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] shadow-[var(--fl-shadow-card)] select-none">
-      {/* Revealed Red Delete Action Behind Card (owners only) */}
+      {/* Revealed Amber Edit + Red Delete Actions Behind Card (owners only) */}
       {isOwner && (
         <div
-          className="absolute inset-y-0 right-0 flex items-stretch"
+          aria-hidden={!showActions}
+          className={cn(
+            "absolute inset-y-0 right-0 flex items-stretch transition-opacity duration-150",
+            showActions ? "opacity-100" : "pointer-events-none opacity-0"
+          )}
           style={{ width: ACTION_WIDTH }}
         >
           <button
             type="button"
             onClick={() => {
+              setOffsetX(0);
+              onOpenChange(false);
+              onEdit();
+            }}
+            className="flex h-full flex-1 flex-col items-center justify-center gap-1 bg-amber-500 text-xs font-semibold text-white transition active:brightness-90"
+          >
+            <Pencil className="h-4 w-4" />
+            <span>{editLabel}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOffsetX(0);
               onOpenChange(false);
               onRequestDelete();
             }}
-            className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
+            className="flex h-full flex-1 flex-col items-center justify-center gap-1 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
           >
             <Trash2 className="h-4 w-4" />
             <span>{deleteLabel}</span>
@@ -177,23 +196,6 @@ export function SwipeableLedgerCard({
             <Badge variant={ledger.isShared ? "success" : "muted"}>
               {ledger.isShared ? sharedLabel : privateLabel}
             </Badge>
-            {isOwner && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (isOpen) {
-                    onOpenChange(false);
-                    return;
-                  }
-                  onEdit();
-                }}
-                aria-label={editLabel}
-                className="rounded-full p-1.5 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)] hover:text-[var(--fl-text)]"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </button>
-            )}
           </div>
         </div>
 

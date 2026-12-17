@@ -8,8 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import type { Loan, Locale } from "@/types/ledger";
 import { cn } from "@/lib/utils";
 
-const ACTION_WIDTH = 84;
-const OPEN_THRESHOLD = 40;
+const SINGLE_ACTION_WIDTH = 80;
+const DUAL_ACTION_WIDTH = 152;
 
 interface SwipeableLoanCardProps {
   loan: Loan;
@@ -46,7 +46,10 @@ export function SwipeableLoanCard({
   onToggleSync,
   onRequestDelete,
 }: SwipeableLoanCardProps) {
-  const [offsetX, setOffsetX] = useState(isOpen ? -ACTION_WIDTH : 0);
+  const actionWidth = isOwner ? DUAL_ACTION_WIDTH : SINGLE_ACTION_WIDTH;
+  const openThreshold = isOwner ? 44 : 36;
+
+  const [offsetX, setOffsetX] = useState(isOpen ? -actionWidth : 0);
   const [dragging, setDragging] = useState(false);
 
   const startXRef = useRef(0);
@@ -63,15 +66,14 @@ export function SwipeableLoanCard({
 
   useEffect(() => {
     if (!dragging) {
-      setOffsetX(isOpen && isOwner ? -ACTION_WIDTH : 0);
+      setOffsetX(isOpen ? -actionWidth : 0);
     }
-  }, [isOpen, dragging, isOwner]);
+  }, [isOpen, dragging, actionWidth]);
 
   const handleStart = (clientX: number, clientY: number) => {
-    if (!isOwner) return;
     startXRef.current = clientX;
     startYRef.current = clientY;
-    startOffsetRef.current = isOpen ? -ACTION_WIDTH : 0;
+    startOffsetRef.current = isOpen ? -actionWidth : 0;
     lockRef.current = null;
     didSwipeRef.current = false;
     pointerActiveRef.current = true;
@@ -93,7 +95,7 @@ export function SwipeableLoanCard({
 
     if (lockRef.current !== "horizontal") return;
     const raw = startOffsetRef.current + dx;
-    setOffsetX(Math.min(0, Math.max(-ACTION_WIDTH - 16, raw)));
+    setOffsetX(Math.min(0, Math.max(-actionWidth - 16, raw)));
   };
 
   const handleEnd = () => {
@@ -101,9 +103,9 @@ export function SwipeableLoanCard({
     pointerActiveRef.current = false;
 
     if (lockRef.current === "horizontal") {
-      const shouldOpen = offsetX < -OPEN_THRESHOLD;
+      const shouldOpen = offsetX < -openThreshold;
       setDragging(false);
-      setOffsetX(shouldOpen ? -ACTION_WIDTH : 0);
+      setOffsetX(shouldOpen ? -actionWidth : 0);
       onOpenChange(shouldOpen);
     }
     lockRef.current = null;
@@ -123,27 +125,46 @@ export function SwipeableLoanCard({
 
   const activePayment = summary.nextPayment?.payment ?? summary.firstAmortPayment;
 
+  const showActions = dragging || offsetX < -1;
+
   return (
     <div className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] shadow-[var(--fl-shadow-card)] select-none">
-      {/* Revealed Red Delete Action (Owner Only) */}
-      {isOwner && (
-        <div
-          className="absolute inset-y-0 right-0 flex items-stretch"
-          style={{ width: ACTION_WIDTH }}
+      {/* Revealed Amber Edit + Red Delete Actions */}
+      <div
+        aria-hidden={!showActions}
+        className={cn(
+          "absolute inset-y-0 right-0 flex items-stretch transition-opacity duration-150",
+          showActions ? "opacity-100" : "pointer-events-none opacity-0"
+        )}
+        style={{ width: actionWidth }}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setOffsetX(0);
+            onOpenChange(false);
+            onEdit(loan);
+          }}
+          className="flex h-full flex-1 flex-col items-center justify-center gap-1 bg-amber-500 text-xs font-semibold text-white transition active:brightness-90"
         >
+          <Pencil className="h-4 w-4" />
+          <span>{editLabel}</span>
+        </button>
+        {isOwner && (
           <button
             type="button"
             onClick={() => {
+              setOffsetX(0);
               onOpenChange(false);
               onRequestDelete(loan);
             }}
-            className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
+            className="flex h-full flex-1 flex-col items-center justify-center gap-1 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
           >
             <Trash2 className="h-4 w-4" />
             <span>{deleteLabel}</span>
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Foreground Sliding Card */}
       <div
@@ -214,17 +235,6 @@ export function SwipeableLoanCard({
                 </>
               )}
             </Badge>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onEdit(loan);
-              }}
-              aria-label={editLabel}
-              className="rounded-full p-1.5 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)] hover:text-[var(--fl-accent)]"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
           </div>
         </div>
 

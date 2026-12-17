@@ -17,6 +17,7 @@ import type { FamilyInfo, MemberProfile } from "@/types/ledger";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 import { UserAvatar } from "@/components/ui/user-avatar";
+import { cn } from "@/lib/utils";
 
 const ACTION_WIDTH = 80;
 const OPEN_THRESHOLD = 36;
@@ -119,17 +120,23 @@ function SwipeableMemberRow({
   };
 
   const memberIsOwner = member.role === "owner";
+  const showActions = dragging || offsetX < -1;
 
   return (
     <div className="relative overflow-hidden select-none">
       {canRemove && (
         <div
-          className="absolute inset-y-0 right-0 flex items-stretch"
+          aria-hidden={!showActions}
+          className={cn(
+            "absolute inset-y-0 right-0 flex items-stretch transition-opacity duration-150",
+            showActions ? "opacity-100" : "pointer-events-none opacity-0"
+          )}
           style={{ width: ACTION_WIDTH }}
         >
           <button
             type="button"
             onClick={() => {
+              setOffsetX(0);
               onOpenChange(false);
               onRequestRemove(member);
             }}

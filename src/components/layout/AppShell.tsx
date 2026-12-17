@@ -1380,6 +1380,16 @@ export function AppShell() {
     persistPaymentMethods([...paymentMethods, item]);
   };
 
+  const handleUpdatePaymentMethod = (
+    id: string,
+    name: string,
+    type: PaymentMethodType
+  ) => {
+    persistPaymentMethods(
+      paymentMethods.map((m) => (m.id === id ? { ...m, name, type } : m))
+    );
+  };
+
   const handleRemovePaymentMethod = (id: string) => {
     persistPaymentMethods(paymentMethods.filter((m) => m.id !== id));
   };
@@ -1820,6 +1830,7 @@ export function AppShell() {
                             paymentMethods={paymentMethods}
                             baseCurrency={activeLedger.baseCurrency}
                             locale={locale}
+                            editLabel={t.loan.editRateBtn}
                             deleteLabel={t.expense.delete}
                             isOpen={openSwipeId === row.key}
                             onOpenChange={(open) =>
@@ -1827,9 +1838,18 @@ export function AppShell() {
                                 open ? row.key : openSwipeId === row.key ? null : openSwipeId
                               )
                             }
-                            onEdit={(expense) => {
+                            onInspect={(expense) => {
                               if (row.loan) {
                                 setInspectingLoan(row.loan);
+                              } else {
+                                setEditingExpense(expense);
+                                setAddExpenseOpen(true);
+                              }
+                            }}
+                            onEdit={(expense) => {
+                              if (row.loan) {
+                                setEditingLoan(row.loan);
+                                setLoanModalOpen(true);
                               } else {
                                 setEditingExpense(expense);
                                 setAddExpenseOpen(true);
@@ -1922,7 +1942,7 @@ export function AppShell() {
                   sharedLabel={t.ledger.shared}
                   privateLabel={t.ledger.private}
                   syncToggleLabel={t.ledger.syncToggle}
-                  editLabel={t.ledger.editLedger}
+                  editLabel={t.loan.editRateBtn}
                   deleteLabel={t.expense.delete}
                   isOpen={openLedgerSwipeId === l.id}
                   onOpenChange={(open) =>
@@ -2023,7 +2043,7 @@ export function AppShell() {
                     privateLabel={t.ledger.private}
                     syncToggleLabel={t.ledger.syncToggle}
                     deleteLabel={t.expense.delete}
-                    editLabel={t.loan.editLoan}
+                    editLabel={t.loan.editRateBtn}
                     isOpen={openLoanSwipeId === loan.id}
                     onOpenChange={(open) =>
                       setOpenLoanSwipeId(
@@ -2402,6 +2422,7 @@ export function AppShell() {
             <PaymentMethodsPanel
               methods={paymentMethods}
               onAdd={handleAddPaymentMethod}
+              onUpdate={handleUpdatePaymentMethod}
               onRemove={handleRemovePaymentMethod}
             />
 
