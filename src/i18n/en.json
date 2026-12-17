@@ -166,7 +166,12 @@
     "newRate": "New Rate (%)",
     "rateNotePlaceholder": "Reason (e.g., Rate hike, Promo ended)",
     "saveRateChange": "Apply Rate",
-    "rateChangeHint": "Re-amortizes remaining principal over remaining periods starting from the effective date; past months remain unchanged."
+    "rateChangeHint": "Re-amortizes remaining principal over remaining periods starting from the effective date; past months remain unchanged.",
+    "editRateBtn": "Edit",
+    "editInitialRate": "Edit Initial Rate",
+    "editRateChange": "Edit Rate Change",
+    "saveRateEdit": "Save",
+    "rateSwipeHint": "Swipe left on any rate to edit or delete"
   },
   "ai": {
     "placeholder": "Try: Lunch 200 TWD or 幫我記帳中餐200元...",
