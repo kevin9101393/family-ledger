@@ -562,6 +562,18 @@ export async function deleteExpenseRecord(supabase: SupabaseClient, expenseId: s
   if (error) throw error;
 }
 
+export async function updateExpenseRecurring(
+  supabase: SupabaseClient,
+  expenseId: string,
+  recurring: RecurringPlan | null
+) {
+  const { error } = await supabase
+    .from("expenses")
+    .update({ recurring })
+    .eq("id", expenseId);
+  if (error) throw error;
+}
+
 export async function createLoanRecord(
   supabase: SupabaseClient,
   input: LoanFormInput & { ownerId: string; familyId: string | null }

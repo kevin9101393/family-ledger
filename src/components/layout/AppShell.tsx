@@ -38,9 +38,11 @@ import {
   type InstallmentEntry,
 } from "@/lib/installments";
 import {
+  getDueRenewalReminder,
   getRecurringOccurrenceForMonth,
   getRecurringSummaryToDate,
   getTodayLocalYmd,
+  subtractOneDayYmd,
   type RecurringOccurrence,
   type RecurringSummary,
 } from "@/lib/recurring";
@@ -79,6 +81,7 @@ import {
   renameFamilyGroup,
   updateCategoryRecord,
   updateExpenseRecord,
+  updateExpenseRecurring,
   updateLedgerRecord,
   updateLedgerSharing,
   updateLoanRecord,
@@ -114,6 +117,10 @@ import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewL
 import { SwipeableLedgerCard } from "@/components/ledgers/SwipeableLedgerCard";
 import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
 import { SwipeableExpenseRow } from "@/components/expenses/SwipeableExpenseRow";
+import {
+  RenewalReminderBanner,
+  type RenewalReminderItem,
+} from "@/components/expenses/RenewalReminderBanner";
 import { LoanModal } from "@/components/loans/LoanModal";
 import { LoanDetailModal } from "@/components/loans/LoanDetailModal";
 import { SwipeableLoanCard } from "@/components/loans/SwipeableLoanCard";
@@ -122,6 +129,7 @@ import { PaymentMethodsPanel } from "@/components/settings/PaymentMethodsPanel";
 import { CategoriesPanel } from "@/components/settings/CategoriesPanel";
 import { CategoryModal } from "@/components/categories/CategoryModal";
 import { BiometricsPanel } from "@/components/settings/BiometricsPanel";
+import { NotificationsPanel } from "@/components/settings/NotificationsPanel";
 import { DonutChart } from "@/components/stats/DonutChart";
 import { cn } from "@/lib/utils";
 
@@ -836,6 +844,94 @@ export function AppShell() {
           : 0,
     }));
   }, [statsDisplayRows, statsTotalBaseAmount]);
+
+  const dueRenewalReminders: RenewalReminderItem[] = useMemo(() => {
+    const todayYmd = getTodayLocalYmd();
+    const list: RenewalReminderItem[] = [];
+    for (const exp of expenses) {
+      if (!exp.recurring || exp.installment) continue;
+      const reminder = getDueRenewalReminder(exp, todayYmd);
+      if (!reminder) continue;
+      const cat =
+        categories.find((c) => c.id === exp.categoryId) ??
+        categories.find((c) => c.slug === "other") ??
+        DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1];
+      list.push({ expense: exp, category: cat, reminder });
+    }
+    return list.sort((a, b) => a.reminder.daysUntil - b.reminder.daysUntil);
+  }, [expenses, categories]);
+
+  const handleKeepRenewSubscription = async (
+    expense: Expense,
+    nextBillingDate: string
+  ) => {
+    if (!expense.recurring) return;
+    const nextRecurring = {
+      ...expense.recurring,
+      dismissedForDate: nextBillingDate,
+    };
+    setExpenses((prev) =>
+      prev.map((e) =>
+        e.id === expense.id ? { ...e, recurring: nextRecurring } : e
+      )
+    );
+    setSaveToast(
+      locale === "zh-TW" ? "已保留續訂，下期扣款前將再次提醒" : "Renewed — we'll remind you next cycle"
+    );
+    window.setTimeout(() => setSaveToast(null), 2600);
+
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await updateExpenseRecurring(supabase, expense.id, nextRecurring);
+      } catch {
+        await loadLiveWorkspace();
+        showSyncError("更新提醒狀態失敗，請重試。", "Failed to update reminder. Please retry.");
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    }
+  };
+
+  const handleCancelSubscription = async (
+    expense: Expense,
+    nextBillingDate: string
+  ) => {
+    if (!expense.recurring) return;
+    const stopDate = subtractOneDayYmd(nextBillingDate);
+    const nextRecurring = {
+      ...expense.recurring,
+      endDate: stopDate,
+      dismissedForDate: nextBillingDate,
+    };
+    setExpenses((prev) =>
+      prev.map((e) =>
+        e.id === expense.id ? { ...e, recurring: nextRecurring } : e
+      )
+    );
+    setSaveToast(
+      locale === "zh-TW" ? `已停止訂閱（結束日 ${stopDate}）` : `Subscription stopped (ends ${stopDate})`
+    );
+    window.setTimeout(() => setSaveToast(null), 2600);
+
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await updateExpenseRecurring(supabase, expense.id, nextRecurring);
+      } catch {
+        await loadLiveWorkspace();
+        showSyncError("停止訂閱失敗，請重試。", "Failed to stop subscription. Please retry.");
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    }
+  };
 
   const handleToggleLedgerSync = (ledger: Ledger) => {
     if (!family) {
@@ -1996,6 +2092,14 @@ export function AppShell() {
         )}
         {activeTab === "expenses" && (
           <>
+            {/* Upcoming Subscription Renewal Reminders */}
+            <RenewalReminderBanner
+              items={dueRenewalReminders}
+              baseCurrency={activeLedger.baseCurrency}
+              onKeepRenew={handleKeepRenewSubscription}
+              onCancelSubscription={handleCancelSubscription}
+            />
+
             {/* Summary Card */}
             <Card className="p-5">
               <div className="flex items-start justify-between gap-2">
@@ -2860,6 +2964,9 @@ export function AppShell() {
               userEmail={userEmail}
               userId={userId}
             />
+
+            {/* Foldable Push Notifications & Reminders Panel */}
+            <NotificationsPanel liveMode={liveMode} />
 
             {/* Foldable Payment Methods & Credit Cards Panel */}
             <PaymentMethodsPanel

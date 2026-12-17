@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { CalendarClock, Plus, Repeat, X } from "lucide-react";
+import { Bell, CalendarClock, Plus, Repeat, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
@@ -11,6 +11,7 @@ import {
 } from "@/lib/installments";
 import {
   formatRecurringRule,
+  getNextBillingDateFromToday,
   getTodayLocalYmd,
   normalizeRecurringPlan,
 } from "@/lib/recurring";
@@ -35,6 +36,7 @@ import { cn } from "@/lib/utils";
 
 const CURRENCIES: CurrencyCode[] = ["TWD", "RMB", "JPY", "USD", "EUR", "KRW", "GBP"];
 const INSTALLMENT_PRESETS = [3, 6, 12, 24];
+const REMINDER_PRESETS = [0, 1, 3, 7, 14];
 
 interface AddExpenseModalProps {
   open: boolean;
@@ -97,6 +99,7 @@ export function AddExpenseModal({
     String(new Date().getMonth() + 1)
   );
   const [recEndDate, setRecEndDate] = useState("");
+  const [recReminderDays, setRecReminderDays] = useState<number>(0);
 
   useEffect(() => {
     if (open && selectedCategoryOverride) {
@@ -179,12 +182,14 @@ export function AddExpenseModal({
           String(editingExpense.recurring.billingMonth ?? parsedDate.month)
         );
         setRecEndDate(editingExpense.recurring.endDate || "");
+        setRecReminderDays(editingExpense.recurring.reminderDaysBefore ?? 0);
       } else {
         setIsRecurring(false);
         setRecFrequency("monthly");
         setRecBillingDay(String(parsedDate.day));
         setRecBillingMonth(String(parsedDate.month));
         setRecEndDate("");
+        setRecReminderDays(0);
       }
     } else {
       const initialLedgerId = requireLedgerSelection ? "" : activeLedger.id;
@@ -216,6 +221,7 @@ export function AddExpenseModal({
       setRecBillingDay(String(parsedToday.day));
       setRecBillingMonth(String(parsedToday.month));
       setRecEndDate("");
+      setRecReminderDays(0);
       if (currentUserId) {
         setPaidById(currentUserId);
       }
@@ -261,19 +267,49 @@ export function AddExpenseModal({
 
   const recurringPreviewPlan: RecurringPlan | null = useMemo(() => {
     if (!isRecurring || isInstallment) return null;
+    const prevRec = editingExpense?.recurring;
+    const nextBillingDay = parseInt(recBillingDay, 10) || parseYmd(date).day;
+    const nextBillingMonth =
+      recFrequency === "yearly"
+        ? parseInt(recBillingMonth, 10) || parseYmd(date).month
+        : undefined;
+    const scheduleUnchanged =
+      Boolean(prevRec) &&
+      prevRec?.frequency === recFrequency &&
+      prevRec?.billingDay === nextBillingDay &&
+      prevRec?.billingMonth === nextBillingMonth;
+
     return normalizeRecurringPlan(
       {
         frequency: recFrequency,
-        billingDay: parseInt(recBillingDay, 10) || parseYmd(date).day,
-        billingMonth:
-          recFrequency === "yearly"
-            ? parseInt(recBillingMonth, 10) || parseYmd(date).month
-            : undefined,
+        billingDay: nextBillingDay,
+        billingMonth: nextBillingMonth,
         endDate: recEndDate.trim() || null,
+        reminderDaysBefore: recReminderDays > 0 ? recReminderDays : null,
+        dismissedForDate: scheduleUnchanged ? prevRec?.dismissedForDate ?? null : null,
+        lastNotifiedForDate: scheduleUnchanged ? prevRec?.lastNotifiedForDate ?? null : null,
       },
       date
     );
-  }, [isRecurring, isInstallment, recFrequency, recBillingDay, recBillingMonth, recEndDate, date]);
+  }, [
+    isRecurring,
+    isInstallment,
+    recFrequency,
+    recBillingDay,
+    recBillingMonth,
+    recEndDate,
+    recReminderDays,
+    date,
+    editingExpense,
+  ]);
+
+  const recurringNextBillingDate = useMemo(() => {
+    if (!recurringPreviewPlan) return null;
+    return getNextBillingDateFromToday({
+      expenseDate: date,
+      recurring: recurringPreviewPlan,
+    });
+  }, [recurringPreviewPlan, date]);
 
   if (!open) return null;
 
@@ -920,6 +956,44 @@ export function AddExpenseModal({
                     onChange={(e) => setRecEndDate(e.target.value)}
                     className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2.5 py-1.5 text-xs outline-none focus:border-[var(--fl-success)]"
                   />
+                </div>
+
+                {/* Advance Renewal Reminder Selector */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--fl-text-muted)]">
+                      <Bell className="h-3 w-3 text-[var(--fl-warning)]" />
+                      {t.expense.recurringReminderLabel}
+                    </span>
+                    {recurringNextBillingDate && (
+                      <span className="text-[10px] font-medium text-[var(--fl-text-subtle)]">
+                        {t.expense.recurringNextBill}: {recurringNextBillingDate}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {REMINDER_PRESETS.map((days) => (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => setRecReminderDays(days)}
+                        className={cn(
+                          "rounded-[var(--fl-radius-sm)] border py-1.5 text-[11px] font-semibold transition",
+                          recReminderDays === days
+                            ? days === 0
+                              ? "border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text)]"
+                              : "border-[var(--fl-warning)] bg-[var(--fl-warning-soft)] text-[var(--fl-warning)]"
+                            : "border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)]"
+                        )}
+                      >
+                        {days === 0
+                          ? t.expense.recurringReminderOff
+                          : locale === "zh-TW"
+                            ? `${days}天前`
+                            : `${days}d`}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {/* Live Recurring Summary */}

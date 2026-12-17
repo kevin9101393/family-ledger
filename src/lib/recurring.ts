@@ -58,11 +58,32 @@ export function normalizeRecurringPlan(
       ? rawEnd.trim()
       : null;
 
+  const rawRem = Number(obj.reminderDaysBefore ?? obj.reminder_days_before);
+  const reminderDaysBefore =
+    Number.isFinite(rawRem) && rawRem > 0
+      ? Math.min(90, Math.round(rawRem))
+      : null;
+
+  const rawDismissed = obj.dismissedForDate ?? obj.dismissed_for_date;
+  const dismissedForDate =
+    typeof rawDismissed === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawDismissed.trim())
+      ? rawDismissed.trim()
+      : null;
+
+  const rawNotified = obj.lastNotifiedForDate ?? obj.last_notified_for_date;
+  const lastNotifiedForDate =
+    typeof rawNotified === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawNotified.trim())
+      ? rawNotified.trim()
+      : null;
+
   return {
     frequency,
     billingDay,
     ...(frequency === "yearly" ? { billingMonth } : {}),
     endDate,
+    ...(reminderDaysBefore ? { reminderDaysBefore } : {}),
+    ...(dismissedForDate ? { dismissedForDate } : {}),
+    ...(lastNotifiedForDate ? { lastNotifiedForDate } : {}),
   };
 }
 
@@ -255,4 +276,74 @@ export function formatRecurringPillLabel(
   return billedCount > 0
     ? `${rule} · ${perPeriodFormatted}/${unitEn} (${billedCount} billed)`
     : `${rule} · ${perPeriodFormatted}/${unitEn} (Upcoming)`;
+}
+
+export function diffDaysYmd(fromYmd: string, toYmd: string): number {
+  const a = parseYmd(fromYmd);
+  const b = parseYmd(toYmd);
+  const utcA = Date.UTC(a.year, a.month - 1, a.day);
+  const utcB = Date.UTC(b.year, b.month - 1, b.day);
+  return Math.round((utcB - utcA) / 86_400_000);
+}
+
+export function subtractOneDayYmd(ymd: string): string {
+  const p = parseYmd(ymd);
+  const d = new Date(Date.UTC(p.year, p.month - 1, p.day - 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(
+    d.getUTCDate()
+  ).padStart(2, "0")}`;
+}
+
+export function getNextBillingDateFromToday(
+  expense: {
+    expenseDate: string;
+    recurring?: RecurringPlan | null;
+  },
+  todayYmd: string = getTodayLocalYmd()
+): string | null {
+  const plan = normalizeRecurringPlan(expense.recurring, expense.expenseDate);
+  if (!plan) return null;
+  if (plan.endDate && plan.endDate < todayYmd) return null;
+
+  const anchor = getFirstBillingAnchor(expense.expenseDate, plan);
+  const maxSteps = plan.frequency === "yearly" ? 100 : 600;
+  for (let i = 0; i < maxSteps; i++) {
+    const date = getNthBillingDate(anchor, plan, i);
+    if (plan.endDate && date > plan.endDate) return null;
+    if (date >= todayYmd) return date;
+  }
+  return null;
+}
+
+export interface DueRenewalReminder {
+  nextBillingDate: string;
+  daysUntil: number;
+  reminderDaysBefore: number;
+}
+
+export function getDueRenewalReminder(
+  expense: {
+    expenseDate: string;
+    recurring?: RecurringPlan | null;
+  },
+  todayYmd: string = getTodayLocalYmd()
+): DueRenewalReminder | null {
+  const plan = normalizeRecurringPlan(expense.recurring, expense.expenseDate);
+  if (!plan || !plan.reminderDaysBefore || plan.reminderDaysBefore <= 0) return null;
+
+  const nextBillingDate = getNextBillingDateFromToday(
+    { expenseDate: expense.expenseDate, recurring: plan },
+    todayYmd
+  );
+  if (!nextBillingDate) return null;
+  if (plan.dismissedForDate === nextBillingDate) return null;
+
+  const daysUntil = diffDaysYmd(todayYmd, nextBillingDate);
+  if (daysUntil < 0 || daysUntil > plan.reminderDaysBefore) return null;
+
+  return {
+    nextBillingDate,
+    daysUntil,
+    reminderDaysBefore: plan.reminderDaysBefore,
+  };
 }

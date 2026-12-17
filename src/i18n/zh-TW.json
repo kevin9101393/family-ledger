@@ -106,6 +106,15 @@
     "recurringUpcoming": "下期預告",
     "recurringNotStarted": "尚未扣款",
     "recurringEnded": "已停止",
+    "recurringReminderLabel": "扣款前提醒",
+    "recurringReminderOff": "不提醒",
+    "recurringNextBill": "下次扣款日",
+    "renewalBannerTitle": "訂閱即將扣款",
+    "renewalKeepBtn": "續訂 / 保留",
+    "renewalCancelBtn": "退訂 / 停止",
+    "renewalCancelTitle": "確定停止這筆訂閱？",
+    "renewalCancelDesc": "已記錄的歷史帳目會完整保留，並自動在下次扣款日前停止扣款。請記得也要到該服務官網取消續約。",
+    "renewalCancelConfirm": "停止訂閱",
     "recurringDeleteNote": "這是一筆定期支出，刪除後會一併移除全部歷史與未來扣款紀錄。若只是取消訂閱，建議點進編輯並設定「結束日期」。",
     "periodAllTime": "全部期間",
     "periodThisMonth": "本月",
@@ -275,6 +284,16 @@
     "biometricsAutoSignOutHint": "為保護隱私，App 閒置 10 分鐘後會自動登出。",
     "biometricsSaved": "已啟用生物辨識登入",
     "biometricsDisabled": "已停用生物辨識登入",
-    "biometricsServerMissing": "伺服器尚未設定 SUPABASE_SERVICE_ROLE_KEY，請先在 Vercel / .env.local 加入金鑰。"
+    "biometricsServerMissing": "伺服器尚未設定 SUPABASE_SERVICE_ROLE_KEY，請先在 Vercel / .env.local 加入金鑰。",
+    "notificationsTitle": "通知與續訂提醒",
+    "pushToggleLabel": "手機推播通知（鎖定畫面提醒）",
+    "pushEnabled": "已啟用",
+    "pushOff": "未啟用",
+    "pushDesc": "在訂閱扣款前每天早上 09:00 推送通知到手機，提醒你決定續訂或退訂。",
+    "pushSendTest": "發送測試通知",
+    "pushTestSent": "已發送測試通知！",
+    "pushUnsupported": "此瀏覽器不支援推播通知，請先將 Family Ledger「加入主畫面」並從主畫面開啟。",
+    "pushDenied": "通知權限已被系統或瀏覽器封鎖，請先在手機設定中開啟通知權限後重試。",
+    "pushServerMissing": "伺服器尚未設定 VAPID 金鑰，請先在 Vercel 加入 NEXT_PUBLIC_VAPID_PUBLIC_KEY 與 VAPID_PRIVATE_KEY。"
   }
 }

@@ -34,7 +34,9 @@ export async function updateSession(request: NextRequest) {
   const isAuthRoute =
     pathname.startsWith("/login") ||
     pathname.startsWith("/auth") ||
-    pathname.startsWith("/api/auth/");
+    pathname.startsWith("/api/auth/") ||
+    pathname.startsWith("/api/cron/") ||
+    pathname === "/sw.js";
 
   if (!user && !isAuthRoute) {
     const loginUrl = request.nextUrl.clone();

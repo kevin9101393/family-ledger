@@ -20,6 +20,9 @@ export interface RecurringPlan {
   billingDay: number; // 1..31
   billingMonth?: number; // 1..12 (used when frequency === "yearly")
   endDate?: string | null; // optional YYYY-MM-DD (inclusive stop date)
+  reminderDaysBefore?: number | null; // optional advance reminder window (e.g., 1, 3, 7, 14)
+  dismissedForDate?: string | null; // YYYY-MM-DD of upcoming billing date already acknowledged/renewed
+  lastNotifiedForDate?: string | null; // YYYY-MM-DD of upcoming billing date already pushed via OS cron
 }
 
 export interface PaymentMethodItem {
