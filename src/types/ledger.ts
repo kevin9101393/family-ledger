@@ -60,6 +60,7 @@ export interface Ledger {
   startDate?: string | null;
   endDate?: string | null;
   dateRange?: string;
+  deletedAt?: string | null;
 }
 
 export interface Category {
@@ -98,6 +99,7 @@ export interface Expense {
   source: "manual" | "ai";
   installment?: InstallmentPlan | null;
   recurring?: RecurringPlan | null;
+  deletedAt?: string | null;
 }
 
 export interface ProposedExpense {
@@ -115,6 +117,7 @@ export interface ProposedExpense {
   paidById?: string;
   installment?: InstallmentPlan | null;
   recurring?: RecurringPlan | null;
+  deletedAt?: string | null;
 }
 
 export interface LoanRateChange {
@@ -147,6 +150,7 @@ export interface Loan {
   paidBy: string;
   paidById?: string;
   note: string;
+  deletedAt?: string | null;
 }
 
 export interface LoanFormInput {
@@ -168,4 +172,5 @@ export interface LoanFormInput {
   paidBy: string;
   paidById?: string;
   note: string;
+  deletedAt?: string | null;
 }

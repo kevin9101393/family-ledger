@@ -637,6 +637,7 @@ Rules:
         paid_by: string;
         installment?: unknown;
         recurring?: unknown;
+        deleted_at?: string | null;
       }[] = [];
 
       if (targetLedgerIds.length > 0) {
@@ -681,7 +682,10 @@ Rules:
 
         const baseCols =
           "ledger_id, amount, currency, base_amount, expense_date, title, note, location, payment_method, category_id, paid_by";
-        const firstRes = await buildQuery(`${baseCols}, installment, recurring`, false);
+        let firstRes = await buildQuery(`${baseCols}, installment, recurring, deleted_at`, false);
+        if (firstRes.error && firstRes.error.message?.includes("deleted_at")) {
+          firstRes = await buildQuery(`${baseCols}, installment, recurring`, false);
+        }
         if (firstRes.error && firstRes.error.message?.includes("recurring")) {
           const fallbackInstRes = await buildQuery(`${baseCols}, installment`, false);
           if (fallbackInstRes.error && fallbackInstRes.error.message?.includes("installment")) {
@@ -717,6 +721,7 @@ Rules:
       }[] = [];
 
       for (const r of rawList) {
+        if (r.deleted_at) continue;
         const instPlan = normalizeInstallmentPlan(r.installment, r.expense_date);
         const recPlan = !instPlan ? normalizeRecurringPlan(r.recurring, r.expense_date) : null;
 
@@ -785,7 +790,7 @@ Rules:
             .from("loans")
             .select(
               includeRateChanges
-                ? "category_id, paid_by, principal, currency, exchange_rate, annual_rate, rate_changes, term_months, grace_months, repayment_method, start_date, billing_day, payment_method"
+                ? "category_id, paid_by, principal, currency, exchange_rate, annual_rate, rate_changes, term_months, grace_months, repayment_method, start_date, billing_day, payment_method, deleted_at"
                 : "category_id, paid_by, principal, currency, exchange_rate, annual_rate, term_months, grace_months, repayment_method, start_date, billing_day, payment_method"
             );
 
@@ -814,7 +819,11 @@ Rules:
 
         let loanRows: Record<string, unknown>[] = [];
         const firstLoanRes = await buildLoanQuery(true);
-        if (firstLoanRes.error && firstLoanRes.error.message?.includes("rate_changes")) {
+        if (
+          firstLoanRes.error &&
+          (firstLoanRes.error.message?.includes("rate_changes") ||
+            firstLoanRes.error.message?.includes("deleted_at"))
+        ) {
           const fallbackLoanRes = await buildLoanQuery(false);
           if (!fallbackLoanRes.error && Array.isArray(fallbackLoanRes.data)) {
             loanRows = fallbackLoanRes.data as unknown as Record<string, unknown>[];
@@ -826,6 +835,7 @@ Rules:
         if (loanRows.length > 0) {
           const upperBound = dateTo || today;
           for (const lr of loanRows) {
+            if (lr.deleted_at) continue;
             const schedule = generateLoanSchedule(
               {
                 principal: Number(lr.principal || 0),

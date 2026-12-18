@@ -79,6 +79,12 @@ import {
   regenerateFamilyInviteCode,
   removeFamilyMember,
   renameFamilyGroup,
+  restoreExpenseRecord,
+  restoreLedgerRecord,
+  restoreLoanRecord,
+  softDeleteExpenseRecord,
+  softDeleteLedgerRecord,
+  softDeleteLoanRecord,
   updateCategoryRecord,
   updateExpenseRecord,
   updateExpenseRecurring,
@@ -130,6 +136,8 @@ import { CategoriesPanel } from "@/components/settings/CategoriesPanel";
 import { CategoryModal } from "@/components/categories/CategoryModal";
 import { BiometricsPanel } from "@/components/settings/BiometricsPanel";
 import { NotificationsPanel } from "@/components/settings/NotificationsPanel";
+import { TrashPanel } from "@/components/settings/TrashPanel";
+import { DataExportPanel } from "@/components/settings/DataExportPanel";
 import { DonutChart } from "@/components/stats/DonutChart";
 import { cn } from "@/lib/utils";
 
@@ -336,6 +344,9 @@ export function AppShell() {
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>(liveMode ? [] : INITIAL_EXPENSES);
   const [loans, setLoans] = useState<Loan[]>([]);
+  const [trashedLedgers, setTrashedLedgers] = useState<Ledger[]>([]);
+  const [trashedExpenses, setTrashedExpenses] = useState<Expense[]>([]);
+  const [trashedLoans, setTrashedLoans] = useState<Loan[]>([]);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [statsSwitcherOpen, setStatsSwitcherOpen] = useState(false);
@@ -447,6 +458,9 @@ export function AppShell() {
     setLedgers(snapshot.ledgers);
     setExpenses(snapshot.expenses);
     setLoans(snapshot.loans);
+    setTrashedLedgers(snapshot.trashedLedgers);
+    setTrashedExpenses(snapshot.trashedExpenses);
+    setTrashedLoans(snapshot.trashedLoans);
     setExcludedLedgerIds(snapshot.profile.excludedLedgerIds);
     setPaymentMethods(snapshot.profile.paymentMethods);
     try {
@@ -1084,24 +1098,32 @@ export function AppShell() {
     const removedLedger = pendingDeleteLedger;
     const removedExpenses = expenses.filter((e) => e.ledgerId === removedLedger.id);
     const prevActiveId = activeLedgerId;
+    const deletedAt = new Date().toISOString();
+    const trashedLedger: Ledger = { ...removedLedger, deletedAt };
 
     setPendingDeleteLedger(null);
     setLedgers((prev) => prev.filter((l) => l.id !== removedLedger.id));
     setExpenses((prev) => prev.filter((e) => e.ledgerId !== removedLedger.id));
+    setTrashedLedgers((prev) => [trashedLedger, ...prev.filter((l) => l.id !== removedLedger.id)]);
     setExcludedLedgerIds((prev) => prev.filter((id) => id !== removedLedger.id));
     if (activeLedgerId === removedLedger.id) {
       setActiveLedgerId(CENTRAL_LEDGER_ID);
     }
+    setSaveToast(
+      locale === "zh-TW" ? "已移至垃圾桶（保留 30 天）" : "Moved to Trash (kept for 30 days)"
+    );
+    window.setTimeout(() => setSaveToast(null), 2400);
 
     if (liveMode && !removedLedger.id.startsWith("temp-")) {
       const supabase = createClient();
       if (supabase) {
         inFlightWritesRef.current += 1;
         suppressRealtimeUntilRef.current = Date.now() + 2500;
-        deleteLedgerRecord(supabase, removedLedger.id)
+        softDeleteLedgerRecord(supabase, removedLedger.id)
           .catch(() => {
             setLedgers((prev) => [...prev, removedLedger]);
             setExpenses((prev) => [...removedExpenses, ...prev]);
+            setTrashedLedgers((prev) => prev.filter((l) => l.id !== removedLedger.id));
             setActiveLedgerId(prevActiveId);
             showSyncError("刪除帳本失敗，已還原。", "Failed to delete ledger. Restored.");
           })
@@ -1268,17 +1290,26 @@ export function AppShell() {
   const handleConfirmDeleteExpense = () => {
     if (!pendingDeleteExpense) return;
     const removed = pendingDeleteExpense;
+    const deletedAt = new Date().toISOString();
+    const trashedItem: Expense = { ...removed, deletedAt };
+
     setPendingDeleteExpense(null);
     setExpenses((prev) => prev.filter((e) => e.id !== removed.id));
+    setTrashedExpenses((prev) => [trashedItem, ...prev.filter((e) => e.id !== removed.id)]);
+    setSaveToast(
+      locale === "zh-TW" ? "已移至垃圾桶（保留 30 天）" : "Moved to Trash (kept for 30 days)"
+    );
+    window.setTimeout(() => setSaveToast(null), 2400);
 
     if (liveMode && !removed.id.startsWith("temp-")) {
       const supabase = createClient();
       if (supabase) {
         inFlightWritesRef.current += 1;
         suppressRealtimeUntilRef.current = Date.now() + 2000;
-        deleteExpenseRecord(supabase, removed.id)
+        softDeleteExpenseRecord(supabase, removed.id)
           .catch(() => {
             setExpenses((prev) => [removed, ...prev]);
+            setTrashedExpenses((prev) => prev.filter((e) => e.id !== removed.id));
             showSyncError("刪除消費失敗，已還原。", "Failed to delete expense. Restored.");
           })
           .finally(() => {
@@ -1409,23 +1440,180 @@ export function AppShell() {
   const handleConfirmDeleteLoan = () => {
     if (!pendingDeleteLoan) return;
     const removed = pendingDeleteLoan;
+    const deletedAt = new Date().toISOString();
+    const trashedItem: Loan = { ...removed, deletedAt };
+
     setPendingDeleteLoan(null);
     if (inspectingLoan?.id === removed.id) setInspectingLoan(null);
     setLoans((prev) => prev.filter((l) => l.id !== removed.id));
+    setTrashedLoans((prev) => [trashedItem, ...prev.filter((l) => l.id !== removed.id)]);
+    setSaveToast(
+      locale === "zh-TW" ? "已移至垃圾桶（保留 30 天）" : "Moved to Trash (kept for 30 days)"
+    );
+    window.setTimeout(() => setSaveToast(null), 2400);
 
     if (liveMode && !removed.id.startsWith("temp-")) {
       const supabase = createClient();
       if (supabase) {
         inFlightWritesRef.current += 1;
         suppressRealtimeUntilRef.current = Date.now() + 2000;
-        deleteLoanRecord(supabase, removed.id)
+        softDeleteLoanRecord(supabase, removed.id)
           .catch(() => {
             setLoans((prev) => [removed, ...prev]);
+            setTrashedLoans((prev) => prev.filter((l) => l.id !== removed.id));
             showSyncError("刪除貸款失敗，已還原。", "Failed to delete loan. Restored.");
           })
           .finally(() => {
             inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
           });
+      }
+    }
+  };
+
+  const handleRestoreExpense = async (expense: Expense) => {
+    const restored: Expense = { ...expense, deletedAt: null };
+    setTrashedExpenses((prev) => prev.filter((e) => e.id !== expense.id));
+    setExpenses((prev) => [restored, ...prev.filter((e) => e.id !== expense.id)]);
+    setSaveToast(locale === "zh-TW" ? "已還原消費紀錄" : "Expense restored");
+    window.setTimeout(() => setSaveToast(null), 2200);
+
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await restoreExpenseRecord(supabase, expense.id);
+      } catch {
+        await loadLiveWorkspace();
+        showSyncError("還原失敗，請重試。", "Failed to restore item.");
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    }
+  };
+
+  const handleRestoreLedger = async (ledger: Ledger) => {
+    const restored: Ledger = { ...ledger, deletedAt: null };
+    setTrashedLedgers((prev) => prev.filter((l) => l.id !== ledger.id));
+    setLedgers((prev) => [...prev.filter((l) => l.id !== ledger.id), restored]);
+    setSaveToast(locale === "zh-TW" ? "已還原帳本" : "Ledger restored");
+    window.setTimeout(() => setSaveToast(null), 2200);
+
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await restoreLedgerRecord(supabase, ledger.id);
+        await loadLiveWorkspace();
+      } catch {
+        await loadLiveWorkspace();
+        showSyncError("還原失敗，請重試。", "Failed to restore ledger.");
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    }
+  };
+
+  const handleRestoreLoan = async (loan: Loan) => {
+    const restored: Loan = { ...loan, deletedAt: null };
+    setTrashedLoans((prev) => prev.filter((l) => l.id !== loan.id));
+    setLoans((prev) => [restored, ...prev.filter((l) => l.id !== loan.id)]);
+    setSaveToast(locale === "zh-TW" ? "已還原貸款" : "Loan restored");
+    window.setTimeout(() => setSaveToast(null), 2200);
+
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await restoreLoanRecord(supabase, loan.id);
+      } catch {
+        await loadLiveWorkspace();
+        showSyncError("還原失敗，請重試。", "Failed to restore loan.");
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    }
+  };
+
+  const handlePermanentDeleteExpense = async (expenseId: string) => {
+    setTrashedExpenses((prev) => prev.filter((e) => e.id !== expenseId));
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await deleteExpenseRecord(supabase, expenseId);
+      } catch {
+        await loadLiveWorkspace();
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    }
+  };
+
+  const handlePermanentDeleteLedger = async (ledgerId: string) => {
+    setTrashedLedgers((prev) => prev.filter((l) => l.id !== ledgerId));
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await deleteLedgerRecord(supabase, ledgerId);
+      } catch {
+        await loadLiveWorkspace();
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    }
+  };
+
+  const handlePermanentDeleteLoan = async (loanId: string) => {
+    setTrashedLoans((prev) => prev.filter((l) => l.id !== loanId));
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await deleteLoanRecord(supabase, loanId);
+      } catch {
+        await loadLiveWorkspace();
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    }
+  };
+
+  const handleEmptyTrash = async () => {
+    const expIds = trashedExpenses.map((e) => e.id);
+    const ledgerIds = trashedLedgers.map((l) => l.id);
+    const loanIds = trashedLoans.map((l) => l.id);
+    setTrashedExpenses([]);
+    setTrashedLedgers([]);
+    setTrashedLoans([]);
+
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await Promise.all([
+          ...expIds.map((id) => deleteExpenseRecord(supabase, id)),
+          ...loanIds.map((id) => deleteLoanRecord(supabase, id)),
+          ...ledgerIds.map((id) => deleteLedgerRecord(supabase, id)),
+        ]);
+      } catch {
+        await loadLiveWorkspace();
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
       }
     }
   };
@@ -2967,6 +3155,30 @@ export function AppShell() {
 
             {/* Foldable Push Notifications & Reminders Panel */}
             <NotificationsPanel liveMode={liveMode} />
+
+            {/* Foldable 30-Day Trash Bin Panel */}
+            <TrashPanel
+              trashedExpenses={trashedExpenses}
+              trashedLedgers={trashedLedgers}
+              trashedLoans={trashedLoans}
+              categories={categories}
+              baseCurrency={activeLedger.baseCurrency}
+              onRestoreExpense={handleRestoreExpense}
+              onRestoreLedger={handleRestoreLedger}
+              onRestoreLoan={handleRestoreLoan}
+              onPermanentDeleteExpense={handlePermanentDeleteExpense}
+              onPermanentDeleteLedger={handlePermanentDeleteLedger}
+              onPermanentDeleteLoan={handlePermanentDeleteLoan}
+              onEmptyTrash={handleEmptyTrash}
+            />
+
+            {/* Foldable Manual Data Export Panel (CSV / JSON) */}
+            <DataExportPanel
+              ledgers={ledgers}
+              categories={categories}
+              expenses={expenses}
+              loans={loans}
+            />
 
             {/* Foldable Payment Methods & Credit Cards Panel */}
             <PaymentMethodsPanel

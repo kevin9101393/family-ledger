@@ -36,6 +36,18 @@ export interface WorkspaceSnapshot {
   categories: Category[];
   expenses: Expense[];
   loans: Loan[];
+  trashedLedgers: Ledger[];
+  trashedExpenses: Expense[];
+  trashedLoans: Loan[];
+}
+
+export const TRASH_RETENTION_DAYS = 30;
+
+function isTrashExpired(deletedAt?: string | null, days = TRASH_RETENTION_DAYS): boolean {
+  if (!deletedAt) return false;
+  const ts = Date.parse(deletedAt);
+  if (!Number.isFinite(ts)) return false;
+  return Date.now() - ts > days * 86_400_000;
 }
 
 function formatDateRange(start?: string | null, end?: string | null): string | undefined {
@@ -111,7 +123,7 @@ export async function fetchWorkspaceData(
     };
   }
 
-  const ledgers: Ledger[] = (ledgerRows ?? []).map((row) => ({
+  const allLedgers: Ledger[] = (ledgerRows ?? []).map((row) => ({
     id: row.id,
     ownerId: row.owner_id,
     familyId: row.family_id,
@@ -126,7 +138,16 @@ export async function fetchWorkspaceData(
     startDate: row.start_date,
     endDate: row.end_date,
     dateRange: formatDateRange(row.start_date, row.end_date),
+    deletedAt: (row.deleted_at as string | null) ?? null,
   }));
+
+  const ledgers = allLedgers.filter((l) => !l.deletedAt);
+  const trashedLedgers = allLedgers.filter(
+    (l) => Boolean(l.deletedAt) && !isTrashExpired(l.deletedAt)
+  );
+  const trashedLedgerIdSet = new Set(
+    allLedgers.filter((l) => Boolean(l.deletedAt)).map((l) => l.id)
+  );
 
   const categories: Category[] = (categoryRows ?? []).map((row) => ({
     id: row.id,
@@ -140,25 +161,25 @@ export async function fetchWorkspaceData(
     familyId: (row.family_id as string | null) ?? null,
   }));
 
-  const ledgerIds = ledgers.map((l) => l.id);
-  let expenses: Expense[] = [];
-  let loans: Loan[] = [];
+  const allLedgerIds = allLedgers.map((l) => l.id);
+  let allExpenses: Expense[] = [];
+  let allLoans: Loan[] = [];
 
   const [expenseResult, loanResult] = await Promise.all([
-    ledgerIds.length > 0
+    allLedgerIds.length > 0
       ? supabase
           .from("expenses")
           .select("*")
-          .in("ledger_id", ledgerIds)
+          .in("ledger_id", allLedgerIds)
           .order("expense_date", { ascending: false })
           .order("created_at", { ascending: false })
-          .limit(300)
+          .limit(400)
       : Promise.resolve({ data: [] as Record<string, unknown>[] }),
     supabase.from("loans").select("*").order("created_at", { ascending: false }),
   ]);
 
   const expenseRows = expenseResult.data ?? [];
-  expenses = expenseRows.map((row) => {
+  allExpenses = expenseRows.map((row) => {
     const r = row as Record<string, unknown>;
     const rawTitle = r.title;
     const rawNote = typeof r.note === "string" ? r.note : "";
@@ -189,6 +210,7 @@ export async function fetchWorkspaceData(
       source: r.source === "ai" ? "ai" : "manual",
       installment: normalizeInstallmentPlan(r.installment, expDate),
       recurring: normalizeRecurringPlan(r.recurring, expDate),
+      deletedAt: (r.deleted_at as string | null) ?? null,
     };
   });
 
@@ -200,7 +222,7 @@ export async function fetchWorkspaceData(
       categories[categories.length - 1]?.id ??
       "other";
 
-    loans = loanResult.data.map((row) => ({
+    allLoans = loanResult.data.map((row) => ({
       id: row.id as string,
       ownerId: (row.owner_id as string | null) ?? (row.created_by as string | undefined),
       familyId: (row.family_id as string | null) ?? null,
@@ -229,7 +251,29 @@ export async function fetchWorkspaceData(
       paidBy: profileNameMap.get(row.paid_by) ?? "Member",
       paidById: row.paid_by as string,
       note: typeof row.note === "string" ? row.note : "",
+      deletedAt: (row.deleted_at as string | null) ?? null,
     }));
+  }
+
+  const expenses = allExpenses.filter(
+    (e) => !e.deletedAt && !trashedLedgerIdSet.has(e.ledgerId)
+  );
+  const trashedExpenses = allExpenses.filter(
+    (e) => Boolean(e.deletedAt) && !isTrashExpired(e.deletedAt)
+  );
+
+  const loans = allLoans.filter((loan) => !loan.deletedAt);
+  const trashedLoans = allLoans.filter(
+    (loan) => Boolean(loan.deletedAt) && !isTrashExpired(loan.deletedAt)
+  );
+
+  // Fire-and-forget cleanup of any trashed items older than 30 days
+  const hasExpiredTrash =
+    allLedgers.some((l) => isTrashExpired(l.deletedAt)) ||
+    allExpenses.some((e) => isTrashExpired(e.deletedAt)) ||
+    allLoans.some((loan) => isTrashExpired(loan.deletedAt));
+  if (hasExpiredTrash) {
+    void purgeExpiredTrashRecords(supabase).catch(() => {});
   }
 
   const rawExcluded = profileRow?.excluded_ledger_ids;
@@ -265,6 +309,9 @@ export async function fetchWorkspaceData(
     categories,
     expenses,
     loans,
+    trashedLedgers,
+    trashedExpenses,
+    trashedLoans,
   };
 }
 
@@ -560,6 +607,108 @@ export async function updateExpenseRecord(
 export async function deleteExpenseRecord(supabase: SupabaseClient, expenseId: string) {
   const { error } = await supabase.from("expenses").delete().eq("id", expenseId);
   if (error) throw error;
+}
+
+function isMissingDeletedAtColumn(err: { code?: string; message?: string } | null): boolean {
+  if (!err) return false;
+  return (
+    err.code === "42703" ||
+    err.code === "PGRST204" ||
+    /deleted_at/i.test(err.message || "")
+  );
+}
+
+export async function softDeleteExpenseRecord(
+  supabase: SupabaseClient,
+  expenseId: string
+): Promise<string> {
+  const deletedAt = new Date().toISOString();
+  const { error } = await supabase
+    .from("expenses")
+    .update({ deleted_at: deletedAt })
+    .eq("id", expenseId);
+  if (error) {
+    if (isMissingDeletedAtColumn(error)) {
+      await deleteExpenseRecord(supabase, expenseId);
+      return deletedAt;
+    }
+    throw error;
+  }
+  return deletedAt;
+}
+
+export async function restoreExpenseRecord(supabase: SupabaseClient, expenseId: string) {
+  const { error } = await supabase
+    .from("expenses")
+    .update({ deleted_at: null })
+    .eq("id", expenseId);
+  if (error) throw error;
+}
+
+export async function softDeleteLedgerRecord(
+  supabase: SupabaseClient,
+  ledgerId: string
+): Promise<string> {
+  const deletedAt = new Date().toISOString();
+  const { error } = await supabase
+    .from("ledgers")
+    .update({ deleted_at: deletedAt })
+    .eq("id", ledgerId);
+  if (error) {
+    if (isMissingDeletedAtColumn(error)) {
+      await deleteLedgerRecord(supabase, ledgerId);
+      return deletedAt;
+    }
+    throw error;
+  }
+  return deletedAt;
+}
+
+export async function restoreLedgerRecord(supabase: SupabaseClient, ledgerId: string) {
+  const { error } = await supabase
+    .from("ledgers")
+    .update({ deleted_at: null })
+    .eq("id", ledgerId);
+  if (error) throw error;
+}
+
+export async function softDeleteLoanRecord(
+  supabase: SupabaseClient,
+  loanId: string
+): Promise<string> {
+  const deletedAt = new Date().toISOString();
+  const { error } = await supabase
+    .from("loans")
+    .update({ deleted_at: deletedAt })
+    .eq("id", loanId);
+  if (error) {
+    if (isMissingDeletedAtColumn(error)) {
+      await deleteLoanRecord(supabase, loanId);
+      return deletedAt;
+    }
+    throw error;
+  }
+  return deletedAt;
+}
+
+export async function restoreLoanRecord(supabase: SupabaseClient, loanId: string) {
+  const { error } = await supabase
+    .from("loans")
+    .update({ deleted_at: null })
+    .eq("id", loanId);
+  if (error) throw error;
+}
+
+export async function purgeExpiredTrashRecords(
+  supabase: SupabaseClient,
+  days = TRASH_RETENTION_DAYS
+) {
+  const cutoffIso = new Date(Date.now() - days * 86_400_000).toISOString();
+  await Promise.all([
+    supabase.from("expenses").delete().not("deleted_at", "is", null).lt("deleted_at", cutoffIso),
+    supabase.from("loans").delete().not("deleted_at", "is", null).lt("deleted_at", cutoffIso),
+    supabase.from("ledgers").delete().not("deleted_at", "is", null).lt("deleted_at", cutoffIso),
+  ]);
 }
 
 export async function updateExpenseRecurring(

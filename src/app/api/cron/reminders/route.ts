@@ -39,9 +39,17 @@ export async function GET(request: Request) {
 
   const todayYmd = getTodayTaipeiYmd();
 
+  // Auto-purge any trashed items older than 30 days
+  const trashCutoffIso = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  await Promise.all([
+    admin.from("expenses").delete().not("deleted_at", "is", null).lt("deleted_at", trashCutoffIso),
+    admin.from("loans").delete().not("deleted_at", "is", null).lt("deleted_at", trashCutoffIso),
+    admin.from("ledgers").delete().not("deleted_at", "is", null).lt("deleted_at", trashCutoffIso),
+  ]);
+
   const { data: expenseRows, error: expErr } = await admin
     .from("expenses")
-    .select("id, ledger_id, title, note, amount, currency, expense_date, recurring")
+    .select("id, ledger_id, title, note, amount, currency, expense_date, recurring, deleted_at")
     .not("recurring", "is", null);
 
   if (expErr || !expenseRows || expenseRows.length === 0) {
@@ -61,6 +69,7 @@ export async function GET(request: Request) {
 
   const candidates: Candidate[] = [];
   for (const row of expenseRows) {
+    if (row.deleted_at) continue;
     const plan = normalizeRecurringPlan(row.recurring, String(row.expense_date || todayYmd));
     if (!plan || !plan.reminderDaysBefore) continue;
 
