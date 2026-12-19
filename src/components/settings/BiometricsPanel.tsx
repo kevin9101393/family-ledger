@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Fingerprint, ShieldCheck } from "lucide-react";
+import { Fingerprint, Lock, ShieldCheck } from "lucide-react";
 import { startRegistration } from "@simplewebauthn/browser";
 import type { PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/browser";
 import { useI18n } from "@/i18n/context";
@@ -9,9 +9,11 @@ import { Badge } from "@/components/ui/badge";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import {
   clearStoredBiometricDevice,
+  getAutoLockEnabled,
   getDeviceDisplayLabel,
   getStoredBiometricDevice,
   isPlatformBiometricSupported,
+  setAutoLockEnabled,
   setStoredBiometricDevice,
 } from "@/lib/biometrics-client";
 import { cn } from "@/lib/utils";
@@ -24,6 +26,7 @@ interface BiometricsPanelProps {
 
 export function BiometricsPanel({ liveMode, userEmail, userId }: BiometricsPanelProps) {
   const { t } = useI18n();
+  const [autoLockEnabled, setAutoLockState] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState(liveMode);
   const [busy, setBusy] = useState(false);
@@ -73,8 +76,19 @@ export function BiometricsPanel({ liveMode, userEmail, userId }: BiometricsPanel
   }, [liveMode]);
 
   useEffect(() => {
+    setAutoLockState(getAutoLockEnabled());
     void loadStatus();
   }, [loadStatus]);
+
+  const handleToggleAutoLock = () => {
+    const next = !autoLockEnabled;
+    setAutoLockEnabled(next);
+    setAutoLockState(next);
+    setFeedback({
+      type: "ok",
+      text: next ? t.settings.autoLockSavedOn : t.settings.autoLockSavedOff,
+    });
+  };
 
   const handleToggle = async () => {
     if (busy || loadingStatus) return;
@@ -190,49 +204,85 @@ export function BiometricsPanel({ liveMode, userEmail, userId }: BiometricsPanel
       icon={<ShieldCheck className="h-4 w-4 text-[var(--fl-accent)]" />}
       title={t.settings.securityBiometrics}
       summary={
-        <Badge variant={enabled ? "success" : "muted"}>
-          {enabled ? t.settings.biometricsEnabled : t.settings.biometricsOff}
+        <Badge variant={autoLockEnabled ? "success" : "muted"}>
+          {autoLockEnabled ? t.settings.autoLockBadgeOn : t.settings.autoLockBadgeOff}
         </Badge>
       }
     >
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-3 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]">
-              <Fingerprint className="h-4 w-4" />
-            </span>
-            <span className="text-xs font-semibold text-[var(--fl-text)]">
-              {t.settings.biometricsToggleLabel}
-            </span>
+        {/* Auto Sign-Out Lock Toggle */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-3 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]">
+                <Lock className="h-4 w-4" />
+              </span>
+              <span className="text-xs font-semibold text-[var(--fl-text)]">
+                {t.settings.autoLockToggleLabel}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoLockEnabled}
+              onClick={handleToggleAutoLock}
+              className={cn(
+                "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors",
+                autoLockEnabled ? "bg-[var(--fl-accent)]" : "bg-[var(--fl-border)]"
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform",
+                  autoLockEnabled ? "translate-x-5" : "translate-x-0.5"
+                )}
+              />
+            </button>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={enabled}
-            disabled={busy || loadingStatus}
-            onClick={handleToggle}
-            className={cn(
-              "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50",
-              enabled ? "bg-[var(--fl-accent)]" : "bg-[var(--fl-border)]"
-            )}
-          >
-            <span
-              className={cn(
-                "inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform",
-                enabled ? "translate-x-5" : "translate-x-0.5"
-              )}
-            />
-          </button>
+          <p className="text-xs leading-relaxed text-[var(--fl-text-muted)]">
+            {autoLockEnabled
+              ? t.settings.autoLockEnabledDesc
+              : t.settings.autoLockDisabledDesc}
+          </p>
         </div>
 
-        <p className="text-xs leading-relaxed text-[var(--fl-text-muted)]">
-          {t.settings.biometricsDesc}
-        </p>
+        <div className="border-t border-[var(--fl-border)] pt-3">
+          <div className="flex items-center justify-between gap-3 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]">
+                <Fingerprint className="h-4 w-4" />
+              </span>
+              <span className="text-xs font-semibold text-[var(--fl-text)]">
+                {t.settings.biometricsToggleLabel}
+              </span>
+            </div>
 
-        <p className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3 py-2 text-[11px] text-[var(--fl-text-subtle)]">
-          ⏱ {t.settings.biometricsAutoSignOutHint}
-        </p>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={enabled}
+              disabled={busy || loadingStatus}
+              onClick={handleToggle}
+              className={cn(
+                "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50",
+                enabled ? "bg-[var(--fl-accent)]" : "bg-[var(--fl-border)]"
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform",
+                  enabled ? "translate-x-5" : "translate-x-0.5"
+                )}
+              />
+            </button>
+          </div>
+
+          <p className="mt-2 text-xs leading-relaxed text-[var(--fl-text-muted)]">
+            {t.settings.biometricsDesc}
+          </p>
+        </div>
 
         {!secureContext && (
           <p className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-warning-soft)] px-3 py-2 text-[11px] font-medium text-[var(--fl-warning)]">

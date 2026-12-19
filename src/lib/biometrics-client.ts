@@ -1,11 +1,37 @@
 export const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
 export const LAST_ACTIVITY_STORAGE_KEY = "fl-last-activity-at";
 export const BIOMETRIC_DEVICE_STORAGE_KEY = "fl-biometric-device";
+export const AUTO_LOCK_STORAGE_KEY = "fl-auto-lock-enabled";
+export const AUTO_LOCK_CHANGED_EVENT = "fl-auto-lock-changed";
 
 export interface StoredBiometricDevice {
   credentialId: string;
   email: string;
   userId?: string;
+}
+
+export function getAutoLockEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(AUTO_LOCK_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function setAutoLockEnabled(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(AUTO_LOCK_STORAGE_KEY, enabled ? "true" : "false");
+    if (enabled) {
+      touchLastActivity(Date.now());
+    } else {
+      clearLastActivity();
+    }
+    window.dispatchEvent(new CustomEvent(AUTO_LOCK_CHANGED_EVENT, { detail: enabled }));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function touchLastActivity(now: number = Date.now()): void {

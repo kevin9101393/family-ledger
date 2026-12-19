@@ -54,7 +54,10 @@ import {
 } from "@/lib/loans";
 import { compressAvatarFile } from "@/lib/avatar";
 import {
+  AUTO_LOCK_CHANGED_EVENT,
+  AUTO_LOCK_STORAGE_KEY,
   clearLastActivity,
+  getAutoLockEnabled,
   getLastActivity,
   INACTIVITY_TIMEOUT_MS,
   touchLastActivity,
@@ -366,6 +369,7 @@ export function AppShell() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [readReminderKeys, setReadReminderKeys] = useState<string[]>([]);
   const [reminderClockTick, setReminderClockTick] = useState(0);
+  const [autoLockEnabled, setAutoLockEnabledState] = useState<boolean>(false);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [quickCreatedCategoryId, setQuickCreatedCategoryId] = useState<string | null>(null);
@@ -2115,9 +2119,28 @@ export function AppShell() {
     }
   };
 
-  // Auto sign-out after 10 minutes of inactivity (works across active tabs and backgrounded mobile PWAs)
+  // Sync per-device auto-lock preference (off by default => stay signed in with no 10-min timeout)
   useEffect(() => {
-    if (!liveMode || loading) return;
+    setAutoLockEnabledState(getAutoLockEnabled());
+    const onAutoLockChanged = () => {
+      setAutoLockEnabledState(getAutoLockEnabled());
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === AUTO_LOCK_STORAGE_KEY) {
+        setAutoLockEnabledState(getAutoLockEnabled());
+      }
+    };
+    window.addEventListener(AUTO_LOCK_CHANGED_EVENT, onAutoLockChanged);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(AUTO_LOCK_CHANGED_EVENT, onAutoLockChanged);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  // Auto sign-out after 10 minutes of inactivity (only when user enables Auto-Lock on this device)
+  useEffect(() => {
+    if (!liveMode || loading || !autoLockEnabled) return;
 
     const triggerIdleSignOut = async () => {
       if (signingOutForIdleRef.current) return;
@@ -2190,7 +2213,7 @@ export function AppShell() {
       window.removeEventListener("pageshow", checkInactivity);
       window.clearInterval(intervalId);
     };
-  }, [liveMode, loading, router]);
+  }, [liveMode, loading, autoLockEnabled, router]);
 
   const ledgerName = (l: Ledger) => (locale === "zh-TW" ? l.nameZh : l.nameEn);
 

@@ -10,10 +10,11 @@ import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   clearStoredBiometricDevice,
+  getAutoLockEnabled,
   getStoredBiometricDevice,
   isPlatformBiometricSupported,
+  setAutoLockEnabled,
   setStoredBiometricDevice,
-  touchLastActivity,
 } from "@/lib/biometrics-client";
 import { useI18n } from "@/i18n/context";
 import { Card } from "@/components/ui/card";
@@ -29,12 +30,14 @@ export default function LoginPage() {
   const [displayName, setDisplayName] = useState("");
   const [loading, setLoading] = useState(false);
   const [biometricLoading, setBiometricLoading] = useState(false);
+  const [staySignedIn, setStaySignedIn] = useState(true);
   const [timeoutNotice, setTimeoutNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    setStaySignedIn(!getAutoLockEnabled());
     const params = new URLSearchParams(window.location.search);
     if (params.get("reason") === "timeout") {
       setTimeoutNotice(true);
@@ -113,7 +116,7 @@ export default function LoginPage() {
         });
       }
 
-      touchLastActivity(Date.now());
+      setAutoLockEnabled(!staySignedIn);
       router.push("/");
       router.refresh();
     } catch (err) {
@@ -147,7 +150,7 @@ export default function LoginPage() {
           password,
         });
         if (signInErr) throw signInErr;
-        touchLastActivity(Date.now());
+        setAutoLockEnabled(!staySignedIn);
         router.push("/");
         router.refresh();
       } else {
@@ -162,7 +165,7 @@ export default function LoginPage() {
         });
         if (signUpErr) throw signUpErr;
         if (data.session) {
-          touchLastActivity(Date.now());
+          setAutoLockEnabled(!staySignedIn);
           router.push("/");
           router.refresh();
         } else {
@@ -269,6 +272,27 @@ export default function LoginPage() {
               placeholder="••••••••"
               className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3.5 py-2.5 text-sm outline-none focus:border-[var(--fl-accent)]"
             />
+          </label>
+
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/70 px-3 py-2.5">
+            <input
+              type="checkbox"
+              checked={staySignedIn}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setStaySignedIn(next);
+                setAutoLockEnabled(!next);
+              }}
+              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[var(--fl-accent)]"
+            />
+            <span className="min-w-0">
+              <span className="block text-xs font-semibold text-[var(--fl-text)]">
+                {t.auth.staySignedInLabel}
+              </span>
+              <span className="mt-0.5 block text-[11px] leading-snug text-[var(--fl-text-muted)]">
+                {t.auth.staySignedInHint}
+              </span>
+            </span>
           </label>
 
           {error && (
