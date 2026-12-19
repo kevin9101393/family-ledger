@@ -318,5 +318,20 @@
     "dataExportDesc": "隨時將目前的帳本、消費與貸款資料下載成 CSV 或完整 JSON 備份檔。",
     "exportCsv": "匯出 CSV（Excel）",
     "exportJson": "匯出完整 JSON"
+  },
+  "notifications": {
+    "title": "通知中心",
+    "bellLabel": "開啟通知中心",
+    "unread": "則未讀",
+    "activeAlerts": "待處理提醒",
+    "upcoming": "即將到來的提醒",
+    "markRead": "標為已讀",
+    "markAllRead": "全部已讀",
+    "readBadge": "已讀",
+    "emptyActive": "太棒了！目前沒有待處理的訂閱提醒。",
+    "emptyUpcoming": "尚未排程即將到來的訂閱提醒。",
+    "tapToEditHint": "點擊項目可編輯提醒時間",
+    "triggeredAt": "提醒時間",
+    "alertsAt": "預計提醒"
   }
 }

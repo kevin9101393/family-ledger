@@ -318,5 +318,20 @@
     "dataExportDesc": "Download a copy of your active records straight to your device anytime.",
     "exportCsv": "Export CSV (Excel)",
     "exportJson": "Export Full JSON"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "bellLabel": "Notifications",
+    "unread": "unread",
+    "activeAlerts": "Active Alerts",
+    "upcoming": "Upcoming Scheduled",
+    "markRead": "Mark as Read",
+    "markAllRead": "Mark All Read",
+    "readBadge": "Read",
+    "emptyActive": "All caught up! No active subscription alerts right now.",
+    "emptyUpcoming": "No upcoming subscription reminders scheduled.",
+    "tapToEditHint": "Tap any item to edit its reminder schedule",
+    "triggeredAt": "Alerted",
+    "alertsAt": "Alerts"
   }
 }

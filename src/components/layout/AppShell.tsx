@@ -21,6 +21,7 @@ import {
   Monitor,
   Sun,
   Moon,
+  Bell,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { useTheme, type ThemePreference } from "@/components/theme/ThemeProvider";
@@ -35,10 +36,12 @@ import {
   type InstallmentEntry,
 } from "@/lib/installments";
 import {
-  getDueRenewalReminder,
+  getNextScheduledReminder,
+  getNowLocalHm,
   getRecurringOccurrenceForMonth,
   getRecurringSummaryToDate,
   getTodayLocalYmd,
+  getTriggeredRenewalAlert,
   subtractOneDayYmd,
   type RecurringOccurrence,
   type RecurringSummary,
@@ -121,9 +124,10 @@ import { SwipeableLedgerCard } from "@/components/ledgers/SwipeableLedgerCard";
 import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
 import { SwipeableExpenseRow } from "@/components/expenses/SwipeableExpenseRow";
 import {
-  RenewalReminderBanner,
-  type RenewalReminderItem,
-} from "@/components/expenses/RenewalReminderBanner";
+  NotificationCenterModal,
+  type ActiveAlertItem,
+  type UpcomingReminderItem,
+} from "@/components/expenses/NotificationCenterModal";
 import { LoanModal } from "@/components/loans/LoanModal";
 import { LoanDetailModal } from "@/components/loans/LoanDetailModal";
 import { SwipeableLoanCard } from "@/components/loans/SwipeableLoanCard";
@@ -161,6 +165,7 @@ const PAYMENT_METHODS_STORAGE_KEY = "fl-payment-methods";
 const CUSTOM_CATEGORIES_STORAGE_KEY = "fl-custom-categories";
 const STATS_EXCLUDED_LEDGERS_STORAGE_KEY = "fl-stats-excluded-ledgers";
 const STATS_EXCLUDED_LOANS_STORAGE_KEY = "fl-stats-excluded-loans";
+const READ_REMINDERS_STORAGE_KEY = "fl-read-reminder-keys";
 
 function buildDisplayRows(
   targetExpenses: Expense[],
@@ -358,6 +363,9 @@ export function AppShell() {
   const [pendingDeleteLoan, setPendingDeleteLoan] = useState<Loan | null>(null);
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [readReminderKeys, setReadReminderKeys] = useState<string[]>([]);
+  const [reminderClockTick, setReminderClockTick] = useState(0);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [quickCreatedCategoryId, setQuickCreatedCategoryId] = useState<string | null>(null);
@@ -856,21 +864,114 @@ export function AppShell() {
     }));
   }, [statsDisplayRows, statsTotalBaseAmount]);
 
-  const dueRenewalReminders: RenewalReminderItem[] = useMemo(() => {
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(READ_REMINDERS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setReadReminderKeys(parsed.filter((k): k is string => typeof k === "string").slice(-80));
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    const tick = () => setReminderClockTick((n) => n + 1);
+    const intervalId = window.setInterval(tick, 30_000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
+  const persistReadReminderKeys = useCallback((nextKeys: string[]) => {
+    const trimmed = nextKeys.slice(-80);
+    setReadReminderKeys(trimmed);
+    try {
+      window.localStorage.setItem(READ_REMINDERS_STORAGE_KEY, JSON.stringify(trimmed));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const activeRenewalAlerts: ActiveAlertItem[] = useMemo(() => {
+    // Depend on reminderClockTick so alerts fire automatically at exact HH:MM
+    void reminderClockTick;
     const todayYmd = getTodayLocalYmd();
-    const list: RenewalReminderItem[] = [];
+    const nowHm = getNowLocalHm();
+    const readSet = new Set(readReminderKeys);
+    const list: ActiveAlertItem[] = [];
     for (const exp of expenses) {
       if (!exp.recurring || exp.installment) continue;
-      const reminder = getDueRenewalReminder(exp, todayYmd);
-      if (!reminder) continue;
+      const alert = getTriggeredRenewalAlert(exp, todayYmd, nowHm);
+      if (!alert) continue;
       const cat =
         categories.find((c) => c.id === exp.categoryId) ??
         categories.find((c) => c.slug === "other") ??
         DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1];
-      list.push({ expense: exp, category: cat, reminder });
+      list.push({
+        expense: exp,
+        category: cat,
+        alert,
+        isUnread: !readSet.has(alert.readKey),
+      });
     }
-    return list.sort((a, b) => a.reminder.daysUntil - b.reminder.daysUntil);
-  }, [expenses, categories]);
+    return list.sort((a, b) => {
+      if (a.isUnread !== b.isUnread) return a.isUnread ? -1 : 1;
+      if (a.alert.daysUntil !== b.alert.daysUntil) {
+        return a.alert.daysUntil - b.alert.daysUntil;
+      }
+      return `${b.alert.triggerDate} ${b.alert.triggerTime}`.localeCompare(
+        `${a.alert.triggerDate} ${a.alert.triggerTime}`
+      );
+    });
+  }, [expenses, categories, readReminderKeys, reminderClockTick]);
+
+  const upcomingScheduledReminders: UpcomingReminderItem[] = useMemo(() => {
+    void reminderClockTick;
+    const todayYmd = getTodayLocalYmd();
+    const nowHm = getNowLocalHm();
+    const list: UpcomingReminderItem[] = [];
+    for (const exp of expenses) {
+      if (!exp.recurring || exp.installment) continue;
+      const upcoming = getNextScheduledReminder(exp, todayYmd, nowHm);
+      if (!upcoming) continue;
+      const cat =
+        categories.find((c) => c.id === exp.categoryId) ??
+        categories.find((c) => c.slug === "other") ??
+        DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1];
+      list.push({ expense: exp, category: cat, upcoming });
+    }
+    return list.sort((a, b) =>
+      a.upcoming.dateTimeKey.localeCompare(b.upcoming.dateTimeKey)
+    );
+  }, [expenses, categories, reminderClockTick]);
+
+  const unreadNotificationCount = useMemo(
+    () => activeRenewalAlerts.filter((item) => item.isUnread).length,
+    [activeRenewalAlerts]
+  );
+
+  const handleMarkReminderRead = useCallback(
+    (readKey: string) => {
+      if (readReminderKeys.includes(readKey)) return;
+      persistReadReminderKeys([...readReminderKeys, readKey]);
+    },
+    [readReminderKeys, persistReadReminderKeys]
+  );
+
+  const handleMarkAllRemindersRead = useCallback(() => {
+    const merged = new Set(readReminderKeys);
+    for (const item of activeRenewalAlerts) {
+      merged.add(item.alert.readKey);
+    }
+    persistReadReminderKeys(Array.from(merged));
+  }, [readReminderKeys, activeRenewalAlerts, persistReadReminderKeys]);
 
   const handleKeepRenewSubscription = async (
     expense: Expense,
@@ -2131,6 +2232,28 @@ export function AppShell() {
             </span>
             <ChevronDown className="h-4 w-4 text-[var(--fl-text-muted)]" />
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSwitcherOpen(false);
+              setNotificationsOpen(true);
+            }}
+            aria-label={t.notifications.bellLabel}
+            className={cn(
+              "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95",
+              unreadNotificationCount > 0
+                ? "bg-[var(--fl-warning-soft)] text-[var(--fl-warning)]"
+                : "bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)] hover:text-[var(--fl-text)]"
+            )}
+          >
+            <Bell className="h-4.5 w-4.5" />
+            {unreadNotificationCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-[var(--fl-danger)] px-1 text-[10px] leading-none font-bold text-white ring-2 ring-[var(--fl-surface)]">
+                {unreadNotificationCount > 9 ? "9+" : unreadNotificationCount}
+              </span>
+            )}
+          </button>
         </div>
 
         {/* Ledger Switcher Dropdown */}
@@ -2235,14 +2358,6 @@ export function AppShell() {
         )}
         {activeTab === "expenses" && (
           <>
-            {/* Upcoming Subscription Renewal Reminders */}
-            <RenewalReminderBanner
-              items={dueRenewalReminders}
-              baseCurrency={activeLedger.baseCurrency}
-              onKeepRenew={handleKeepRenewSubscription}
-              onCancelSubscription={handleCancelSubscription}
-            />
-
             {/* Summary Card */}
             <Card className="p-5">
               <div className="flex items-start justify-between gap-2">
@@ -3287,6 +3402,23 @@ export function AppShell() {
         onSave={(p, editingId) => handleSaveExpense(p, "manual", editingId)}
       />
 
+      <NotificationCenterModal
+        open={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        activeAlerts={activeRenewalAlerts}
+        upcomingReminders={upcomingScheduledReminders}
+        baseCurrency={activeLedger.baseCurrency}
+        onKeepRenew={handleKeepRenewSubscription}
+        onCancelSubscription={handleCancelSubscription}
+        onMarkRead={handleMarkReminderRead}
+        onMarkAllRead={handleMarkAllRemindersRead}
+        onEditExpense={(exp) => {
+          setNotificationsOpen(false);
+          setEditingExpense(exp);
+          setAddExpenseOpen(true);
+        }}
+      />
+
       <CategoryModal
         open={categoryModalOpen}
         editingCategory={editingCategory}
@@ -3472,7 +3604,15 @@ export function AppShell() {
                   active ? "text-[var(--fl-accent)]" : "text-[var(--fl-text-muted)]"
                 )}
               >
-                <Icon className="h-5 w-5" />
+                <span className="relative">
+                  <Icon className="h-5 w-5" />
+                  {id === "expenses" && unreadNotificationCount > 0 && !active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-[var(--fl-danger)] ring-2 ring-[var(--fl-surface)]"
+                    />
+                  )}
+                </span>
                 <span>{label}</span>
               </button>
             );

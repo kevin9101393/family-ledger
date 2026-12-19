@@ -512,3 +512,125 @@ export function getDueRenewalReminder(
     reminderDaysBefore: triggeredMaxDays,
   };
 }
+
+export interface TriggeredRenewalAlert {
+  nextBillingDate: string;
+  daysUntil: number;
+  latestRule: RecurringReminderRule;
+  triggerDate: string;
+  triggerTime: string;
+  triggeredCount: number;
+  readKey: string;
+}
+
+export function getTriggeredRenewalAlert(
+  expense: {
+    id: string;
+    expenseDate: string;
+    recurring?: RecurringPlan | null;
+  },
+  todayYmd: string = getTodayLocalYmd(),
+  nowTimeHm: string = getNowLocalHm()
+): TriggeredRenewalAlert | null {
+  const plan = normalizeRecurringPlan(expense.recurring, expense.expenseDate);
+  if (!plan || !plan.reminders || plan.reminders.length === 0) return null;
+
+  const nextBillingDate = getNextBillingDateFromToday(
+    { expenseDate: expense.expenseDate, recurring: plan },
+    todayYmd
+  );
+  if (!nextBillingDate) return null;
+  if (plan.dismissedForDate === nextBillingDate) return null;
+
+  const nowKey = `${todayYmd} ${normalizeReminderTime(nowTimeHm)}`;
+  const daysUntil = diffDaysYmd(todayYmd, nextBillingDate);
+  if (daysUntil < 0) return null;
+
+  // plan.reminders is sorted earliest-firing first (larger daysBefore first, earlier time first)
+  let latestMatch: {
+    rule: RecurringReminderRule;
+    triggerDate: string;
+    triggerTime: string;
+  } | null = null;
+  let triggeredCount = 0;
+
+  for (const rule of plan.reminders) {
+    const trigger = getReminderTriggerDateTime(nextBillingDate, rule);
+    if (nowKey >= trigger.dateTimeKey) {
+      triggeredCount += 1;
+      latestMatch = {
+        rule,
+        triggerDate: trigger.date,
+        triggerTime: trigger.time,
+      };
+    }
+  }
+
+  if (!latestMatch) return null;
+
+  return {
+    nextBillingDate,
+    daysUntil,
+    latestRule: latestMatch.rule,
+    triggerDate: latestMatch.triggerDate,
+    triggerTime: latestMatch.triggerTime,
+    triggeredCount,
+    readKey: `${expense.id}:${nextBillingDate}@${latestMatch.rule.id}`,
+  };
+}
+
+export interface UpcomingScheduledReminder {
+  nextBillingDate: string;
+  daysUntilBilling: number;
+  rule: RecurringReminderRule;
+  triggerDate: string;
+  triggerTime: string;
+  dateTimeKey: string;
+}
+
+export function getNextScheduledReminder(
+  expense: {
+    expenseDate: string;
+    recurring?: RecurringPlan | null;
+  },
+  todayYmd: string = getTodayLocalYmd(),
+  nowTimeHm: string = getNowLocalHm()
+): UpcomingScheduledReminder | null {
+  const plan = normalizeRecurringPlan(expense.recurring, expense.expenseDate);
+  if (!plan || !plan.reminders || plan.reminders.length === 0) return null;
+
+  let targetBillingDate = getNextBillingDateFromToday(
+    { expenseDate: expense.expenseDate, recurring: plan },
+    todayYmd
+  );
+  if (!targetBillingDate) return null;
+
+  // If the current billing cycle was already acknowledged ("Keep / Renew"),
+  // look ahead to the next billing cycle's earliest reminder.
+  if (plan.dismissedForDate === targetBillingDate) {
+    const dayAfter = subtractDaysYmd(targetBillingDate, -1);
+    targetBillingDate = getNextBillingDateFromToday(
+      { expenseDate: expense.expenseDate, recurring: plan },
+      dayAfter
+    );
+    if (!targetBillingDate) return null;
+  }
+
+  const nowKey = `${todayYmd} ${normalizeReminderTime(nowTimeHm)}`;
+
+  for (const rule of plan.reminders) {
+    const trigger = getReminderTriggerDateTime(targetBillingDate, rule);
+    if (trigger.dateTimeKey > nowKey) {
+      return {
+        nextBillingDate: targetBillingDate,
+        daysUntilBilling: diffDaysYmd(todayYmd, targetBillingDate),
+        rule,
+        triggerDate: trigger.date,
+        triggerTime: trigger.time,
+        dateTimeKey: trigger.dateTimeKey,
+      };
+    }
+  }
+
+  return null;
+}
