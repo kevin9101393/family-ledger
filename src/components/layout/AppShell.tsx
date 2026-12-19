@@ -8,8 +8,6 @@ import {
   ReceiptText,
   PieChart,
   Settings,
-  Users,
-  Lock,
   Globe,
   Plus,
   LogOut,
@@ -19,7 +17,6 @@ import {
   Camera,
   Image as ImageIcon,
   Trash2,
-  RefreshCw,
   Landmark,
   Monitor,
   Sun,
@@ -2129,55 +2126,11 @@ export function AppShell() {
                 <LedgerIcon name={activeLedger.icon} className="h-3.5 w-3.5" />
               )}
             </span>
-            <span className="max-w-[150px] truncate text-sm font-semibold">
+            <span className="max-w-[200px] truncate text-sm font-semibold">
               {ledgerName(activeLedger)}
             </span>
             <ChevronDown className="h-4 w-4 text-[var(--fl-text-muted)]" />
           </button>
-
-          <div className="flex items-center gap-1.5">
-            {isCentral ? (
-              <Badge variant="accent">
-                <Layers className="h-3 w-3" />
-                {includedLedgerIds.length}/{ledgers.length}
-              </Badge>
-            ) : (
-              <Badge variant={activeLedger.isShared ? "success" : "muted"}>
-                {activeLedger.isShared ? (
-                  <>
-                    <Users className="h-3 w-3" />
-                    {t.ledger.shared}
-                  </>
-                ) : (
-                  <>
-                    <Lock className="h-3 w-3" />
-                    {t.ledger.private}
-                  </>
-                )}
-              </Badge>
-            )}
-            <button
-              type="button"
-              onClick={handleManualReload}
-              disabled={refreshing}
-              aria-label={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
-              title={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)] transition hover:text-[var(--fl-text)] active:scale-95 disabled:opacity-60"
-            >
-              <RefreshCw className={cn("h-3.5 w-3.5", refreshing ? "animate-spin text-[var(--fl-accent)]" : "")} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingExpense(null);
-                setAddExpenseOpen(true);
-              }}
-              aria-label={t.expense.addManual}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
         </div>
 
         {/* Ledger Switcher Dropdown */}
@@ -2263,6 +2216,8 @@ export function AppShell() {
       {/* Main Content Area with Stiffer Rubber-Band Boundary Stretch on All Pages */}
       <RubberBandScroll
         enabled
+        onRefresh={handleManualReload}
+        refreshing={refreshing}
         className="flex-1 space-y-4 px-4 pt-4 pb-36"
       >
         {saveToast && (
@@ -2468,29 +2423,17 @@ export function AppShell() {
           <section className="space-y-3">
             <div className="flex items-center justify-between px-1">
               <h1 className="text-lg font-bold">{t.nav.ledgers}</h1>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleManualReload}
-                  disabled={refreshing}
-                  aria-label={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
-                  title={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
-                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)] transition hover:text-[var(--fl-text)] active:scale-95 disabled:opacity-60"
-                >
-                  <RefreshCw className={cn("h-3.5 w-3.5", refreshing ? "animate-spin text-[var(--fl-accent)]" : "")} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingLedger(null);
-                    setNewLedgerOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] bg-[var(--fl-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {t.ledger.newLedger}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingLedger(null);
+                  setNewLedgerOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] bg-[var(--fl-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t.ledger.newLedger}
+              </button>
             </div>
 
             {/* Centralized Overview Card in Ledgers Tab */}
@@ -2562,29 +2505,17 @@ export function AppShell() {
           <section className="space-y-3">
             <div className="flex items-center justify-between px-1">
               <h1 className="text-lg font-bold">{t.loan.sectionTitle}</h1>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleManualReload}
-                  disabled={refreshing}
-                  aria-label={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
-                  title={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
-                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)] transition hover:text-[var(--fl-text)] active:scale-95 disabled:opacity-60"
-                >
-                  <RefreshCw className={cn("h-3.5 w-3.5", refreshing ? "animate-spin text-[var(--fl-accent)]" : "")} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingLoan(null);
-                    setLoanModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] bg-[var(--fl-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {t.loan.addLoan}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingLoan(null);
+                  setLoanModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] bg-[var(--fl-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--fl-accent-fg)] shadow-sm active:scale-95"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t.loan.addLoan}
+              </button>
             </div>
 
             {loans.length > 0 && (
@@ -2660,23 +2591,11 @@ export function AppShell() {
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2 px-1">
                 <h1 className="text-lg font-bold">{t.stats.title}</h1>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleManualReload}
-                    disabled={refreshing}
-                    aria-label={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
-                    title={locale === "zh-TW" ? "重新整理資料" : "Reload data"}
-                    className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)] transition hover:text-[var(--fl-text)] active:scale-95 disabled:opacity-60"
-                  >
-                    <RefreshCw className={cn("h-3.5 w-3.5", refreshing ? "animate-spin text-[var(--fl-accent)]" : "")} />
-                  </button>
-                  <MonthWheelPicker
-                    value={selectedMonth}
-                    onChange={setSelectedMonth}
-                    minYear={earliestExpenseYear}
-                  />
-                </div>
+                <MonthWheelPicker
+                  value={selectedMonth}
+                  onChange={setSelectedMonth}
+                  minYear={earliestExpenseYear}
+                />
               </div>
 
               {/* Independent Multi-Select Ledger & Loan Filter directly under Spending Stats title */}
@@ -3324,6 +3243,10 @@ export function AppShell() {
               currentUserId={userId}
               expenses={expenses}
               onConfirmExpense={(p) => handleSaveExpense(p, "ai")}
+              onManualAdd={() => {
+                setEditingExpense(null);
+                setAddExpenseOpen(true);
+              }}
             />
           </div>
         </div>

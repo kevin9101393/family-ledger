@@ -1,18 +1,25 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { cn } from "@/lib/utils";
 
-const MAX_TOP_STRETCH = 48;
+const MAX_TOP_STRETCH = 68;
 const MAX_BOTTOM_STRETCH = 48;
+const REFRESH_THRESHOLD = 46;
 
 interface RubberBandScrollProps {
   enabled: boolean;
+  onRefresh?: () => Promise<void> | void;
+  refreshing?: boolean;
   className?: string;
   children: React.ReactNode;
 }
 
 export function RubberBandScroll({
   enabled,
+  onRefresh,
+  refreshing = false,
   className,
   children,
 }: RubberBandScrollProps) {
@@ -25,11 +32,23 @@ export function RubberBandScroll({
   const anchorYRef = useRef(0);
   const lockRef = useRef<"horizontal" | "vertical" | null>(null);
   const activeBoundaryRef = useRef<"top" | "bottom" | null>(null);
+  const stretchYRef = useRef(0);
+  const onRefreshRef = useRef(onRefresh);
+  const refreshingRef = useRef(refreshing);
   const wheelResetTimerRef = useRef<number | null>(null);
   const wheelAccumRef = useRef(0);
 
   useEffect(() => {
+    onRefreshRef.current = onRefresh;
+  }, [onRefresh]);
+
+  useEffect(() => {
+    refreshingRef.current = refreshing;
+  }, [refreshing]);
+
+  useEffect(() => {
     if (!enabled) {
+      stretchYRef.current = 0;
       setStretchY(0);
       setStretching(false);
     }
@@ -108,23 +127,27 @@ export function RubberBandScroll({
       if (activeBoundaryRef.current === "top") {
         if (pullDelta < 0) {
           activeBoundaryRef.current = null;
+          stretchYRef.current = 0;
           setStretching(false);
           setStretchY(0);
           return;
         }
         if (e.cancelable) e.preventDefault();
-        const damped = Math.min(MAX_TOP_STRETCH, Math.pow(pullDelta, 0.74) * 1.15);
+        const damped = Math.min(MAX_TOP_STRETCH, Math.pow(pullDelta, 0.76) * 1.28);
+        stretchYRef.current = damped;
         setStretching(true);
         setStretchY(damped);
       } else if (activeBoundaryRef.current === "bottom") {
         if (pullDelta > 0) {
           activeBoundaryRef.current = null;
+          stretchYRef.current = 0;
           setStretching(false);
           setStretchY(0);
           return;
         }
         if (e.cancelable) e.preventDefault();
         const damped = Math.min(MAX_BOTTOM_STRETCH, Math.pow(-pullDelta, 0.74) * 1.15);
+        stretchYRef.current = -damped;
         setStretching(true);
         setStretchY(-damped);
       }
@@ -132,12 +155,23 @@ export function RubberBandScroll({
 
     const onTouchEnd = () => {
       ignoreTouchRef.current = false;
+      const shouldRefresh =
+        activeBoundaryRef.current === "top" &&
+        stretchYRef.current >= REFRESH_THRESHOLD &&
+        Boolean(onRefreshRef.current) &&
+        !refreshingRef.current;
+
       if (activeBoundaryRef.current !== null) {
         activeBoundaryRef.current = null;
+        stretchYRef.current = 0;
         setStretching(false);
         setStretchY(0);
       }
       lockRef.current = null;
+
+      if (shouldRefresh) {
+        void onRefreshRef.current?.();
+      }
     };
 
     el.addEventListener("touchstart", onTouchStart, { passive: true });
@@ -198,6 +232,10 @@ export function RubberBandScroll({
     }, 120);
   };
 
+  const effectiveTopOffset = refreshing && stretchY === 0 ? 44 : stretchY;
+  const pullProgress = Math.min(1, Math.max(0, stretchY / REFRESH_THRESHOLD));
+  const readyToReload = stretchY >= REFRESH_THRESHOLD;
+  const showPullIndicator = Boolean(onRefresh) && (stretchY > 8 || refreshing);
   const scaleY = 1 + Math.min(0.02, Math.abs(stretchY) * 0.0004);
 
   return (
@@ -206,18 +244,47 @@ export function RubberBandScroll({
       onWheel={handleWheel}
       className="relative flex min-h-[calc(100dvh-72px)] flex-1 flex-col"
     >
+      {/* Pull-Down Reload Indicator */}
+      {showPullIndicator && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-2.5 right-0 left-0 z-20 flex justify-center"
+        >
+          <div
+            className={cn(
+              "flex h-8 w-8 items-center justify-center rounded-full border border-[var(--fl-border)] bg-[var(--fl-surface)] shadow-sm transition-colors",
+              readyToReload || refreshing
+                ? "border-[var(--fl-accent)]/50 text-[var(--fl-accent)]"
+                : "text-[var(--fl-text-muted)]"
+            )}
+            style={{
+              opacity: refreshing ? 1 : Math.min(1, pullProgress * 1.25),
+            }}
+          >
+            <RefreshCw
+              className={cn("h-4 w-4", refreshing ? "animate-spin" : "")}
+              style={
+                refreshing
+                  ? undefined
+                  : { transform: `rotate(${Math.round(pullProgress * 220)}deg)` }
+              }
+            />
+          </div>
+        </div>
+      )}
+
       <main
         className={className}
         style={{
           transform:
-            stretchY !== 0
-              ? `translate3d(0, ${stretchY}px, 0) scaleY(${scaleY})`
+            effectiveTopOffset !== 0
+              ? `translate3d(0, ${effectiveTopOffset}px, 0) scaleY(${scaleY})`
               : undefined,
-          transformOrigin: stretchY >= 0 ? "top center" : "bottom center",
+          transformOrigin: effectiveTopOffset >= 0 ? "top center" : "bottom center",
           transition: stretching
             ? "none"
             : "transform 260ms cubic-bezier(0.25, 1.08, 0.35, 1)",
-          willChange: stretchY !== 0 ? "transform" : "auto",
+          willChange: effectiveTopOffset !== 0 ? "transform" : "auto",
         }}
       >
         {children}

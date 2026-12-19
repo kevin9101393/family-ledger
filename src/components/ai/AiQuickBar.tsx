@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { CalendarClock, Repeat, Sparkles, Send, Check, X, HelpCircle, Loader2, Mic, Square } from "lucide-react";
+import { CalendarClock, Repeat, Sparkles, Send, Check, X, HelpCircle, Loader2, Mic, Plus, Square } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
@@ -45,6 +45,7 @@ interface AiQuickBarProps {
   currentUserId?: string;
   expenses: Expense[];
   onConfirmExpense: (proposal: ProposedExpense) => Promise<void> | void;
+  onManualAdd?: () => void;
 }
 
 const MAX_RECORD_SECONDS = 30;
@@ -235,6 +236,7 @@ export function AiQuickBar({
   currentUserId,
   expenses,
   onConfirmExpense,
+  onManualAdd,
 }: AiQuickBarProps) {
   const { locale, t } = useI18n();
   const [input, setInput] = useState("");
@@ -1292,6 +1294,16 @@ export function AiQuickBar({
               ) : (
                 <Mic className="h-4 w-4" />
               )}
+            </button>
+          )}
+          {onManualAdd && (
+            <button
+              type="button"
+              onClick={onManualAdd}
+              aria-label={t.expense.addManual}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--fl-accent)]/35 bg-[var(--fl-accent-soft)] text-[var(--fl-accent)] shadow-xs transition active:scale-95"
+            >
+              <Plus className="h-4 w-4" />
             </button>
           )}
         </form>
