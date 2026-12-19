@@ -15,14 +15,22 @@ export interface InstallmentPlan {
   startOffset?: number; // 0 = purchase month/year (default), 1 = next month/year
 }
 
+export interface RecurringReminderRule {
+  id: string;
+  daysBefore: number; // 0..90 (0 = on billing day)
+  time: string; // "HH:MM" 24-hour format (Asia/Taipei), e.g. "09:00", "21:30"
+}
+
 export interface RecurringPlan {
   frequency: RecurringFrequency;
   billingDay: number; // 1..31
   billingMonth?: number; // 1..12 (used when frequency === "yearly")
   endDate?: string | null; // optional YYYY-MM-DD (inclusive stop date)
-  reminderDaysBefore?: number | null; // optional advance reminder window (e.g., 1, 3, 7, 14)
+  reminders?: RecurringReminderRule[]; // multiple scheduled reminders with exact HH:MM
+  notifiedReminderKeys?: string[]; // "<nextBillingDate>@<ruleId>" already pushed
+  reminderDaysBefore?: number | null; // legacy single reminder field (auto-migrated)
   dismissedForDate?: string | null; // YYYY-MM-DD of upcoming billing date already acknowledged/renewed
-  lastNotifiedForDate?: string | null; // YYYY-MM-DD of upcoming billing date already pushed via OS cron
+  lastNotifiedForDate?: string | null; // legacy single-reminder dedup field
 }
 
 export interface PaymentMethodItem {

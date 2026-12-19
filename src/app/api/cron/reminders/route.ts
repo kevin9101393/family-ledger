@@ -1,16 +1,30 @@
 import { NextResponse } from "next/server";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { formatMoney } from "@/lib/currency";
-import { getDueRenewalReminder, normalizeRecurringPlan } from "@/lib/recurring";
+import {
+  getDueReminderRules,
+  normalizeRecurringPlan,
+  type DueReminderRuleMatch,
+} from "@/lib/recurring";
 import { getVapidConfig, sendWebPush } from "@/lib/web-push";
 
-function getTodayTaipeiYmd(): string {
-  return new Intl.DateTimeFormat("en-CA", {
+function getNowTaipei(): { date: string; time: string } {
+  const now = new Date();
+  const date = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Taipei",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date());
+  }).format(now);
+  const timeParts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Taipei",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+  const hh = timeParts.find((p) => p.type === "hour")?.value ?? "00";
+  const mm = timeParts.find((p) => p.type === "minute")?.value ?? "00";
+  return { date, time: `${hh === "24" ? "00" : hh}:${mm}` };
 }
 
 export async function GET(request: Request) {
@@ -37,15 +51,17 @@ export async function GET(request: Request) {
     );
   }
 
-  const todayYmd = getTodayTaipeiYmd();
+  const nowTaipei = getNowTaipei();
 
-  // Auto-purge any trashed items older than 30 days
-  const trashCutoffIso = new Date(Date.now() - 30 * 86_400_000).toISOString();
-  await Promise.all([
-    admin.from("expenses").delete().not("deleted_at", "is", null).lt("deleted_at", trashCutoffIso),
-    admin.from("loans").delete().not("deleted_at", "is", null).lt("deleted_at", trashCutoffIso),
-    admin.from("ledgers").delete().not("deleted_at", "is", null).lt("deleted_at", trashCutoffIso),
-  ]);
+  // Auto-purge expired Trash Bin records (> 30 days) once per hour at minute :00
+  if (nowTaipei.time.endsWith(":00")) {
+    const trashCutoffIso = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    await Promise.all([
+      admin.from("expenses").delete().not("deleted_at", "is", null).lt("deleted_at", trashCutoffIso),
+      admin.from("loans").delete().not("deleted_at", "is", null).lt("deleted_at", trashCutoffIso),
+      admin.from("ledgers").delete().not("deleted_at", "is", null).lt("deleted_at", trashCutoffIso),
+    ]);
+  }
 
   const { data: expenseRows, error: expErr } = await admin
     .from("expenses")
@@ -53,7 +69,12 @@ export async function GET(request: Request) {
     .not("recurring", "is", null);
 
   if (expErr || !expenseRows || expenseRows.length === 0) {
-    return NextResponse.json({ ok: true, checked: 0, sent: 0 });
+    return NextResponse.json({
+      ok: true,
+      now: `${nowTaipei.date} ${nowTaipei.time}`,
+      checked: 0,
+      sent: 0,
+    });
   }
 
   type Candidate = {
@@ -63,22 +84,21 @@ export async function GET(request: Request) {
     amount: number;
     currency: string;
     plan: NonNullable<ReturnType<typeof normalizeRecurringPlan>>;
-    nextBillingDate: string;
-    daysUntil: number;
+    dueMatches: DueReminderRuleMatch[];
   };
 
   const candidates: Candidate[] = [];
   for (const row of expenseRows) {
     if (row.deleted_at) continue;
-    const plan = normalizeRecurringPlan(row.recurring, String(row.expense_date || todayYmd));
-    if (!plan || !plan.reminderDaysBefore) continue;
+    const plan = normalizeRecurringPlan(row.recurring, String(row.expense_date || nowTaipei.date));
+    if (!plan || !plan.reminders || plan.reminders.length === 0) continue;
 
-    const due = getDueRenewalReminder(
-      { expenseDate: String(row.expense_date || todayYmd), recurring: plan },
-      todayYmd
+    const dueMatches = getDueReminderRules(
+      { expenseDate: String(row.expense_date || nowTaipei.date), recurring: plan },
+      nowTaipei.date,
+      nowTaipei.time
     );
-    if (!due) continue;
-    if (plan.lastNotifiedForDate === due.nextBillingDate) continue;
+    if (dueMatches.length === 0) continue;
 
     candidates.push({
       id: String(row.id),
@@ -87,19 +107,23 @@ export async function GET(request: Request) {
       amount: Number(row.amount || 0),
       currency: String(row.currency || "TWD"),
       plan,
-      nextBillingDate: due.nextBillingDate,
-      daysUntil: due.daysUntil,
+      dueMatches,
     });
   }
 
   if (candidates.length === 0) {
-    return NextResponse.json({ ok: true, checked: expenseRows.length, sent: 0 });
+    return NextResponse.json({
+      ok: true,
+      now: `${nowTaipei.date} ${nowTaipei.time}`,
+      checked: expenseRows.length,
+      sent: 0,
+    });
   }
 
   const ledgerIds = Array.from(new Set(candidates.map((c) => c.ledgerId)));
   const { data: ledgerRows } = await admin
     .from("ledgers")
-    .select("id, owner_id, family_id, is_shared")
+    .select("id, owner_id, family_id, is_shared, deleted_at")
     .in("id", ledgerIds);
 
   const ledgerMap = new Map<
@@ -108,6 +132,7 @@ export async function GET(request: Request) {
   >();
   const familyIds = new Set<string>();
   for (const l of ledgerRows ?? []) {
+    if (l.deleted_at) continue;
     const familyId = (l.family_id as string | null) ?? null;
     const isShared = Boolean(l.is_shared);
     ledgerMap.set(String(l.id), {
@@ -149,7 +174,12 @@ export async function GET(request: Request) {
   }
 
   if (allTargetUserIds.size === 0) {
-    return NextResponse.json({ ok: true, checked: expenseRows.length, sent: 0 });
+    return NextResponse.json({
+      ok: true,
+      now: `${nowTaipei.date} ${nowTaipei.time}`,
+      checked: expenseRows.length,
+      sent: 0,
+    });
   }
 
   const targetUserList = Array.from(allTargetUserIds);
@@ -186,13 +216,17 @@ export async function GET(request: Request) {
   }
 
   let totalSent = 0;
-  let notifiedExpenses = 0;
+  let notifiedRules = 0;
 
   for (const c of candidates) {
     const targetUsers = recipientUsersByCandidate.get(c.id);
     if (!targetUsers || targetUsers.size === 0) continue;
 
+    // If multiple overdue rules for the same billing cycle are due right now,
+    // send one clean notification for the latest due rule and mark all due rules notified.
+    const latestMatch = c.dueMatches[c.dueMatches.length - 1];
     let sentForCandidate = 0;
+
     for (const uid of targetUsers) {
       const userSubs = subsByUser.get(uid) ?? [];
       if (userSubs.length === 0) continue;
@@ -200,17 +234,17 @@ export async function GET(request: Request) {
       const loc = localeMap.get(uid) ?? "zh-TW";
       const amtStr = formatMoney(c.amount, c.currency, loc);
       const whenTextZh =
-        c.daysUntil === 0
+        latestMatch.daysUntil === 0
           ? "今天"
-          : c.daysUntil === 1
+          : latestMatch.daysUntil === 1
             ? "明天"
-            : `${c.daysUntil} 天後`;
+            : `${latestMatch.daysUntil} 天後`;
       const whenTextEn =
-        c.daysUntil === 0
+        latestMatch.daysUntil === 0
           ? "today"
-          : c.daysUntil === 1
+          : latestMatch.daysUntil === 1
             ? "tomorrow"
-            : `in ${c.daysUntil} days`;
+            : `in ${latestMatch.daysUntil} days`;
 
       const title =
         loc === "zh-TW"
@@ -218,15 +252,15 @@ export async function GET(request: Request) {
           : `⏰ Upcoming Renewal: ${c.title}`;
       const body =
         loc === "zh-TW"
-          ? `${amtStr} 將於 ${whenTextZh}（${c.nextBillingDate}）扣款。點此決定續訂或退訂。`
-          : `${amtStr} bills ${whenTextEn} (${c.nextBillingDate}). Tap to renew or cancel.`;
+          ? `${amtStr} 將於 ${whenTextZh}（${latestMatch.nextBillingDate}）扣款。點此決定續訂或退訂。`
+          : `${amtStr} bills ${whenTextEn} (${latestMatch.nextBillingDate}). Tap to renew or cancel.`;
 
       for (const sub of userSubs) {
         const res = await sendWebPush(sub, {
           title,
           body,
           url: "/",
-          tag: `fl-renewal-${c.id}-${c.nextBillingDate}`,
+          tag: `fl-renewal-${c.id}-${latestMatch.notifiedKey}`,
         });
         if (res.ok) {
           sentForCandidate += 1;
@@ -238,13 +272,21 @@ export async function GET(request: Request) {
     }
 
     if (sentForCandidate > 0) {
-      notifiedExpenses += 1;
+      notifiedRules += c.dueMatches.length;
+      const existingKeys = (c.plan.notifiedReminderKeys ?? []).filter(
+        (k) => k >= nowTaipei.date
+      );
+      const nextKeys = Array.from(
+        new Set([...existingKeys, ...c.dueMatches.map((m) => m.notifiedKey)])
+      ).slice(-40);
+
       await admin
         .from("expenses")
         .update({
           recurring: {
             ...c.plan,
-            lastNotifiedForDate: c.nextBillingDate,
+            notifiedReminderKeys: nextKeys,
+            lastNotifiedForDate: latestMatch.nextBillingDate,
           },
         })
         .eq("id", c.id);
@@ -253,10 +295,10 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     ok: true,
-    today: todayYmd,
+    now: `${nowTaipei.date} ${nowTaipei.time}`,
     checked: expenseRows.length,
-    due: candidates.length,
-    notifiedExpenses,
+    dueExpenses: candidates.length,
+    notifiedRules,
     sent: totalSent,
   });
 }

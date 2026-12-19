@@ -1,5 +1,10 @@
 import { clampBillingDate, parseYmd } from "@/lib/installments";
-import type { Locale, RecurringFrequency, RecurringPlan } from "@/types/ledger";
+import type {
+  Locale,
+  RecurringFrequency,
+  RecurringPlan,
+  RecurringReminderRule,
+} from "@/types/ledger";
 
 export interface RecurringOccurrence {
   index: number; // 1-based occurrence count since start date
@@ -22,6 +27,59 @@ export function getTodayLocalYmd(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
     now.getDate()
   ).padStart(2, "0")}`;
+}
+
+export function getNowLocalHm(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+}
+
+export function normalizeReminderTime(raw: unknown): string {
+  if (typeof raw !== "string") return "09:00";
+  const match = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+  if (!match) return "09:00";
+  const hh = Math.min(23, Math.max(0, Number(match[1])));
+  const mm = Math.min(59, Math.max(0, Number(match[2])));
+  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+
+export function normalizeRecurringReminders(
+  raw: unknown,
+  legacyDaysBefore?: number | null
+): RecurringReminderRule[] {
+  const list: RecurringReminderRule[] = [];
+  if (Array.isArray(raw)) {
+    const seenIds = new Set<string>();
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i];
+      if (!item || typeof item !== "object") continue;
+      const o = item as Record<string, unknown>;
+      const rawDays = Number(o.daysBefore ?? o.days_before);
+      if (!Number.isFinite(rawDays) || rawDays < 0) continue;
+      const daysBefore = Math.min(90, Math.max(0, Math.round(rawDays)));
+      const time = normalizeReminderTime(o.time);
+      let id = typeof o.id === "string" && o.id.trim() ? o.id.trim() : `rem-${i}-${daysBefore}`;
+      while (seenIds.has(id)) id = `${id}-${i}`;
+      seenIds.add(id);
+      list.push({ id, daysBefore, time });
+    }
+  } else if (
+    typeof legacyDaysBefore === "number" &&
+    Number.isFinite(legacyDaysBefore) &&
+    legacyDaysBefore > 0
+  ) {
+    list.push({
+      id: "legacy-rem",
+      daysBefore: Math.min(90, Math.round(legacyDaysBefore)),
+      time: "09:00",
+    });
+  }
+
+  // Sort earliest-firing first: larger daysBefore first, then earlier time
+  return list.sort((a, b) => {
+    if (b.daysBefore !== a.daysBefore) return b.daysBefore - a.daysBefore;
+    return a.time.localeCompare(b.time);
+  });
 }
 
 export function normalizeRecurringPlan(
@@ -64,6 +122,17 @@ export function normalizeRecurringPlan(
       ? Math.min(90, Math.round(rawRem))
       : null;
 
+  const hasExplicitReminders = Array.isArray(obj.reminders);
+  const reminders = normalizeRecurringReminders(
+    hasExplicitReminders ? obj.reminders : undefined,
+    hasExplicitReminders ? null : reminderDaysBefore
+  );
+
+  const rawNotifiedKeys = obj.notifiedReminderKeys ?? obj.notified_reminder_keys;
+  const notifiedReminderKeys = Array.isArray(rawNotifiedKeys)
+    ? rawNotifiedKeys.filter((v): v is string => typeof v === "string" && v.includes("@")).slice(-40)
+    : [];
+
   const rawDismissed = obj.dismissedForDate ?? obj.dismissed_for_date;
   const dismissedForDate =
     typeof rawDismissed === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawDismissed.trim())
@@ -81,7 +150,8 @@ export function normalizeRecurringPlan(
     billingDay,
     ...(frequency === "yearly" ? { billingMonth } : {}),
     endDate,
-    ...(reminderDaysBefore ? { reminderDaysBefore } : {}),
+    ...(reminders.length > 0 ? { reminders } : {}),
+    ...(notifiedReminderKeys.length > 0 ? { notifiedReminderKeys } : {}),
     ...(dismissedForDate ? { dismissedForDate } : {}),
     ...(lastNotifiedForDate ? { lastNotifiedForDate } : {}),
   };
@@ -286,12 +356,93 @@ export function diffDaysYmd(fromYmd: string, toYmd: string): number {
   return Math.round((utcB - utcA) / 86_400_000);
 }
 
-export function subtractOneDayYmd(ymd: string): string {
+export function subtractDaysYmd(ymd: string, days: number): string {
   const p = parseYmd(ymd);
-  const d = new Date(Date.UTC(p.year, p.month - 1, p.day - 1));
+  const d = new Date(Date.UTC(p.year, p.month - 1, p.day - days));
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(
     d.getUTCDate()
   ).padStart(2, "0")}`;
+}
+
+export function subtractOneDayYmd(ymd: string): string {
+  return subtractDaysYmd(ymd, 1);
+}
+
+export function getReminderTriggerDateTime(
+  nextBillingDate: string,
+  rule: RecurringReminderRule
+): { date: string; time: string; dateTimeKey: string } {
+  const date = subtractDaysYmd(nextBillingDate, rule.daysBefore);
+  const time = normalizeReminderTime(rule.time);
+  return { date, time, dateTimeKey: `${date} ${time}` };
+}
+
+export function formatReminderRuleLabel(
+  rule: RecurringReminderRule,
+  locale: Locale
+): string {
+  if (locale === "zh-TW") {
+    return rule.daysBefore === 0
+      ? `扣款當天 ${rule.time}`
+      : `扣款前 ${rule.daysBefore} 天 ${rule.time}`;
+  }
+  return rule.daysBefore === 0
+    ? `On billing day · ${rule.time}`
+    : `${rule.daysBefore}d before · ${rule.time}`;
+}
+
+export interface DueReminderRuleMatch {
+  rule: RecurringReminderRule;
+  nextBillingDate: string;
+  daysUntil: number;
+  triggerDate: string;
+  triggerTime: string;
+  notifiedKey: string;
+}
+
+export function getDueReminderRules(
+  expense: {
+    expenseDate: string;
+    recurring?: RecurringPlan | null;
+  },
+  nowDateYmd: string = getTodayLocalYmd(),
+  nowTimeHm: string = getNowLocalHm()
+): DueReminderRuleMatch[] {
+  const plan = normalizeRecurringPlan(expense.recurring, expense.expenseDate);
+  if (!plan || !plan.reminders || plan.reminders.length === 0) return [];
+
+  const nextBillingDate = getNextBillingDateFromToday(
+    { expenseDate: expense.expenseDate, recurring: plan },
+    nowDateYmd
+  );
+  if (!nextBillingDate) return [];
+  if (plan.dismissedForDate === nextBillingDate) return [];
+
+  const nowKey = `${nowDateYmd} ${normalizeReminderTime(nowTimeHm)}`;
+  const daysUntil = diffDaysYmd(nowDateYmd, nextBillingDate);
+  if (daysUntil < 0) return [];
+
+  const notifiedSet = new Set(plan.notifiedReminderKeys ?? []);
+  const matches: DueReminderRuleMatch[] = [];
+
+  for (const rule of plan.reminders) {
+    const trigger = getReminderTriggerDateTime(nextBillingDate, rule);
+    if (nowKey < trigger.dateTimeKey) continue;
+    const notifiedKey = `${nextBillingDate}@${rule.id}`;
+    if (notifiedSet.has(notifiedKey)) continue;
+    if (rule.id === "legacy-rem" && plan.lastNotifiedForDate === nextBillingDate) continue;
+
+    matches.push({
+      rule,
+      nextBillingDate,
+      daysUntil,
+      triggerDate: trigger.date,
+      triggerTime: trigger.time,
+      notifiedKey,
+    });
+  }
+
+  return matches;
 }
 
 export function getNextBillingDateFromToday(
@@ -326,10 +477,11 @@ export function getDueRenewalReminder(
     expenseDate: string;
     recurring?: RecurringPlan | null;
   },
-  todayYmd: string = getTodayLocalYmd()
+  todayYmd: string = getTodayLocalYmd(),
+  nowTimeHm: string = getNowLocalHm()
 ): DueRenewalReminder | null {
   const plan = normalizeRecurringPlan(expense.recurring, expense.expenseDate);
-  if (!plan || !plan.reminderDaysBefore || plan.reminderDaysBefore <= 0) return null;
+  if (!plan || !plan.reminders || plan.reminders.length === 0) return null;
 
   const nextBillingDate = getNextBillingDateFromToday(
     { expenseDate: expense.expenseDate, recurring: plan },
@@ -338,12 +490,25 @@ export function getDueRenewalReminder(
   if (!nextBillingDate) return null;
   if (plan.dismissedForDate === nextBillingDate) return null;
 
+  const nowKey = `${todayYmd} ${normalizeReminderTime(nowTimeHm)}`;
   const daysUntil = diffDaysYmd(todayYmd, nextBillingDate);
-  if (daysUntil < 0 || daysUntil > plan.reminderDaysBefore) return null;
+  if (daysUntil < 0) return null;
+
+  let triggeredMaxDays: number | null = null;
+  for (const rule of plan.reminders) {
+    const trigger = getReminderTriggerDateTime(nextBillingDate, rule);
+    if (nowKey >= trigger.dateTimeKey) {
+      if (triggeredMaxDays === null || rule.daysBefore > triggeredMaxDays) {
+        triggeredMaxDays = rule.daysBefore;
+      }
+    }
+  }
+
+  if (triggeredMaxDays === null) return null;
 
   return {
     nextBillingDate,
     daysUntil,
-    reminderDaysBefore: plan.reminderDaysBefore,
+    reminderDaysBefore: triggeredMaxDays,
   };
 }

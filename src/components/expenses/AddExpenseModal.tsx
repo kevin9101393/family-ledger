@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { Bell, CalendarClock, Plus, Repeat, X } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Bell, CalendarClock, Pencil, Plus, Repeat, Trash2, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
@@ -11,9 +11,13 @@ import {
 } from "@/lib/installments";
 import {
   formatRecurringRule,
+  formatReminderRuleLabel,
   getNextBillingDateFromToday,
+  getReminderTriggerDateTime,
   getTodayLocalYmd,
   normalizeRecurringPlan,
+  normalizeRecurringReminders,
+  normalizeReminderTime,
 } from "@/lib/recurring";
 import {
   DEFAULT_PAYMENT_METHOD,
@@ -31,12 +35,160 @@ import type {
   ProposedExpense,
   RecurringFrequency,
   RecurringPlan,
+  RecurringReminderRule,
 } from "@/types/ledger";
 import { cn } from "@/lib/utils";
 
 const CURRENCIES: CurrencyCode[] = ["TWD", "RMB", "JPY", "USD", "EUR", "KRW", "GBP"];
 const INSTALLMENT_PRESETS = [3, 6, 12, 24];
-const REMINDER_PRESETS = [0, 1, 3, 7, 14];
+const REM_ACTION_WIDTH = 136;
+const REM_OPEN_THRESHOLD = 42;
+
+function SwipeableReminderRow({
+  rule,
+  label,
+  nextFireText,
+  isEditing,
+  editLabel,
+  deleteLabel,
+  isOpen,
+  onOpenChange,
+  onEdit,
+  onRemove,
+}: {
+  rule: RecurringReminderRule;
+  label: string;
+  nextFireText: string | null;
+  isEditing: boolean;
+  editLabel: string;
+  deleteLabel: string;
+  isOpen: boolean;
+  onOpenChange: (open: boolean) => void;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
+  const [offsetX, setOffsetX] = useState(isOpen ? -REM_ACTION_WIDTH : 0);
+  const [dragging, setDragging] = useState(false);
+
+  const startXRef = useRef(0);
+  const startYRef = useRef(0);
+  const startOffsetRef = useRef(0);
+  const lockRef = useRef<"horizontal" | "vertical" | null>(null);
+  const pointerActiveRef = useRef(false);
+
+  useEffect(() => {
+    if (!dragging) {
+      setOffsetX(isOpen ? -REM_ACTION_WIDTH : 0);
+    }
+  }, [isOpen, dragging]);
+
+  const handleStart = (clientX: number, clientY: number) => {
+    startXRef.current = clientX;
+    startYRef.current = clientY;
+    startOffsetRef.current = isOpen ? -REM_ACTION_WIDTH : 0;
+    lockRef.current = null;
+    pointerActiveRef.current = true;
+  };
+
+  const handleMove = (clientX: number, clientY: number) => {
+    if (!pointerActiveRef.current) return;
+    const dx = clientX - startXRef.current;
+    const dy = clientY - startYRef.current;
+    if (lockRef.current === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      lockRef.current = Math.abs(dx) > Math.abs(dy) ? "horizontal" : "vertical";
+      if (lockRef.current === "horizontal") setDragging(true);
+    }
+    if (lockRef.current !== "horizontal") return;
+    setOffsetX(Math.min(0, Math.max(-REM_ACTION_WIDTH - 12, startOffsetRef.current + dx)));
+  };
+
+  const handleEnd = () => {
+    if (!pointerActiveRef.current) return;
+    pointerActiveRef.current = false;
+    if (lockRef.current === "horizontal") {
+      const shouldOpen = offsetX < -REM_OPEN_THRESHOLD;
+      setDragging(false);
+      setOffsetX(shouldOpen ? -REM_ACTION_WIDTH : 0);
+      onOpenChange(shouldOpen);
+    }
+    lockRef.current = null;
+  };
+
+  const showActions = dragging || offsetX < -1;
+
+  return (
+    <div className="relative overflow-hidden select-none">
+      <div
+        aria-hidden={!showActions}
+        className={cn(
+          "absolute inset-y-0 right-0 flex items-stretch transition-opacity duration-150",
+          showActions ? "opacity-100" : "pointer-events-none opacity-0"
+        )}
+        style={{ width: REM_ACTION_WIDTH }}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setOffsetX(0);
+            onOpenChange(false);
+            onEdit();
+          }}
+          className="flex h-full flex-1 items-center justify-center gap-1 bg-amber-500 text-[11px] font-semibold text-white active:brightness-90"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+          <span>{editLabel}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setOffsetX(0);
+            onOpenChange(false);
+            onRemove();
+          }}
+          className="flex h-full flex-1 items-center justify-center gap-1 bg-[var(--fl-danger)] text-[11px] font-semibold text-white active:brightness-90"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          <span>{deleteLabel}</span>
+        </button>
+      </div>
+
+      <div
+        onTouchStart={(e) => handleStart(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchMove={(e) => handleMove(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchEnd={handleEnd}
+        onTouchCancel={handleEnd}
+        onMouseDown={(e) => {
+          if (e.button === 0) handleStart(e.clientX, e.clientY);
+        }}
+        onMouseMove={(e) => handleMove(e.clientX, e.clientY)}
+        onMouseUp={handleEnd}
+        onMouseLeave={handleEnd}
+        onClick={() => {
+          if (isOpen) onOpenChange(false);
+        }}
+        style={{
+          transform: `translate3d(${offsetX}px, 0, 0)`,
+          transition: dragging ? "none" : "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)",
+          touchAction: "pan-y",
+        }}
+        className={cn(
+          "relative z-10 flex items-center justify-between gap-2 bg-[var(--fl-surface)] px-3 py-2 text-xs",
+          isEditing && "shadow-[inset_3px_0_0_0_var(--fl-accent)]"
+        )}
+      >
+        <span className="truncate font-semibold text-[var(--fl-text)]" data-rule-id={rule.id}>
+          {label}
+        </span>
+        {nextFireText && (
+          <span className="shrink-0 font-mono text-[10px] text-[var(--fl-warning)]">
+            {nextFireText}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
 
 interface AddExpenseModalProps {
   open: boolean;
@@ -99,7 +251,11 @@ export function AddExpenseModal({
     String(new Date().getMonth() + 1)
   );
   const [recEndDate, setRecEndDate] = useState("");
-  const [recReminderDays, setRecReminderDays] = useState<number>(0);
+  const [recReminders, setRecReminders] = useState<RecurringReminderRule[]>([]);
+  const [editingReminderTarget, setEditingReminderTarget] = useState<null | "new" | string>(null);
+  const [draftRemDays, setDraftRemDays] = useState("3");
+  const [draftRemTime, setDraftRemTime] = useState("09:00");
+  const [openRemSwipeId, setOpenRemSwipeId] = useState<string | null>(null);
 
   useEffect(() => {
     if (open && selectedCategoryOverride) {
@@ -182,14 +338,23 @@ export function AddExpenseModal({
           String(editingExpense.recurring.billingMonth ?? parsedDate.month)
         );
         setRecEndDate(editingExpense.recurring.endDate || "");
-        setRecReminderDays(editingExpense.recurring.reminderDaysBefore ?? 0);
+        setRecReminders(
+          normalizeRecurringReminders(
+            editingExpense.recurring.reminders,
+            editingExpense.recurring.reminderDaysBefore
+          )
+        );
+        setEditingReminderTarget(null);
+        setOpenRemSwipeId(null);
       } else {
         setIsRecurring(false);
         setRecFrequency("monthly");
         setRecBillingDay(String(parsedDate.day));
         setRecBillingMonth(String(parsedDate.month));
         setRecEndDate("");
-        setRecReminderDays(0);
+        setRecReminders([]);
+        setEditingReminderTarget(null);
+        setOpenRemSwipeId(null);
       }
     } else {
       const initialLedgerId = requireLedgerSelection ? "" : activeLedger.id;
@@ -221,7 +386,9 @@ export function AddExpenseModal({
       setRecBillingDay(String(parsedToday.day));
       setRecBillingMonth(String(parsedToday.month));
       setRecEndDate("");
-      setRecReminderDays(0);
+      setRecReminders([]);
+      setEditingReminderTarget(null);
+      setOpenRemSwipeId(null);
       if (currentUserId) {
         setPaidById(currentUserId);
       }
@@ -285,7 +452,10 @@ export function AddExpenseModal({
         billingDay: nextBillingDay,
         billingMonth: nextBillingMonth,
         endDate: recEndDate.trim() || null,
-        reminderDaysBefore: recReminderDays > 0 ? recReminderDays : null,
+        reminders: recReminders,
+        notifiedReminderKeys: scheduleUnchanged
+          ? prevRec?.notifiedReminderKeys ?? []
+          : [],
         dismissedForDate: scheduleUnchanged ? prevRec?.dismissedForDate ?? null : null,
         lastNotifiedForDate: scheduleUnchanged ? prevRec?.lastNotifiedForDate ?? null : null,
       },
@@ -298,7 +468,7 @@ export function AddExpenseModal({
     recBillingDay,
     recBillingMonth,
     recEndDate,
-    recReminderDays,
+    recReminders,
     date,
     editingExpense,
   ]);
@@ -958,42 +1128,183 @@ export function AddExpenseModal({
                   />
                 </div>
 
-                {/* Advance Renewal Reminder Selector */}
-                <div className="space-y-1">
+                {/* Multi-Reminder Scheduler (Loan Rate Change Card Style) */}
+                <div className="space-y-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)]/70 p-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--fl-text-muted)]">
-                      <Bell className="h-3 w-3 text-[var(--fl-warning)]" />
-                      {t.expense.recurringReminderLabel}
-                    </span>
-                    {recurringNextBillingDate && (
-                      <span className="text-[10px] font-medium text-[var(--fl-text-subtle)]">
-                        {t.expense.recurringNextBill}: {recurringNextBillingDate}
-                      </span>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-5 gap-1">
-                    {REMINDER_PRESETS.map((days) => (
-                      <button
-                        key={days}
-                        type="button"
-                        onClick={() => setRecReminderDays(days)}
-                        className={cn(
-                          "rounded-[var(--fl-radius-sm)] border py-1.5 text-[11px] font-semibold transition",
-                          recReminderDays === days
-                            ? days === 0
-                              ? "border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text)]"
-                              : "border-[var(--fl-warning)] bg-[var(--fl-warning-soft)] text-[var(--fl-warning)]"
-                            : "border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)]"
+                    <div className="min-w-0">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--fl-text)]">
+                        <Bell className="h-3 w-3 text-[var(--fl-warning)]" />
+                        {t.expense.recurringReminderLabel}
+                        {recReminders.length > 0 && (
+                          <span className="rounded-full bg-[var(--fl-warning-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--fl-warning)]">
+                            {recReminders.length}
+                          </span>
                         )}
-                      >
-                        {days === 0
-                          ? t.expense.recurringReminderOff
-                          : locale === "zh-TW"
-                            ? `${days}天前`
-                            : `${days}d`}
-                      </button>
-                    ))}
+                      </span>
+                      {recurringNextBillingDate && (
+                        <p className="text-[10px] text-[var(--fl-text-subtle)]">
+                          {t.expense.recurringNextBill}: {recurringNextBillingDate}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (editingReminderTarget === "new") {
+                          setEditingReminderTarget(null);
+                          return;
+                        }
+                        setDraftRemDays(recReminders.length === 0 ? "3" : "1");
+                        setDraftRemTime("09:00");
+                        setEditingReminderTarget("new");
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-accent)] bg-[var(--fl-accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--fl-accent-fg)] shadow-xs transition active:scale-95"
+                    >
+                      <Plus className="h-3 w-3" />
+                      {t.expense.recurringReminderAdd}
+                    </button>
                   </div>
+
+                  {recReminders.length > 0 && (
+                    <div className="divide-y divide-[var(--fl-border)] overflow-hidden rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)]">
+                      {recReminders.map((rule) => {
+                        const trig = recurringNextBillingDate
+                          ? getReminderTriggerDateTime(recurringNextBillingDate, rule)
+                          : null;
+                        return (
+                          <SwipeableReminderRow
+                            key={rule.id}
+                            rule={rule}
+                            label={formatReminderRuleLabel(rule, locale)}
+                            nextFireText={trig ? `${trig.date} ${trig.time}` : null}
+                            isEditing={editingReminderTarget === rule.id}
+                            editLabel={t.loan.editRateBtn}
+                            deleteLabel={t.expense.delete}
+                            isOpen={openRemSwipeId === rule.id}
+                            onOpenChange={(open) =>
+                              setOpenRemSwipeId(
+                                open ? rule.id : openRemSwipeId === rule.id ? null : openRemSwipeId
+                              )
+                            }
+                            onEdit={() => {
+                              setDraftRemDays(String(rule.daysBefore));
+                              setDraftRemTime(rule.time);
+                              setEditingReminderTarget(rule.id);
+                            }}
+                            onRemove={() => {
+                              setRecReminders((prev) => prev.filter((r) => r.id !== rule.id));
+                              if (editingReminderTarget === rule.id) {
+                                setEditingReminderTarget(null);
+                              }
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {editingReminderTarget !== null ? (
+                    <div className="space-y-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-accent)]/35 bg-[var(--fl-surface)] p-2.5">
+                      <p className="text-[11px] font-semibold text-[var(--fl-accent)]">
+                        {editingReminderTarget === "new"
+                          ? t.expense.recurringReminderAdd
+                          : t.expense.recurringReminderEdit}
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="block space-y-1">
+                          <span className="text-[10px] font-medium text-[var(--fl-text-muted)]">
+                            {t.expense.recurringReminderDaysBefore}
+                          </span>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            max="90"
+                            value={draftRemDays}
+                            onChange={(e) => setDraftRemDays(e.target.value)}
+                            className="w-full rounded border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs font-semibold outline-none focus:border-[var(--fl-accent)]"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-[10px] font-medium text-[var(--fl-text-muted)]">
+                            {t.expense.recurringReminderTime}
+                          </span>
+                          <input
+                            type="time"
+                            value={draftRemTime}
+                            onChange={(e) => setDraftRemTime(e.target.value)}
+                            className="w-full rounded border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs font-semibold outline-none focus:border-[var(--fl-accent)]"
+                          />
+                        </label>
+                      </div>
+                      {recurringNextBillingDate && (
+                        <p className="font-mono text-[10px] text-[var(--fl-warning)]">
+                          {(() => {
+                            const d = Math.min(90, Math.max(0, parseInt(draftRemDays, 10) || 0));
+                            const tm = normalizeReminderTime(draftRemTime);
+                            const trig = getReminderTriggerDateTime(recurringNextBillingDate, {
+                              id: "preview",
+                              daysBefore: d,
+                              time: tm,
+                            });
+                            return locale === "zh-TW"
+                              ? `下次提醒時間：${trig.date} ${trig.time}`
+                              : `Next alert: ${trig.date} ${trig.time}`;
+                          })()}
+                        </p>
+                      )}
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingReminderTarget(null)}
+                          className="rounded border border-[var(--fl-border)] px-3 py-1 text-[11px] font-medium text-[var(--fl-text-muted)]"
+                        >
+                          {t.ai.cancel}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const parsedDays = parseInt(draftRemDays, 10);
+                            if (!Number.isFinite(parsedDays) || parsedDays < 0) return;
+                            const cleanDays = Math.min(90, Math.max(0, parsedDays));
+                            const cleanTime = normalizeReminderTime(draftRemTime);
+                            if (editingReminderTarget === "new") {
+                              const nextRule: RecurringReminderRule = {
+                                id: `rem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                daysBefore: cleanDays,
+                                time: cleanTime,
+                              };
+                              setRecReminders((prev) =>
+                                normalizeRecurringReminders([...prev, nextRule])
+                              );
+                            } else {
+                              setRecReminders((prev) =>
+                                normalizeRecurringReminders(
+                                  prev.map((r) =>
+                                    r.id === editingReminderTarget
+                                      ? { ...r, daysBefore: cleanDays, time: cleanTime }
+                                      : r
+                                  )
+                                )
+                              );
+                            }
+                            setEditingReminderTarget(null);
+                          }}
+                          className="rounded bg-[var(--fl-accent)] px-3 py-1 text-[11px] font-semibold text-[var(--fl-accent-fg)]"
+                        >
+                          {t.expense.recurringReminderSave}
+                        </button>
+                      </div>
+                    </div>
+                  ) : recReminders.length === 0 ? (
+                    <p className="text-[10px] text-[var(--fl-text-subtle)]">
+                      {t.expense.recurringReminderEmpty}
+                    </p>
+                  ) : (
+                    <p className="text-[10px] text-[var(--fl-text-subtle)]">
+                      {t.expense.recurringReminderSwipeHint}
+                    </p>
+                  )}
                 </div>
 
                 {/* Live Recurring Summary */}
