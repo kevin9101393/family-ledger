@@ -133,7 +133,10 @@ export function RubberBandScroll({
           return;
         }
         if (e.cancelable) e.preventDefault();
-        const damped = Math.min(MAX_TOP_STRETCH, Math.pow(pullDelta, 0.76) * 1.28);
+        const canRefresh = Boolean(onRefreshRef.current);
+        const damped = canRefresh
+          ? Math.min(MAX_TOP_STRETCH, Math.pow(pullDelta, 0.76) * 1.28)
+          : Math.min(MAX_BOTTOM_STRETCH, Math.pow(pullDelta, 0.74) * 1.15);
         stretchYRef.current = damped;
         setStretching(true);
         setStretchY(damped);

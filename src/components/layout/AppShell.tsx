@@ -2362,8 +2362,8 @@ export function AppShell() {
       {/* Main Content Area with Stiffer Rubber-Band Boundary Stretch on All Pages */}
       <RubberBandScroll
         enabled
-        onRefresh={handleManualReload}
-        refreshing={refreshing}
+        onRefresh={activeTab === "settings" ? undefined : handleManualReload}
+        refreshing={activeTab === "settings" ? false : refreshing}
         className="flex-1 space-y-4 px-4 pt-4 pb-36"
       >
         {saveToast && (
