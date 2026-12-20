@@ -1179,17 +1179,19 @@ export function AiQuickBar({
 
       {/* Q&A Answer Card */}
       {answer && (
-        <Card className="p-3.5 shadow-[var(--fl-shadow-float)]">
+        <Card className="max-h-[45dvh] overflow-y-auto overscroll-contain p-3.5 shadow-[var(--fl-shadow-float)]">
           <div className="flex items-start justify-between gap-2">
-            <div className="flex items-start gap-2.5 text-sm">
+            <div className="flex min-w-0 items-start gap-2.5 text-sm">
               <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--fl-accent)]" />
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 {provider === "gemini" && (
                   <span className="inline-block rounded-full bg-[var(--fl-accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--fl-accent)]">
                     Gemini
                   </span>
                 )}
-                <p className="leading-relaxed text-[var(--fl-text)]">{answer}</p>
+                <p className="leading-relaxed whitespace-pre-line text-[var(--fl-text)]">
+                  {answer}
+                </p>
               </div>
             </div>
             <button

@@ -196,7 +196,7 @@ const functionDeclarations: FunctionDeclaration[] = [
   {
     name: "query_expenses",
     description:
-      "Use this when the user asks a question about their spending, totals, breakdowns, ledger comparisons, or who paid more (e.g. '這個月餐飲花了多少？', '全部帳本總共花多少？', 'How much did we spend this week?').",
+      "Use this whenever the user asks ANY question about their expenses, spending summaries, monthly breakdowns, top/biggest purchases, specific items/merchants, subscriptions, loans, ledger comparisons, or who paid more (e.g. 'summarize my spendings this month', 'what was my biggest expense?', '這個月餐飲花了多少？', '幫我總結這個月的花費').",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -227,6 +227,10 @@ const functionDeclarations: FunctionDeclaration[] = [
         location: {
           type: Type.STRING,
           description: "Optional location substring filter (e.g. '全聯', 'Costco').",
+        },
+        keyword: {
+          type: Type.STRING,
+          description: "Optional item title/note/merchant keyword filter (e.g. 'Netflix', 'coffee', '拉麵').",
         },
       },
     },
@@ -513,9 +517,9 @@ ${payerListText}
 
 Rules:
 1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Put the item name in "title", store/place in "location" if mentioned, matched card/method in "payment_method" (default "cash"), and ONLY extra remarks in "note". If the user mentions installments (e.g. 分6期, 分12期每月15號, 3 yearly installments), set "amount" to the TOTAL purchase amount and populate installment_count, installment_frequency, installment_billing_day, installment_billing_month (if yearly), and installment_start_offset (1 if next month/year, else 0). If the user mentions an ongoing recurring subscription/bill (e.g. 中華電信月租費 599 每月10號, Netflix 390 每月15號定期扣款, 保險年費 12000 每年3月), set "amount" to the PER-PERIOD charge and populate recurring_frequency ("monthly" or "yearly"), recurring_billing_day, recurring_billing_month (if yearly), and optional recurring_end_date. Never set both installment and recurring on the same item, and never merge separate items into one total.
-2. If the user asks about spending totals, categories, ledgers, payment methods, locations, or who paid, ALWAYS call the query_expenses tool.
+2. If the user asks ANY question about their spending — such as summarizing a month/week, finding top or biggest expenses, searching specific items/subscriptions/merchants, comparing ledgers/categories/payers, or checking totals — ALWAYS call the query_expenses tool.
 3. If an audio clip is silent, unclear, or contains no expense/question, politely ask the user to repeat it.
-4. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep answers concise (1-3 sentences).`;
+4. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep simple answers to 1-3 sentences; for spending summaries, use a short overview line followed by 3-5 clean bullet points (no markdown tables).`;
 
   const userParts: Part[] = audioPart
     ? [
@@ -608,6 +612,8 @@ Rules:
         typeof args.payment_method === "string" ? args.payment_method.trim() : undefined;
       const locationFilter =
         typeof args.location === "string" ? args.location.trim() : undefined;
+      const keywordFilter =
+        typeof args.keyword === "string" ? args.keyword.trim().toLowerCase() : undefined;
 
       if (!supabase) {
         return NextResponse.json({ configured: true, fallback: true });
@@ -715,13 +721,23 @@ Rules:
       const list: {
         ledger_id: string;
         base_amount: number;
+        date: string;
+        title: string;
+        location: string;
         payment_method?: string | null;
         category_id: string | null;
         paid_by: string;
+        kind: "expense" | "installment" | "recurring" | "loan";
       }[] = [];
 
       for (const r of rawList) {
         if (r.deleted_at) continue;
+        const itemTitle = (r.title || r.note || "").trim();
+        const itemLoc = (r.location || "").trim();
+        if (keywordFilter) {
+          const haystack = `${itemTitle} ${r.note || ""} ${itemLoc}`.toLowerCase();
+          if (!haystack.includes(keywordFilter)) continue;
+        }
         const instPlan = normalizeInstallmentPlan(r.installment, r.expense_date);
         const recPlan = !instPlan ? normalizeRecurringPlan(r.recurring, r.expense_date) : null;
 
@@ -742,9 +758,13 @@ Rules:
             list.push({
               ledger_id: r.ledger_id,
               base_amount: entry.baseAmount,
+              date: entry.date,
+              title: itemTitle,
+              location: itemLoc,
               payment_method: r.payment_method,
               category_id: r.category_id,
               paid_by: r.paid_by,
+              kind: "installment",
             });
           }
         } else if (recPlan) {
@@ -764,9 +784,13 @@ Rules:
             list.push({
               ledger_id: r.ledger_id,
               base_amount: occ.baseAmount,
+              date: occ.date,
+              title: itemTitle,
+              location: itemLoc,
               payment_method: r.payment_method,
               category_id: r.category_id,
               paid_by: r.paid_by,
+              kind: "recurring",
             });
           }
         } else {
@@ -775,9 +799,13 @@ Rules:
           list.push({
             ledger_id: r.ledger_id,
             base_amount: Number(r.base_amount || 0),
+            date: r.expense_date,
+            title: itemTitle,
+            location: itemLoc,
             payment_method: r.payment_method,
             category_id: r.category_id,
             paid_by: r.paid_by,
+            kind: instPlan ? "installment" : "expense",
           });
         }
       }
@@ -790,8 +818,8 @@ Rules:
             .from("loans")
             .select(
               includeRateChanges
-                ? "category_id, paid_by, principal, currency, exchange_rate, annual_rate, rate_changes, term_months, grace_months, repayment_method, start_date, billing_day, payment_method, deleted_at"
-                : "category_id, paid_by, principal, currency, exchange_rate, annual_rate, term_months, grace_months, repayment_method, start_date, billing_day, payment_method"
+                ? "name, category_id, paid_by, principal, currency, exchange_rate, annual_rate, rate_changes, term_months, grace_months, repayment_method, start_date, billing_day, payment_method, deleted_at"
+                : "name, category_id, paid_by, principal, currency, exchange_rate, annual_rate, term_months, grace_months, repayment_method, start_date, billing_day, payment_method"
             );
 
           if (categorySlug) {
@@ -836,6 +864,8 @@ Rules:
           const upperBound = dateTo || today;
           for (const lr of loanRows) {
             if (lr.deleted_at) continue;
+            const loanName = typeof lr.name === "string" && lr.name.trim() ? lr.name.trim() : locale === "zh-TW" ? "貸款還款" : "Loan payment";
+            if (keywordFilter && !loanName.toLowerCase().includes(keywordFilter)) continue;
             const schedule = generateLoanSchedule(
               {
                 principal: Number(lr.principal || 0),
@@ -860,9 +890,13 @@ Rules:
               list.push({
                 ledger_id: "__loans__",
                 base_amount: entry.basePayment,
+                date: entry.date,
+                title: loanName,
+                location: "",
                 payment_method: (lr.payment_method as string | null) ?? "cash",
                 category_id: (lr.category_id as string | null) ?? null,
                 paid_by: lr.paid_by as string,
+                kind: "loan",
               });
             }
           }
@@ -905,6 +939,39 @@ Rules:
         paymentMap.set(pmLabel, (paymentMap.get(pmLabel) ?? 0) + Number(r.base_amount || 0));
       }
 
+      const serializeItem = (r: (typeof list)[number]) => {
+        const catObj = categories.find((c) => c.id === r.category_id);
+        const catLabel = catObj ? (locale === "zh-TW" ? catObj.nameZh : catObj.nameEn) : "Other";
+        const lLabel =
+          r.ledger_id === "__loans__"
+            ? locale === "zh-TW"
+              ? "貸款"
+              : "Loans"
+            : (() => {
+                const lObj = allLedgers.find((l) => l.id === r.ledger_id);
+                return lObj ? (locale === "zh-TW" ? lObj.nameZh : lObj.nameEn) : "Ledger";
+              })();
+        return {
+          date: r.date,
+          title: r.title,
+          amount: Math.round(r.base_amount * 100) / 100,
+          category: catLabel,
+          ledger: lLabel,
+          location: r.location || undefined,
+          kind: r.kind,
+        };
+      };
+
+      const topExpenses = [...list]
+        .sort((a, b) => b.base_amount - a.base_amount)
+        .slice(0, 10)
+        .map(serializeItem);
+
+      const recentExpenses = [...list]
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, 25)
+        .map(serializeItem);
+
       const toolResult = {
         scope: isCentral
           ? locale === "zh-TW"
@@ -919,6 +986,8 @@ Rules:
         by_category: Object.fromEntries(catMap),
         by_payment_method: Object.fromEntries(paymentMap),
         by_payer: Object.fromEntries(payerMap),
+        top_expenses: topExpenses,
+        recent_expenses: recentExpenses,
         filters_applied: {
           dateFrom,
           dateTo,
@@ -927,6 +996,7 @@ Rules:
           ledgerNameFilter,
           paymentFilter,
           locationFilter,
+          keywordFilter,
         },
       };
 

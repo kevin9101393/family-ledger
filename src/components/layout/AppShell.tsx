@@ -2392,8 +2392,12 @@ export function AppShell() {
                       ? t.ledger.totalSpending
                       : `${selectedMonth} ${t.ledger.totalSpending}`}
                   </p>
-                  <p className="mt-1 text-3xl font-bold tracking-tight">
-                    {formatMoney(totalBaseAmount, activeLedger.baseCurrency, locale)}
+                  <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums">
+                    {formatMoney(
+                      totalBaseAmount > 0 ? -totalBaseAmount : 0,
+                      activeLedger.baseCurrency,
+                      locale
+                    )}
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1.5">

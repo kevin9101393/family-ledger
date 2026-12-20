@@ -11,11 +11,12 @@ export function formatMoney(
   const intlLocale = locale === "zh-TW" ? "zh-TW" : "en-US";
 
   if (upper === "RMB") {
+    const absAmount = Math.abs(amount);
     const formatted = new Intl.NumberFormat(intlLocale, {
-      minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+      minimumFractionDigits: Number.isInteger(absAmount) ? 0 : 2,
       maximumFractionDigits: 2,
-    }).format(amount);
-    return `RMB ${formatted}`;
+    }).format(absAmount);
+    return amount < 0 ? `-RMB ${formatted}` : `RMB ${formatted}`;
   }
 
   const digits = ZERO_DECIMAL_CURRENCIES.has(upper) ? 0 : 2;

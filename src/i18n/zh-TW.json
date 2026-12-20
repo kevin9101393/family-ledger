@@ -192,7 +192,7 @@
     "rateSwipeHint": "左滑任一利率列可編輯或刪除"
   },
   "ai": {
-    "placeholder": "說或輸入：幫我記帳中餐200元...",
+    "placeholder": "記帳或提問，例：中餐200、總結本月花費...",
     "assistantTitle": "AI 記帳助手",
     "confirmTitle": "確認儲存這筆消費？",
     "confirmSave": "確認儲存",

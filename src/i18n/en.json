@@ -192,7 +192,7 @@
     "rateSwipeHint": "Swipe left on any rate to edit or delete"
   },
   "ai": {
-    "placeholder": "Try: Lunch 200 TWD or 幫我記帳中餐200元...",
+    "placeholder": "Add an expense or ask to summarize spending...",
     "assistantTitle": "AI Expense Assistant",
     "confirmTitle": "Confirm & Save Expense?",
     "confirmSave": "Confirm & Save",
