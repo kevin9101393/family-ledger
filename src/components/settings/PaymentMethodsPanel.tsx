@@ -723,94 +723,95 @@ export function PaymentMethodsPanel({
             </div>
 
             {methods.map((m) => (
-              <SwipeablePaymentRow
-                key={m.id}
-                method={m}
-                locale={locale}
-                isEditing={editingId === m.id}
-                editLabel={t.loan.editRateBtn}
-                deleteLabel={t.expense.delete}
-                isOpen={openSwipeId === m.id}
-                onOpenChange={(open) =>
-                  setOpenSwipeId(open ? m.id : openSwipeId === m.id ? null : openSwipeId)
-                }
-                onEdit={handleStartEdit}
-                onRequestDelete={(item) => {
-                  if (editingId === item.id) setEditingId(null);
-                  setPendingDelete(item);
-                }}
-              />
+              <div key={m.id}>
+                <SwipeablePaymentRow
+                  method={m}
+                  locale={locale}
+                  isEditing={editingId === m.id}
+                  editLabel={t.loan.editRateBtn}
+                  deleteLabel={t.expense.delete}
+                  isOpen={openSwipeId === m.id}
+                  onOpenChange={(open) =>
+                    setOpenSwipeId(open ? m.id : openSwipeId === m.id ? null : openSwipeId)
+                  }
+                  onEdit={handleStartEdit}
+                  onRequestDelete={(item) => {
+                    if (editingId === item.id) setEditingId(null);
+                    setPendingDelete(item);
+                  }}
+                />
+
+                {/* Inline Edit Drawer directly underneath the selected payment method */}
+                {editingId === m.id && (
+                  <div className="space-y-2.5 border-t border-[var(--fl-accent)]/25 bg-[var(--fl-surface)] p-3 shadow-[inset_3px_0_0_0_var(--fl-accent)]">
+                    <p className="text-[11px] font-semibold text-[var(--fl-accent)]">
+                      {locale === "zh-TW" ? "編輯付款方式" : "Edit Payment Method"}
+                    </p>
+                    <div className="flex gap-2">
+                      <select
+                        value={editType}
+                        onChange={(e) => {
+                          const nextType = e.target.value as PaymentMethodType;
+                          setEditType(nextType);
+                          if (nextType !== "credit_card") {
+                            setEditDueDay(null);
+                            setEditReminders([]);
+                          }
+                        }}
+                        className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-accent)]"
+                      >
+                        {PAYMENT_METHOD_TYPES.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.emoji} {locale === "zh-TW" ? opt.labelZh : opt.labelEn}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleSaveEdit();
+                          }
+                        }}
+                        placeholder={t.settings.paymentMethodPlaceholder}
+                        className="min-w-0 flex-1 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-1.5 text-xs outline-none focus:border-[var(--fl-accent)]"
+                      />
+                    </div>
+
+                    {editType === "credit_card" && (
+                      <CardBillingEditor
+                        dueDay={editDueDay}
+                        reminders={editReminders}
+                        onDueDayChange={setEditDueDay}
+                        onRemindersChange={setEditReminders}
+                      />
+                    )}
+
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="rounded border border-[var(--fl-border)] px-3 py-1 text-[11px] font-medium text-[var(--fl-text-muted)]"
+                      >
+                        {t.ai.cancel}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!editName.trim()}
+                        onClick={handleSaveEdit}
+                        className="rounded bg-[var(--fl-accent)] px-3 py-1 text-[11px] font-semibold text-[var(--fl-accent-fg)] disabled:opacity-40"
+                      >
+                        {t.loan.saveRateEdit}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             ))}
           </div>
-
-          {/* Inline Edit Box */}
-          {editingId && (
-            <div className="space-y-2.5 rounded-[var(--fl-radius-sm)] border border-[var(--fl-accent)]/35 bg-[var(--fl-surface)] p-2.5">
-              <p className="text-[11px] font-semibold text-[var(--fl-accent)]">
-                {locale === "zh-TW" ? "編輯付款方式" : "Edit Payment Method"}
-              </p>
-              <div className="flex gap-2">
-                <select
-                  value={editType}
-                  onChange={(e) => {
-                    const nextType = e.target.value as PaymentMethodType;
-                    setEditType(nextType);
-                    if (nextType !== "credit_card") {
-                      setEditDueDay(null);
-                      setEditReminders([]);
-                    }
-                  }}
-                  className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-accent)]"
-                >
-                  {PAYMENT_METHOD_TYPES.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.emoji} {locale === "zh-TW" ? opt.labelZh : opt.labelEn}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleSaveEdit();
-                    }
-                  }}
-                  placeholder={t.settings.paymentMethodPlaceholder}
-                  className="min-w-0 flex-1 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-1.5 text-xs outline-none focus:border-[var(--fl-accent)]"
-                />
-              </div>
-
-              {editType === "credit_card" && (
-                <CardBillingEditor
-                  dueDay={editDueDay}
-                  reminders={editReminders}
-                  onDueDayChange={setEditDueDay}
-                  onRemindersChange={setEditReminders}
-                />
-              )}
-
-              <div className="flex items-center justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setEditingId(null)}
-                  className="rounded border border-[var(--fl-border)] px-3 py-1 text-[11px] font-medium text-[var(--fl-text-muted)]"
-                >
-                  {t.ai.cancel}
-                </button>
-                <button
-                  type="button"
-                  disabled={!editName.trim()}
-                  onClick={handleSaveEdit}
-                  className="rounded bg-[var(--fl-accent)] px-3 py-1 text-[11px] font-semibold text-[var(--fl-accent-fg)] disabled:opacity-40"
-                >
-                  {t.loan.saveRateEdit}
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* Add new payment method / credit card */}
           <form onSubmit={handleSubmit} className="space-y-2">
