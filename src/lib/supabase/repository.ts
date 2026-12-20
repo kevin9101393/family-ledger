@@ -19,6 +19,7 @@ import type {
 import type { CurrencyCode } from "@/lib/currency";
 import { convertToBase } from "@/lib/currency";
 import { normalizeInstallmentPlan } from "@/lib/installments";
+import { normalizePaymentMethodItem } from "@/lib/payment-methods";
 import { normalizeRecurringPlan } from "@/lib/recurring";
 import { normalizeLoanRateChanges } from "@/lib/loans";
 
@@ -283,13 +284,9 @@ export async function fetchWorkspaceData(
 
   const rawMethods = profileRow?.payment_methods;
   const paymentMethods: PaymentMethodItem[] = Array.isArray(rawMethods)
-    ? rawMethods.filter(
-        (m): m is PaymentMethodItem =>
-          typeof m === "object" &&
-          m !== null &&
-          typeof (m as PaymentMethodItem).id === "string" &&
-          typeof (m as PaymentMethodItem).name === "string"
-      )
+    ? rawMethods
+        .map((m) => normalizePaymentMethodItem(m))
+        .filter((m): m is PaymentMethodItem => m !== null)
     : [];
 
   return {

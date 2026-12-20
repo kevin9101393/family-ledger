@@ -10,11 +10,16 @@ import {
   CheckCheck,
   ChevronRight,
   Clock,
+  CreditCard,
   X,
   XCircle,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
+import type {
+  TriggeredCardAlert,
+  UpcomingCardReminder,
+} from "@/lib/payment-methods";
 import {
   formatReminderRuleLabel,
   getTodayLocalYmd,
@@ -23,7 +28,7 @@ import {
   type UpcomingScheduledReminder,
 } from "@/lib/recurring";
 import { cn } from "@/lib/utils";
-import type { Category, Expense } from "@/types/ledger";
+import type { Category, Expense, PaymentMethodItem, RecurringReminderRule } from "@/types/ledger";
 
 export interface ActiveAlertItem {
   expense: Expense;
@@ -38,17 +43,37 @@ export interface UpcomingReminderItem {
   upcoming: UpcomingScheduledReminder;
 }
 
+export interface ActiveCardAlertItem {
+  method: PaymentMethodItem;
+  alert: TriggeredCardAlert;
+  isUnread: boolean;
+  monthKey: string;
+  recordedSpendBase: number;
+  recordedSpendCount: number;
+}
+
+export interface UpcomingCardReminderItem {
+  method: PaymentMethodItem;
+  upcoming: UpcomingCardReminder;
+  monthKey: string;
+  recordedSpendBase: number;
+}
+
 interface NotificationCenterModalProps {
   open: boolean;
   onClose: () => void;
   activeAlerts: ActiveAlertItem[];
   upcomingReminders: UpcomingReminderItem[];
+  activeCardAlerts?: ActiveCardAlertItem[];
+  upcomingCardReminders?: UpcomingCardReminderItem[];
   baseCurrency: CurrencyCode;
   onKeepRenew: (expense: Expense, nextBillingDate: string) => Promise<void> | void;
   onCancelSubscription: (expense: Expense, nextBillingDate: string) => Promise<void> | void;
+  onMarkCardPaid?: (method: PaymentMethodItem, nextDueDate: string) => Promise<void> | void;
   onMarkRead: (readKey: string) => void;
   onMarkAllRead: () => void;
   onEditExpense: (expense: Expense) => void;
+  onOpenCardSettings?: () => void;
 }
 
 export function NotificationCenterModal({
@@ -56,12 +81,16 @@ export function NotificationCenterModal({
   onClose,
   activeAlerts,
   upcomingReminders,
+  activeCardAlerts = [],
+  upcomingCardReminders = [],
   baseCurrency,
   onKeepRenew,
   onCancelSubscription,
+  onMarkCardPaid,
   onMarkRead,
   onMarkAllRead,
   onEditExpense,
+  onOpenCardSettings,
 }: NotificationCenterModalProps) {
   const { locale, t } = useI18n();
   const [mounted, setMounted] = useState(false);
@@ -94,19 +123,70 @@ export function NotificationCenterModal({
 
   if (!mounted || !open) return null;
 
-  const unreadCount = activeAlerts.filter((a) => a.isUnread).length;
+  const combinedActive: (
+    | { kind: "subscription"; item: ActiveAlertItem; isUnread: boolean; daysUntil: number; sortTime: string }
+    | { kind: "card"; item: ActiveCardAlertItem; isUnread: boolean; daysUntil: number; sortTime: string }
+  )[] = [
+    ...activeAlerts.map((item) => ({
+      kind: "subscription" as const,
+      item,
+      isUnread: item.isUnread,
+      daysUntil: item.alert.daysUntil,
+      sortTime: `${item.alert.triggerDate} ${item.alert.triggerTime}`,
+    })),
+    ...activeCardAlerts.map((item) => ({
+      kind: "card" as const,
+      item,
+      isUnread: item.isUnread,
+      daysUntil: item.alert.daysUntil,
+      sortTime: `${item.alert.triggerDate} ${item.alert.triggerTime}`,
+    })),
+  ].sort((a, b) => {
+    if (a.isUnread !== b.isUnread) return a.isUnread ? -1 : 1;
+    if (a.daysUntil !== b.daysUntil) return a.daysUntil - b.daysUntil;
+    return b.sortTime.localeCompare(a.sortTime);
+  });
+
+  const combinedUpcoming: (
+    | { kind: "subscription"; item: UpcomingReminderItem; dateTimeKey: string }
+    | { kind: "card"; item: UpcomingCardReminderItem; dateTimeKey: string }
+  )[] = [
+    ...upcomingReminders.map((item) => ({
+      kind: "subscription" as const,
+      item,
+      dateTimeKey: item.upcoming.dateTimeKey,
+    })),
+    ...upcomingCardReminders.map((item) => ({
+      kind: "card" as const,
+      item,
+      dateTimeKey: item.upcoming.dateTimeKey,
+    })),
+  ].sort((a, b) => a.dateTimeKey.localeCompare(b.dateTimeKey));
+
+  const unreadCount = combinedActive.filter((a) => a.isUnread).length;
   const todayYmd = getTodayLocalYmd();
   const tomorrowYmd = subtractDaysYmd(todayYmd, -1);
 
-  const formatCountdown = (daysUntil: number) => {
+  const formatCountdown = (daysUntil: number, isCard = false) => {
     if (locale === "zh-TW") {
-      if (daysUntil === 0) return "今天扣款";
-      if (daysUntil === 1) return "明天扣款";
-      return `${daysUntil} 天後扣款`;
+      if (daysUntil === 0) return isCard ? "今天到期" : "今天扣款";
+      if (daysUntil === 1) return isCard ? "明天到期" : "明天扣款";
+      return isCard ? `${daysUntil} 天後到期` : `${daysUntil} 天後扣款`;
     }
-    if (daysUntil === 0) return "Bills today";
-    if (daysUntil === 1) return "Bills tomorrow";
+    if (daysUntil === 0) return isCard ? "Due today" : "Bills today";
+    if (daysUntil === 1) return isCard ? "Due tomorrow" : "Bills tomorrow";
     return `In ${daysUntil} days`;
+  };
+
+  const formatCardRuleLabel = (rule: RecurringReminderRule) => {
+    if (locale === "zh-TW") {
+      return rule.daysBefore === 0
+        ? `繳費當天 ${rule.time}`
+        : `繳費前 ${rule.daysBefore} 天 ${rule.time}`;
+    }
+    return rule.daysBefore === 0
+      ? `On due day · ${rule.time}`
+      : `${rule.daysBefore}d before · ${rule.time}`;
   };
 
   const formatTriggerDateTime = (date: string, time: string) => {
@@ -180,14 +260,14 @@ export function NotificationCenterModal({
                 <h3 className="text-xs font-bold tracking-wide text-[var(--fl-text-muted)] uppercase">
                   {t.notifications.activeAlerts}
                 </h3>
-                {activeAlerts.length > 0 && (
+                {combinedActive.length > 0 && (
                   <span className="text-[11px] font-semibold text-[var(--fl-text-muted)]">
-                    {activeAlerts.length}
+                    {combinedActive.length}
                   </span>
                 )}
               </div>
 
-              {activeAlerts.length === 0 ? (
+              {combinedActive.length === 0 ? (
                 <div className="flex flex-col items-center justify-center rounded-[var(--fl-radius-md)] border border-dashed border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/60 px-4 py-6 text-center">
                   <BellOff className="h-5 w-5 text-[var(--fl-text-muted)]" />
                   <p className="mt-2 text-xs text-[var(--fl-text-muted)]">
@@ -196,8 +276,104 @@ export function NotificationCenterModal({
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {activeAlerts.map((item) => {
-                    const { expense, category, alert, isUnread } = item;
+                  {combinedActive.map((entry) => {
+                    if (entry.kind === "card") {
+                      const { method, alert, isUnread, monthKey, recordedSpendBase, recordedSpendCount } =
+                        entry.item;
+                      const isBusy = busyId === `card:${method.id}`;
+                      return (
+                        <div
+                          key={alert.readKey}
+                          className={cn(
+                            "rounded-[var(--fl-radius-md)] border p-3.5 transition",
+                            isUnread
+                              ? "border-[var(--fl-warning)]/45 bg-[var(--fl-warning-soft)] shadow-xs"
+                              : "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]"
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {isUnread && (
+                              <span
+                                aria-hidden="true"
+                                className="h-2 w-2 shrink-0 rounded-full bg-[var(--fl-danger)]"
+                              />
+                            )}
+                            <span
+                              className={cn(
+                                "inline-flex items-center gap-1 text-[11px] font-bold",
+                                isUnread
+                                  ? "text-[var(--fl-warning)]"
+                                  : "text-[var(--fl-text-muted)]"
+                              )}
+                            >
+                              <CreditCard className="h-3.5 w-3.5" />
+                              <span>
+                                {t.notifications.cardBillTitle} ·{" "}
+                                {formatCountdown(alert.daysUntil, true)}
+                              </span>
+                            </span>
+                            {!isUnread && (
+                              <span className="rounded-full bg-[var(--fl-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--fl-text-muted)]">
+                                {t.notifications.readBadge}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                            <p className="truncate text-sm font-bold text-[var(--fl-text)]">
+                              💳 {method.name}
+                            </p>
+                            <span className="shrink-0 text-sm font-bold text-[var(--fl-text)] tabular-nums">
+                              {formatMoney(recordedSpendBase, baseCurrency, locale)}
+                            </span>
+                          </div>
+
+                          <p className="mt-0.5 text-[11px] text-[var(--fl-text-muted)]">
+                            {t.notifications.cardDueDate}: {alert.nextDueDate} ·{" "}
+                            {t.notifications.triggeredAt}{" "}
+                            {formatTriggerDateTime(alert.triggerDate, alert.triggerTime)}
+                          </p>
+
+                          <p className="mt-1 text-[11px] text-[var(--fl-text-subtle)]">
+                            {monthKey} {t.notifications.cardRecordedSpend}
+                            {recordedSpendCount > 0 ? ` (${recordedSpendCount})` : ""}
+                          </p>
+
+                          <div className="mt-3 flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                if (!onMarkCardPaid) return;
+                                setBusyId(`card:${method.id}`);
+                                try {
+                                  await onMarkCardPaid(method, alert.nextDueDate);
+                                } finally {
+                                  setBusyId(null);
+                                }
+                              }}
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-[var(--fl-radius-sm)] bg-[var(--fl-success)] py-2 text-xs font-semibold text-white shadow-xs transition active:scale-[0.98] disabled:opacity-50"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              <span>{t.notifications.cardMarkPaid}</span>
+                            </button>
+                            {isUnread && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => onMarkRead(alert.readKey)}
+                                className="inline-flex items-center justify-center gap-1 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-3 py-2 text-xs font-semibold text-[var(--fl-text-muted)] transition hover:text-[var(--fl-text)] active:scale-[0.98] disabled:opacity-50"
+                              >
+                                <CheckCheck className="h-3.5 w-3.5" />
+                                <span>{t.notifications.markRead}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    const { expense, category, alert, isUnread } = entry.item;
                     const isBusy = busyId === expense.id;
                     return (
                       <div
@@ -284,7 +460,7 @@ export function NotificationCenterModal({
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => setPendingCancel(item)}
+                            onClick={() => setPendingCancel(entry.item)}
                             className="inline-flex items-center justify-center gap-1 rounded-[var(--fl-radius-sm)] border border-[var(--fl-danger)]/40 bg-[var(--fl-surface)] py-2 text-xs font-semibold text-[var(--fl-danger)] transition active:scale-[0.98] disabled:opacity-50"
                           >
                             <XCircle className="h-3.5 w-3.5" />
@@ -318,21 +494,67 @@ export function NotificationCenterModal({
                 <h3 className="text-xs font-bold tracking-wide text-[var(--fl-text-muted)] uppercase">
                   {t.notifications.upcoming}
                 </h3>
-                {upcomingReminders.length > 0 && (
+                {combinedUpcoming.length > 0 && (
                   <span className="text-[11px] text-[var(--fl-text-muted)]">
                     {t.notifications.tapToEditHint}
                   </span>
                 )}
               </div>
 
-              {upcomingReminders.length === 0 ? (
+              {combinedUpcoming.length === 0 ? (
                 <p className="rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/40 px-3.5 py-3 text-center text-xs text-[var(--fl-text-muted)]">
                   {t.notifications.emptyUpcoming}
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--fl-border)] overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)]">
-                  {upcomingReminders.map((item) => {
-                    const { expense, category, upcoming } = item;
+                  {combinedUpcoming.map((entry) => {
+                    if (entry.kind === "card") {
+                      const { method, upcoming, recordedSpendBase } = entry.item;
+                      return (
+                        <button
+                          key={`card-${method.id}-${upcoming.dateTimeKey}`}
+                          type="button"
+                          onClick={() => onOpenCardSettings?.()}
+                          className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-[var(--fl-surface-subtle)] active:bg-[var(--fl-surface-subtle)]"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fl-surface-subtle)] text-base">
+                              💳
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-[var(--fl-text)]">
+                                {method.name}
+                              </p>
+                              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-[var(--fl-text-muted)]">
+                                <span className="inline-flex items-center gap-0.5 font-medium text-[var(--fl-accent)]">
+                                  <Clock className="h-3 w-3" />
+                                  {formatTriggerDateTime(
+                                    upcoming.triggerDate,
+                                    upcoming.triggerTime
+                                  )}
+                                </span>
+                                <span>·</span>
+                                <span>{formatCardRuleLabel(upcoming.rule)}</span>
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5 text-right">
+                            <div>
+                              <p className="text-xs font-bold text-[var(--fl-text)] tabular-nums">
+                                {formatMoney(recordedSpendBase, baseCurrency, locale)}
+                              </p>
+                              <p className="text-[10px] text-[var(--fl-text-muted)]">
+                                {upcoming.nextDueDate}
+                              </p>
+                            </div>
+                            <ChevronRight className="h-4 w-4 text-[var(--fl-text-muted)]" />
+                          </div>
+                        </button>
+                      );
+                    }
+
+                    const { expense, category, upcoming } = entry.item;
                     return (
                       <button
                         key={`${expense.id}-${upcoming.dateTimeKey}`}

@@ -37,6 +37,10 @@ export interface PaymentMethodItem {
   id: string;
   name: string;
   type: PaymentMethodType;
+  paymentDueDay?: number | null; // 1..31 monthly credit card payment due day
+  reminders?: RecurringReminderRule[]; // multiple scheduled reminders with exact HH:MM
+  dismissedForDate?: string | null; // YYYY-MM-DD due date marked as paid
+  notifiedReminderKeys?: string[]; // "<nextDueDate>@<ruleId>" already pushed
 }
 
 export interface MemberProfile {

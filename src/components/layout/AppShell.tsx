@@ -36,6 +36,11 @@ import {
   type InstallmentEntry,
 } from "@/lib/installments";
 import {
+  computeCardMonthlySpend,
+  getNextScheduledCardReminder,
+  getTriggeredCardAlert,
+} from "@/lib/payment-methods";
+import {
   getNextScheduledReminder,
   getNowLocalHm,
   getRecurringOccurrenceForMonth,
@@ -112,7 +117,6 @@ import type {
   Locale,
   MemberProfile,
   PaymentMethodItem,
-  PaymentMethodType,
   ProposedExpense,
 } from "@/types/ledger";
 import { Card } from "@/components/ui/card";
@@ -129,13 +133,18 @@ import { SwipeableExpenseRow } from "@/components/expenses/SwipeableExpenseRow";
 import {
   NotificationCenterModal,
   type ActiveAlertItem,
+  type ActiveCardAlertItem,
+  type UpcomingCardReminderItem,
   type UpcomingReminderItem,
 } from "@/components/expenses/NotificationCenterModal";
 import { LoanModal } from "@/components/loans/LoanModal";
 import { LoanDetailModal } from "@/components/loans/LoanDetailModal";
 import { SwipeableLoanCard } from "@/components/loans/SwipeableLoanCard";
 import { FamilyPanel } from "@/components/settings/FamilyPanel";
-import { PaymentMethodsPanel } from "@/components/settings/PaymentMethodsPanel";
+import {
+  PaymentMethodsPanel,
+  type PaymentMethodFormInput,
+} from "@/components/settings/PaymentMethodsPanel";
 import { CategoriesPanel } from "@/components/settings/CategoriesPanel";
 import { CategoryModal } from "@/components/categories/CategoryModal";
 import { BiometricsPanel } from "@/components/settings/BiometricsPanel";
@@ -958,9 +967,71 @@ export function AppShell() {
     );
   }, [expenses, categories, reminderClockTick]);
 
+  const activeCardAlerts: ActiveCardAlertItem[] = useMemo(() => {
+    void reminderClockTick;
+    const todayYmd = getTodayLocalYmd();
+    const nowHm = getNowLocalHm();
+    const monthKey = todayYmd.slice(0, 7);
+    const readSet = new Set(readReminderKeys);
+    const list: ActiveCardAlertItem[] = [];
+    for (const pm of paymentMethods) {
+      if (pm.type !== "credit_card" || !pm.paymentDueDay) continue;
+      const alert = getTriggeredCardAlert(pm, todayYmd, nowHm);
+      if (!alert) continue;
+      const spend = computeCardMonthlySpend(
+        pm.name,
+        expenses,
+        activeLedger.baseCurrency,
+        monthKey
+      );
+      list.push({
+        method: pm,
+        alert,
+        isUnread: !readSet.has(alert.readKey),
+        monthKey,
+        recordedSpendBase: spend.totalBaseAmount,
+        recordedSpendCount: spend.count,
+      });
+    }
+    return list.sort((a, b) => {
+      if (a.isUnread !== b.isUnread) return a.isUnread ? -1 : 1;
+      return a.alert.daysUntil - b.alert.daysUntil;
+    });
+  }, [paymentMethods, expenses, activeLedger.baseCurrency, readReminderKeys, reminderClockTick]);
+
+  const upcomingCardReminders: UpcomingCardReminderItem[] = useMemo(() => {
+    void reminderClockTick;
+    const todayYmd = getTodayLocalYmd();
+    const nowHm = getNowLocalHm();
+    const monthKey = todayYmd.slice(0, 7);
+    const list: UpcomingCardReminderItem[] = [];
+    for (const pm of paymentMethods) {
+      if (pm.type !== "credit_card" || !pm.paymentDueDay) continue;
+      const upcoming = getNextScheduledCardReminder(pm, todayYmd, nowHm);
+      if (!upcoming) continue;
+      const spend = computeCardMonthlySpend(
+        pm.name,
+        expenses,
+        activeLedger.baseCurrency,
+        monthKey
+      );
+      list.push({
+        method: pm,
+        upcoming,
+        monthKey,
+        recordedSpendBase: spend.totalBaseAmount,
+      });
+    }
+    return list.sort((a, b) =>
+      a.upcoming.dateTimeKey.localeCompare(b.upcoming.dateTimeKey)
+    );
+  }, [paymentMethods, expenses, activeLedger.baseCurrency, reminderClockTick]);
+
   const unreadNotificationCount = useMemo(
-    () => activeRenewalAlerts.filter((item) => item.isUnread).length,
-    [activeRenewalAlerts]
+    () =>
+      activeRenewalAlerts.filter((item) => item.isUnread).length +
+      activeCardAlerts.filter((item) => item.isUnread).length,
+    [activeRenewalAlerts, activeCardAlerts]
   );
 
   const handleMarkReminderRead = useCallback(
@@ -976,8 +1047,11 @@ export function AppShell() {
     for (const item of activeRenewalAlerts) {
       merged.add(item.alert.readKey);
     }
+    for (const item of activeCardAlerts) {
+      merged.add(item.alert.readKey);
+    }
     persistReadReminderKeys(Array.from(merged));
-  }, [readReminderKeys, activeRenewalAlerts, persistReadReminderKeys]);
+  }, [readReminderKeys, activeRenewalAlerts, activeCardAlerts, persistReadReminderKeys]);
 
   const handleKeepRenewSubscription = async (
     expense: Expense,
@@ -1944,23 +2018,55 @@ export function AppShell() {
     }
   };
 
-  const handleAddPaymentMethod = (name: string, type: PaymentMethodType) => {
+  const handleAddPaymentMethod = (input: PaymentMethodFormInput) => {
     const item: PaymentMethodItem = {
       id: `pm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      name,
-      type,
+      name: input.name,
+      type: input.type,
+      ...(input.type === "credit_card" && input.paymentDueDay
+        ? {
+            paymentDueDay: input.paymentDueDay,
+            reminders: input.reminders ?? [],
+          }
+        : {}),
     };
     persistPaymentMethods([...paymentMethods, item]);
   };
 
   const handleUpdatePaymentMethod = (
     id: string,
-    name: string,
-    type: PaymentMethodType
+    input: PaymentMethodFormInput
   ) => {
     persistPaymentMethods(
-      paymentMethods.map((m) => (m.id === id ? { ...m, name, type } : m))
+      paymentMethods.map((m) => {
+        if (m.id !== id) return m;
+        const dueDayChanged =
+          (m.paymentDueDay ?? null) !== (input.paymentDueDay ?? null);
+        if (input.type !== "credit_card" || !input.paymentDueDay) {
+          return { id: m.id, name: input.name, type: input.type };
+        }
+        return {
+          ...m,
+          name: input.name,
+          type: input.type,
+          paymentDueDay: input.paymentDueDay,
+          reminders: input.reminders ?? [],
+          ...(dueDayChanged
+            ? { dismissedForDate: null, notifiedReminderKeys: [] }
+            : {}),
+        };
+      })
     );
+  };
+
+  const handleMarkCardPaid = (method: PaymentMethodItem, nextDueDate: string) => {
+    persistPaymentMethods(
+      paymentMethods.map((m) =>
+        m.id === method.id ? { ...m, dismissedForDate: nextDueDate } : m
+      )
+    );
+    setSaveToast(t.notifications.cardMarkedPaidToast);
+    window.setTimeout(() => setSaveToast(null), 2600);
   };
 
   const handleRemovePaymentMethod = (id: string) => {
@@ -3436,15 +3542,22 @@ export function AppShell() {
         onClose={() => setNotificationsOpen(false)}
         activeAlerts={activeRenewalAlerts}
         upcomingReminders={upcomingScheduledReminders}
+        activeCardAlerts={activeCardAlerts}
+        upcomingCardReminders={upcomingCardReminders}
         baseCurrency={activeLedger.baseCurrency}
         onKeepRenew={handleKeepRenewSubscription}
         onCancelSubscription={handleCancelSubscription}
+        onMarkCardPaid={handleMarkCardPaid}
         onMarkRead={handleMarkReminderRead}
         onMarkAllRead={handleMarkAllRemindersRead}
         onEditExpense={(exp) => {
           setNotificationsOpen(false);
           setEditingExpense(exp);
           setAddExpenseOpen(true);
+        }}
+        onOpenCardSettings={() => {
+          setNotificationsOpen(false);
+          setActiveTab("settings");
         }}
       />
 

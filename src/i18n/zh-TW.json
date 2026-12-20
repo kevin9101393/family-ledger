@@ -257,6 +257,12 @@
     "paymentMethodPlaceholder": "例如：國泰 CUBE 卡、LINE Pay",
     "addPaymentMethod": "新增",
     "defaultLabel": "預設",
+    "cardDueDayLabel": "每月繳卡費日（選填）",
+    "cardDueDayNone": "未設定",
+    "cardDueDayPrefix": "每月",
+    "cardDueDayShort": "每月繳費日",
+    "cardNextDueLabel": "下次繳費日",
+    "cardReminderLabel": "繳卡費前提醒",
     "familySync": "家庭群組與同步",
     "familyCreateTitle": "建立家庭群組",
     "familyNamePlaceholder": "例如：我們的家",
@@ -341,6 +347,11 @@
     "emptyUpcoming": "尚未排程即將到來的訂閱提醒。",
     "tapToEditHint": "點擊項目可編輯提醒時間",
     "triggeredAt": "提醒時間",
-    "alertsAt": "預計提醒"
+    "alertsAt": "預計提醒",
+    "cardBillTitle": "信用卡繳費提醒",
+    "cardDueDate": "繳費截止日",
+    "cardMarkPaid": "已繳費",
+    "cardRecordedSpend": "本月刷卡累計",
+    "cardMarkedPaidToast": "已標記為已繳費，下期繳費前將再次提醒"
   }
 }

@@ -2,11 +2,17 @@ import { NextResponse } from "next/server";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { formatMoney } from "@/lib/currency";
 import {
+  getDueCardReminderRules,
+  normalizePaymentMethodItem,
+  type DueCardReminderRuleMatch,
+} from "@/lib/payment-methods";
+import {
   getDueReminderRules,
   normalizeRecurringPlan,
   type DueReminderRuleMatch,
 } from "@/lib/recurring";
 import { getVapidConfig, sendWebPush } from "@/lib/web-push";
+import type { PaymentMethodItem } from "@/types/ledger";
 
 function getNowTaipei(): { date: string; time: string } {
   const now = new Date();
@@ -63,21 +69,20 @@ export async function GET(request: Request) {
     ]);
   }
 
-  const { data: expenseRows, error: expErr } = await admin
-    .from("expenses")
-    .select("id, ledger_id, title, note, amount, currency, expense_date, recurring, deleted_at")
-    .not("recurring", "is", null);
+  // Fetch recurring expenses and profile credit cards in parallel
+  const [{ data: expenseRows }, { data: allProfilesWithMethods }] = await Promise.all([
+    admin
+      .from("expenses")
+      .select("id, ledger_id, title, note, amount, currency, expense_date, recurring, deleted_at")
+      .not("recurring", "is", null),
+    admin
+      .from("profiles")
+      .select("id, preferred_locale, payment_methods")
+      .not("payment_methods", "is", null),
+  ]);
 
-  if (expErr || !expenseRows || expenseRows.length === 0) {
-    return NextResponse.json({
-      ok: true,
-      now: `${nowTaipei.date} ${nowTaipei.time}`,
-      checked: 0,
-      sent: 0,
-    });
-  }
-
-  type Candidate = {
+  // 1) Collect due subscription reminder candidates
+  type ExpenseCandidate = {
     id: string;
     ledgerId: string;
     title: string;
@@ -87,8 +92,8 @@ export async function GET(request: Request) {
     dueMatches: DueReminderRuleMatch[];
   };
 
-  const candidates: Candidate[] = [];
-  for (const row of expenseRows) {
+  const expenseCandidates: ExpenseCandidate[] = [];
+  for (const row of expenseRows ?? []) {
     if (row.deleted_at) continue;
     const plan = normalizeRecurringPlan(row.recurring, String(row.expense_date || nowTaipei.date));
     if (!plan || !plan.reminders || plan.reminders.length === 0) continue;
@@ -100,7 +105,7 @@ export async function GET(request: Request) {
     );
     if (dueMatches.length === 0) continue;
 
-    candidates.push({
+    expenseCandidates.push({
       id: String(row.id),
       ledgerId: String(row.ledger_id),
       title: String(row.title || row.note || "Subscription"),
@@ -111,73 +116,120 @@ export async function GET(request: Request) {
     });
   }
 
-  if (candidates.length === 0) {
+  // 2) Collect due credit card bill reminder candidates
+  type CardCandidate = {
+    userId: string;
+    locale: "zh-TW" | "en";
+    allMethods: PaymentMethodItem[];
+    dueCards: {
+      card: PaymentMethodItem;
+      dueMatches: DueCardReminderRuleMatch[];
+    }[];
+  };
+
+  const cardCandidates: CardCandidate[] = [];
+  for (const prof of allProfilesWithMethods ?? []) {
+    const rawMethods = prof.payment_methods;
+    if (!Array.isArray(rawMethods) || rawMethods.length === 0) continue;
+    const methods = rawMethods
+      .map((m) => normalizePaymentMethodItem(m))
+      .filter((m): m is PaymentMethodItem => m !== null);
+    const dueCards: { card: PaymentMethodItem; dueMatches: DueCardReminderRuleMatch[] }[] = [];
+    for (const m of methods) {
+      if (m.type !== "credit_card" || !m.paymentDueDay) continue;
+      const dueMatches = getDueCardReminderRules(m, nowTaipei.date, nowTaipei.time);
+      if (dueMatches.length > 0) {
+        dueCards.push({ card: m, dueMatches });
+      }
+    }
+    if (dueCards.length > 0) {
+      cardCandidates.push({
+        userId: String(prof.id),
+        locale: prof.preferred_locale === "en" ? "en" : "zh-TW",
+        allMethods: methods,
+        dueCards,
+      });
+    }
+  }
+
+  if (expenseCandidates.length === 0 && cardCandidates.length === 0) {
     return NextResponse.json({
       ok: true,
       now: `${nowTaipei.date} ${nowTaipei.time}`,
-      checked: expenseRows.length,
+      checkedExpenses: (expenseRows ?? []).length,
+      dueExpenses: 0,
+      dueCards: 0,
       sent: 0,
     });
   }
 
-  const ledgerIds = Array.from(new Set(candidates.map((c) => c.ledgerId)));
-  const { data: ledgerRows } = await admin
-    .from("ledgers")
-    .select("id, owner_id, family_id, is_shared, deleted_at")
-    .in("id", ledgerIds);
-
-  const ledgerMap = new Map<
-    string,
-    { ownerId: string; familyId: string | null; isShared: boolean }
-  >();
-  const familyIds = new Set<string>();
-  for (const l of ledgerRows ?? []) {
-    if (l.deleted_at) continue;
-    const familyId = (l.family_id as string | null) ?? null;
-    const isShared = Boolean(l.is_shared);
-    ledgerMap.set(String(l.id), {
-      ownerId: String(l.owner_id),
-      familyId,
-      isShared,
-    });
-    if (isShared && familyId) familyIds.add(familyId);
-  }
-
-  const familyMembersMap = new Map<string, string[]>();
-  if (familyIds.size > 0) {
-    const { data: fmRows } = await admin
-      .from("family_members")
-      .select("family_id, user_id")
-      .in("family_id", Array.from(familyIds));
-    for (const fm of fmRows ?? []) {
-      const fId = String(fm.family_id);
-      const list = familyMembersMap.get(fId) ?? [];
-      list.push(String(fm.user_id));
-      familyMembersMap.set(fId, list);
-    }
-  }
-
+  // Resolve recipients for subscription candidates
   const recipientUsersByCandidate = new Map<string, Set<string>>();
   const allTargetUserIds = new Set<string>();
 
-  for (const c of candidates) {
-    const ledger = ledgerMap.get(c.ledgerId);
-    if (!ledger) continue;
-    const users = new Set<string>([ledger.ownerId]);
-    if (ledger.isShared && ledger.familyId) {
-      for (const uid of familyMembersMap.get(ledger.familyId) ?? []) {
-        users.add(uid);
+  for (const cc of cardCandidates) {
+    allTargetUserIds.add(cc.userId);
+  }
+
+  if (expenseCandidates.length > 0) {
+    const ledgerIds = Array.from(new Set(expenseCandidates.map((c) => c.ledgerId)));
+    const { data: ledgerRows } = await admin
+      .from("ledgers")
+      .select("id, owner_id, family_id, is_shared, deleted_at")
+      .in("id", ledgerIds);
+
+    const ledgerMap = new Map<
+      string,
+      { ownerId: string; familyId: string | null; isShared: boolean }
+    >();
+    const familyIds = new Set<string>();
+    for (const l of ledgerRows ?? []) {
+      if (l.deleted_at) continue;
+      const familyId = (l.family_id as string | null) ?? null;
+      const isShared = Boolean(l.is_shared);
+      ledgerMap.set(String(l.id), {
+        ownerId: String(l.owner_id),
+        familyId,
+        isShared,
+      });
+      if (isShared && familyId) familyIds.add(familyId);
+    }
+
+    const familyMembersMap = new Map<string, string[]>();
+    if (familyIds.size > 0) {
+      const { data: fmRows } = await admin
+        .from("family_members")
+        .select("family_id, user_id")
+        .in("family_id", Array.from(familyIds));
+      for (const fm of fmRows ?? []) {
+        const fId = String(fm.family_id);
+        const list = familyMembersMap.get(fId) ?? [];
+        list.push(String(fm.user_id));
+        familyMembersMap.set(fId, list);
       }
     }
-    recipientUsersByCandidate.set(c.id, users);
-    users.forEach((u) => allTargetUserIds.add(u));
+
+    for (const c of expenseCandidates) {
+      const ledger = ledgerMap.get(c.ledgerId);
+      if (!ledger) continue;
+      const users = new Set<string>([ledger.ownerId]);
+      if (ledger.isShared && ledger.familyId) {
+        for (const uid of familyMembersMap.get(ledger.familyId) ?? []) {
+          users.add(uid);
+        }
+      }
+      recipientUsersByCandidate.set(c.id, users);
+      users.forEach((u) => allTargetUserIds.add(u));
+    }
   }
 
   if (allTargetUserIds.size === 0) {
     return NextResponse.json({
       ok: true,
       now: `${nowTaipei.date} ${nowTaipei.time}`,
-      checked: expenseRows.length,
+      checkedExpenses: (expenseRows ?? []).length,
+      dueExpenses: expenseCandidates.length,
+      dueCards: cardCandidates.reduce((sum, c) => sum + c.dueCards.length, 0),
       sent: 0,
     });
   }
@@ -218,12 +270,11 @@ export async function GET(request: Request) {
   let totalSent = 0;
   let notifiedRules = 0;
 
-  for (const c of candidates) {
+  // Send subscription renewal push notifications
+  for (const c of expenseCandidates) {
     const targetUsers = recipientUsersByCandidate.get(c.id);
     if (!targetUsers || targetUsers.size === 0) continue;
 
-    // If multiple overdue rules for the same billing cycle are due right now,
-    // send one clean notification for the latest due rule and mark all due rules notified.
     const latestMatch = c.dueMatches[c.dueMatches.length - 1];
     let sentForCandidate = 0;
 
@@ -293,11 +344,91 @@ export async function GET(request: Request) {
     }
   }
 
+  // Send credit card bill due push notifications
+  let dueCardCount = 0;
+  for (const cc of cardCandidates) {
+    const userSubs = subsByUser.get(cc.userId) ?? [];
+    if (userSubs.length === 0) continue;
+
+    const loc = localeMap.get(cc.userId) ?? cc.locale;
+    let updatedAnyCard = false;
+    const updatedMethods = [...cc.allMethods];
+
+    for (const { card, dueMatches } of cc.dueCards) {
+      dueCardCount += 1;
+      const latestMatch = dueMatches[dueMatches.length - 1];
+      let sentForCard = 0;
+
+      const whenTextZh =
+        latestMatch.daysUntil === 0
+          ? "今天"
+          : latestMatch.daysUntil === 1
+            ? "明天"
+            : `${latestMatch.daysUntil} 天後`;
+      const whenTextEn =
+        latestMatch.daysUntil === 0
+          ? "today"
+          : latestMatch.daysUntil === 1
+            ? "tomorrow"
+            : `in ${latestMatch.daysUntil} days`;
+
+      const title =
+        loc === "zh-TW"
+          ? `💳 信用卡繳費提醒：${card.name}`
+          : `💳 Card Bill Due: ${card.name}`;
+      const body =
+        loc === "zh-TW"
+          ? `${card.name} 繳費截止日為${whenTextZh}（${latestMatch.nextDueDate}），記得繳納卡費！`
+          : `${card.name} bill is due ${whenTextEn} (${latestMatch.nextDueDate}). Tap to check your card spend.`;
+
+      for (const sub of userSubs) {
+        const res = await sendWebPush(sub, {
+          title,
+          body,
+          url: "/",
+          tag: `fl-card-${card.id}-${latestMatch.notifiedKey}`,
+        });
+        if (res.ok) {
+          sentForCard += 1;
+          totalSent += 1;
+        } else if (res.expired) {
+          await admin.from("push_subscriptions").delete().eq("id", sub.id);
+        }
+      }
+
+      if (sentForCard > 0) {
+        updatedAnyCard = true;
+        notifiedRules += dueMatches.length;
+        const idx = updatedMethods.findIndex((m) => m.id === card.id);
+        if (idx >= 0) {
+          const existingKeys = (updatedMethods[idx].notifiedReminderKeys ?? []).filter(
+            (k) => k >= nowTaipei.date
+          );
+          const nextKeys = Array.from(
+            new Set([...existingKeys, ...dueMatches.map((m) => m.notifiedKey)])
+          ).slice(-40);
+          updatedMethods[idx] = {
+            ...updatedMethods[idx],
+            notifiedReminderKeys: nextKeys,
+          };
+        }
+      }
+    }
+
+    if (updatedAnyCard) {
+      await admin
+        .from("profiles")
+        .update({ payment_methods: updatedMethods })
+        .eq("id", cc.userId);
+    }
+  }
+
   return NextResponse.json({
     ok: true,
     now: `${nowTaipei.date} ${nowTaipei.time}`,
-    checked: expenseRows.length,
-    dueExpenses: candidates.length,
+    checkedExpenses: (expenseRows ?? []).length,
+    dueExpenses: expenseCandidates.length,
+    dueCards: dueCardCount,
     notifiedRules,
     sent: totalSent,
   });

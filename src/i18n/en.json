@@ -257,6 +257,12 @@
     "paymentMethodPlaceholder": "e.g., Chase Sapphire, Apple Pay",
     "addPaymentMethod": "Add",
     "defaultLabel": "Default",
+    "cardDueDayLabel": "Monthly Bill Due Day (Optional)",
+    "cardDueDayNone": "Not set",
+    "cardDueDayPrefix": "Every month on day",
+    "cardDueDayShort": "Due day",
+    "cardNextDueLabel": "Next due date",
+    "cardReminderLabel": "Bill Payment Reminders",
     "familySync": "Family Group & Sync",
     "familyCreateTitle": "Create a Family Group",
     "familyNamePlaceholder": "e.g., Our Home",
@@ -341,6 +347,11 @@
     "emptyUpcoming": "No upcoming subscription reminders scheduled.",
     "tapToEditHint": "Tap any item to edit its reminder schedule",
     "triggeredAt": "Alerted",
-    "alertsAt": "Alerts"
+    "alertsAt": "Alerts",
+    "cardBillTitle": "Credit Card Bill Due",
+    "cardDueDate": "Due date",
+    "cardMarkPaid": "Mark Paid",
+    "cardRecordedSpend": "recorded spend",
+    "cardMarkedPaidToast": "Marked paid — we'll remind you next month"
   }
 }
