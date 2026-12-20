@@ -378,7 +378,9 @@ export function AppShell() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedMonth, setSelectedMonth] = useState<string>("all");
+  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
+    getTodayLocalYmd().slice(0, 7)
+  );
 
   const inFlightWritesRef = useRef(0);
   const suppressRealtimeUntilRef = useRef(0);
@@ -1157,7 +1159,7 @@ export function AppShell() {
 
     setLedgers((prev) => [...prev, optimisticLedger]);
     setActiveLedgerId(tempId);
-    setSelectedMonth("all");
+    setSelectedMonth(getTodayLocalYmd().slice(0, 7));
     setActiveTab("expenses");
 
     if (liveMode && userId) {
@@ -2305,7 +2307,7 @@ export function AppShell() {
               type="button"
               onClick={() => {
                 setActiveLedgerId(CENTRAL_LEDGER_ID);
-                setSelectedMonth("all");
+                setSelectedMonth(getTodayLocalYmd().slice(0, 7));
                 setSwitcherOpen(false);
               }}
               className={cn(
@@ -2334,7 +2336,7 @@ export function AppShell() {
                   type="button"
                   onClick={() => {
                     setActiveLedgerId(l.id);
-                    setSelectedMonth("all");
+                    setSelectedMonth(getTodayLocalYmd().slice(0, 7));
                     setSwitcherOpen(false);
                   }}
                   className={cn(
@@ -2580,7 +2582,7 @@ export function AppShell() {
                 type="button"
                 onClick={() => {
                   setActiveLedgerId(CENTRAL_LEDGER_ID);
-                  setSelectedMonth("all");
+                  setSelectedMonth(getTodayLocalYmd().slice(0, 7));
                   setActiveTab("expenses");
                 }}
                 className="flex w-full items-center justify-between gap-3 text-left"
@@ -2624,7 +2626,7 @@ export function AppShell() {
                   }
                   onSelect={() => {
                     setActiveLedgerId(l.id);
-                    setSelectedMonth("all");
+                    setSelectedMonth(getTodayLocalYmd().slice(0, 7));
                     setActiveTab("expenses");
                   }}
                   onEdit={() => {

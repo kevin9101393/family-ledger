@@ -182,6 +182,9 @@ export function MonthWheelPicker({
     return { y: currentYear, m: currentMonth };
   };
 
+  const [draftMode, setDraftMode] = useState<"all" | "month">(() =>
+    value === "all" ? "all" : "month"
+  );
   const [draftYear, setDraftYear] = useState<number>(() => parseValue(value).y);
   const [draftMonth, setDraftMonth] = useState<number>(() => parseValue(value).m);
   const [scrollSignal, setScrollSignal] = useState(0);
@@ -203,13 +206,17 @@ export function MonthWheelPicker({
 
   const handleOpen = () => {
     const { y, m } = parseValue(value);
+    setDraftMode(value === "all" ? "all" : "month");
     setDraftYear(y);
     setDraftMonth(m);
     setScrollSignal(0);
     setOpen(true);
   };
 
+  const thisMonthKey = `${currentYear}-${String(currentMonth).padStart(2, "0")}`;
   const formattedDraft = `${draftYear}-${String(draftMonth).padStart(2, "0")}`;
+  const isAllSelected = draftMode === "all";
+  const isThisMonthSelected = draftMode === "month" && formattedDraft === thisMonthKey;
   const triggerLabel = value === "all" ? t.expense.periodAllTime : value;
 
   const modalContent =
@@ -243,12 +250,13 @@ export function MonthWheelPicker({
                 <button
                   type="button"
                   onClick={() => {
+                    setDraftMode("all");
                     onChange("all");
                     setOpen(false);
                   }}
                   className={cn(
                     "flex-1 rounded-[var(--fl-radius-full)] border py-1.5 text-xs font-semibold transition active:scale-95",
-                    value === "all"
+                    isAllSelected
                       ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
                       : "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)]"
                   )}
@@ -258,13 +266,21 @@ export function MonthWheelPicker({
                 <button
                   type="button"
                   onClick={() => {
+                    setDraftMode("month");
                     setDraftYear(currentYear);
                     setDraftMonth(currentMonth);
                     setScrollSignal((s) => s + 1);
+                    onChange(thisMonthKey);
+                    setOpen(false);
                   }}
-                  className="flex-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] py-1.5 text-xs font-semibold text-[var(--fl-text)] transition hover:border-[var(--fl-accent)]/50 active:scale-95"
+                  className={cn(
+                    "flex-1 rounded-[var(--fl-radius-full)] border py-1.5 text-xs font-semibold transition active:scale-95",
+                    isThisMonthSelected
+                      ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
+                      : "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)]"
+                  )}
                 >
-                  {t.expense.periodThisMonth} ({currentYear}-{String(currentMonth).padStart(2, "0")})
+                  {t.expense.periodThisMonth} ({thisMonthKey})
                 </button>
               </div>
 
@@ -294,7 +310,10 @@ export function MonthWheelPicker({
                     items={years}
                     value={draftYear}
                     scrollSignal={scrollSignal}
-                    onChange={setDraftYear}
+                    onChange={(y) => {
+                      setDraftMode("month");
+                      setDraftYear(y);
+                    }}
                     ariaLabel={locale === "zh-TW" ? "年份" : "Year"}
                     formatLabel={(y) => (locale === "zh-TW" ? `${y} 年` : `${y}`)}
                   />
@@ -302,7 +321,10 @@ export function MonthWheelPicker({
                     items={months}
                     value={draftMonth}
                     scrollSignal={scrollSignal}
-                    onChange={setDraftMonth}
+                    onChange={(m) => {
+                      setDraftMode("month");
+                      setDraftMonth(m);
+                    }}
                     ariaLabel={locale === "zh-TW" ? "月份" : "Month"}
                     formatLabel={(m) =>
                       locale === "zh-TW"
