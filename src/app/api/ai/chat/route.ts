@@ -1000,17 +1000,24 @@ Rules:
         },
       };
 
+      const modelContent =
+        firstTurn.candidates?.[0]?.content ?? {
+          role: "model",
+          parts: [{ functionCall: queryCall }],
+        };
+
       const secondTurn = await ai.models.generateContent({
         model,
         contents: [
           { role: "user", parts: userParts },
-          { role: "model", parts: [{ functionCall: queryCall }] },
+          modelContent,
           {
             role: "user",
             parts: [
               {
                 functionResponse: {
-                  name: "query_expenses",
+                  ...(queryCall.id ? { id: queryCall.id } : {}),
+                  name: queryCall.name || "query_expenses",
                   response: toolResult,
                 },
               },
