@@ -4,9 +4,13 @@ import { getSupabaseEnv, isSupabaseConfigured } from "./config";
 
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
+  const pathname = request.nextUrl.pathname;
 
   // Allow Preview Mode when Supabase env vars are not configured yet
   if (!isSupabaseConfigured()) {
+    if (pathname === "/" || pathname === "/login") {
+      response.headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    }
     return response;
   }
 
@@ -30,12 +34,12 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const pathname = request.nextUrl.pathname;
   const isAuthRoute =
     pathname.startsWith("/login") ||
     pathname.startsWith("/auth") ||
     pathname.startsWith("/api/auth/") ||
     pathname.startsWith("/api/cron/") ||
+    pathname === "/api/version" ||
     pathname === "/sw.js";
 
   if (!user && !isAuthRoute) {
@@ -48,6 +52,10 @@ export async function updateSession(request: NextRequest) {
     const homeUrl = request.nextUrl.clone();
     homeUrl.pathname = "/";
     return NextResponse.redirect(homeUrl);
+  }
+
+  if (pathname === "/" || pathname === "/login") {
+    response.headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
   }
 
   return response;

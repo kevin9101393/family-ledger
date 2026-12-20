@@ -2196,11 +2196,42 @@ export function AppShell() {
     }
   };
 
+  const checkForAppUpdate = useCallback(async (): Promise<boolean> => {
+    const currentBuildId = process.env.NEXT_PUBLIC_APP_BUILD_ID;
+    if (!currentBuildId) return false;
+    try {
+      const res = await fetch(`/api/version?t=${Date.now()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return false;
+      const data = (await res.json()) as { buildId?: string };
+      if (data.buildId && data.buildId !== currentBuildId) {
+        window.location.reload();
+        return true;
+      }
+    } catch {
+      // ignore offline errors
+    }
+    return false;
+  }, []);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void checkForAppUpdate();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [checkForAppUpdate]);
+
   const handleManualReload = useCallback(async () => {
     if (refreshing) return;
     setRefreshing(true);
     const startedAt = Date.now();
     try {
+      const reloading = await checkForAppUpdate();
+      if (reloading) return;
       if (liveMode) {
         await loadLiveWorkspace();
       }
@@ -2215,7 +2246,7 @@ export function AppShell() {
     } finally {
       setRefreshing(false);
     }
-  }, [refreshing, liveMode, loadLiveWorkspace, locale, showSyncError]);
+  }, [refreshing, checkForAppUpdate, liveMode, loadLiveWorkspace, locale, showSyncError]);
 
   const handleSignOut = async () => {
     clearLastActivity();
