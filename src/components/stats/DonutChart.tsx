@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 
 export interface DonutSlice {
   id: string;
@@ -16,6 +16,21 @@ interface DonutChartProps {
 }
 
 export function DonutChart({ slices, centerLabel, centerValue }: DonutChartProps) {
+  const [entered, setEntered] = useState(false);
+
+  useEffect(() => {
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setEntered(true);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, []);
+
   const total = slices.reduce((sum, s) => sum + s.value, 0);
   const radius = 64;
   const strokeWidth = 18;
@@ -35,7 +50,7 @@ export function DonutChart({ slices, centerLabel, centerValue }: DonutChartProps
           strokeWidth={strokeWidth}
         />
         {total > 0 &&
-          slices.map((slice) => {
+          slices.map((slice, idx) => {
             const fraction = slice.value / total;
             const dashLength = Math.max(fraction * circumference - 2, 0);
             const dashOffset = -(cumulative * circumference);
@@ -50,15 +65,28 @@ export function DonutChart({ slices, centerLabel, centerValue }: DonutChartProps
                 fill="none"
                 stroke={slice.color}
                 strokeWidth={strokeWidth}
-                strokeDasharray={`${dashLength} ${circumference}`}
+                strokeDasharray={
+                  entered ? `${dashLength} ${circumference}` : `0 ${circumference}`
+                }
                 strokeDashoffset={dashOffset}
                 strokeLinecap="butt"
+                className="fl-donut-slice"
+                style={{
+                  opacity: entered ? 1 : 0,
+                  transitionDelay: entered ? `${Math.min(idx * 65, 390)}ms` : "0ms",
+                }}
               />
             );
           })}
       </svg>
 
-      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
+      <div
+        className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center fl-donut-center"
+        style={{
+          opacity: entered ? 1 : 0,
+          transform: entered ? "scale(1)" : "scale(0.92)",
+        }}
+      >
         <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
           {centerLabel}
         </span>

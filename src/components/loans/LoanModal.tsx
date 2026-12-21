@@ -28,6 +28,7 @@ import type {
   PaymentMethodItem,
 } from "@/types/ledger";
 import { cn } from "@/lib/utils";
+import { AnimatedBar } from "@/components/ui/animated-bar";
 
 const CURRENCIES: CurrencyCode[] = ["TWD", "RMB", "JPY", "USD", "EUR", "KRW", "GBP"];
 const RC_SINGLE_ACTION_WIDTH = 72;
@@ -1064,13 +1065,15 @@ export function LoanModal({
                   </span>
                 </div>
                 <div className="mt-1 flex h-2 overflow-hidden rounded-full bg-[var(--fl-surface)]">
-                  <div
-                    className="h-full bg-[var(--fl-accent)]"
-                    style={{ width: `${principalSharePct}%` }}
+                  <AnimatedBar
+                    percent={principalSharePct}
+                    delayMs={120}
+                    className="bg-[var(--fl-accent)]"
                   />
-                  <div
-                    className="h-full bg-[var(--fl-warning)]"
-                    style={{ width: `${100 - principalSharePct}%` }}
+                  <AnimatedBar
+                    percent={100 - principalSharePct}
+                    delayMs={200}
+                    className="bg-[var(--fl-warning)]"
                   />
                 </div>
               </div>

@@ -12,6 +12,7 @@ import {
   useAnimatedPresence,
 } from "@/lib/use-animated-presence";
 import { Badge } from "@/components/ui/badge";
+import { AnimatedBar } from "@/components/ui/animated-bar";
 import type { Loan } from "@/types/ledger";
 import { cn } from "@/lib/utils";
 
@@ -188,9 +189,11 @@ export function LoanDetailModal({
               </div>
             </div>
             <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
-              <div
-                className="h-full rounded-full bg-[var(--fl-accent)] transition-all"
-                style={{ width: `${summary.progressPct}%` }}
+              <AnimatedBar
+                key={loan.id}
+                percent={summary.progressPct}
+                delayMs={140}
+                className="rounded-full bg-[var(--fl-accent)]"
               />
             </div>
             <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--fl-text-subtle)]">

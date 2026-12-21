@@ -163,7 +163,10 @@ body {
   .fl-dialog,
   .fl-pop-dropdown,
   .fl-pop-card,
-  .fl-bell-ring {
+  .fl-bell-ring,
+  .fl-progress-fill,
+  .fl-donut-slice,
+  .fl-donut-center {
     animation: none !important;
     transition: none !important;
   }
@@ -264,4 +267,23 @@ body {
   66% { transform: rotate(10deg); }
   85% { transform: rotate(-5deg); }
   100% { transform: rotate(0deg); }
+}
+
+/* Status / Progress Bar Fill & Donut Pie Slice Growth Animations */
+.fl-progress-fill {
+  transition: width 640ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: width;
+}
+
+.fl-donut-slice {
+  transition:
+    stroke-dasharray 660ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke-dashoffset 660ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms ease-out;
+}
+
+.fl-donut-center {
+  transition:
+    transform 360ms cubic-bezier(0.22, 1.08, 0.36, 1),
+    opacity 280ms ease-out;
 }

@@ -116,6 +116,7 @@ import type {
   ProposedExpense,
 } from "@/types/ledger";
 import { Card } from "@/components/ui/card";
+import { AnimatedBar } from "@/components/ui/animated-bar";
 import { AnimatedDialog } from "@/components/ui/animated-dialog";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { useLastNonNull } from "@/lib/use-animated-presence";
@@ -3157,7 +3158,7 @@ export function AppShell() {
                     centerValue={formatMoney(statsTotalBaseAmount, statsBaseCurrency, locale)}
                   />
                   <h2 className="text-sm font-semibold">{t.stats.byCategory}</h2>
-                  {statsByCategory.map(({ category, amount, pct }) => (
+                  {statsByCategory.map(({ category, amount, pct }, idx) => (
                     <div key={category.id} className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-medium">
@@ -3169,9 +3170,11 @@ export function AppShell() {
                         </span>
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{ width: `${pct}%`, backgroundColor: category.color }}
+                        <AnimatedBar
+                          percent={pct}
+                          delayMs={Math.min(idx * 45, 360)}
+                          color={category.color}
+                          className="rounded-full"
                         />
                       </div>
                     </div>

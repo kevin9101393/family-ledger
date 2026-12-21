@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Landmark, Lock, Pencil, Trash2, Users } from "lucide-react";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { summarizeLoan } from "@/lib/loans";
+import { AnimatedBar } from "@/components/ui/animated-bar";
 import { Badge } from "@/components/ui/badge";
 import type { Loan, Locale } from "@/types/ledger";
 import { cn } from "@/lib/utils";
@@ -252,9 +253,10 @@ export function SwipeableLoanCard({
             </span>
           </div>
           <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
-            <div
-              className="h-full rounded-full bg-[var(--fl-accent)]"
-              style={{ width: `${summary.progressPct}%` }}
+            <AnimatedBar
+              percent={summary.progressPct}
+              delayMs={80}
+              className="rounded-full bg-[var(--fl-accent)]"
             />
           </div>
         </div>
