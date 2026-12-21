@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import crypto from "node:crypto";
 import { verifyAuthenticationResponse } from "@simplewebauthn/server";
 import type {
   AuthenticationResponseJSON,
@@ -130,12 +131,29 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: otpErr.message }, { status: 500 });
     }
 
+    // Enforce single active device: stamp a fresh session ID and revoke all other sessions
+    const deviceSessionId = crypto.randomUUID();
+    try {
+      await admin
+        .from("profiles")
+        .update({ active_session_id: deviceSessionId })
+        .eq("id", passkeyRow.user_id as string);
+    } catch {
+      // Graceful fallback if SQL migration 0016 hasn't been applied yet
+    }
+    try {
+      await serverSupabase.auth.signOut({ scope: "others" });
+    } catch {
+      // Non-fatal if revoking other tokens fails
+    }
+
     await clearChallengeCookie();
 
     return NextResponse.json({
       verified: true,
       credentialId: passkeyRow.credential_id,
       email: userEmail,
+      deviceSessionId,
     });
   } catch (err) {
     return NextResponse.json(

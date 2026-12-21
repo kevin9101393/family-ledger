@@ -31,6 +31,8 @@ export interface WorkspaceSnapshot {
     defaultCurrency: CurrencyCode;
     excludedLedgerIds: string[];
     paymentMethods: PaymentMethodItem[];
+    /** undefined when migration 0016 is not yet applied; null when unclaimed; string when claimed */
+    activeSessionId?: string | null;
   };
   family: FamilyInfo | null;
   ledgers: Ledger[];
@@ -289,6 +291,16 @@ export async function fetchWorkspaceData(
         .filter((m): m is PaymentMethodItem => m !== null)
     : [];
 
+  const hasSessionColumn =
+    profileRow !== null &&
+    typeof profileRow === "object" &&
+    Object.prototype.hasOwnProperty.call(profileRow, "active_session_id");
+  const activeSessionId: string | null | undefined = hasSessionColumn
+    ? typeof (profileRow as Record<string, unknown>).active_session_id === "string"
+      ? String((profileRow as Record<string, unknown>).active_session_id)
+      : null
+    : undefined;
+
   return {
     userId: user.id,
     userEmail: user.email ?? "",
@@ -300,6 +312,7 @@ export async function fetchWorkspaceData(
       defaultCurrency: profileRow?.default_currency || "TWD",
       excludedLedgerIds,
       paymentMethods,
+      activeSessionId,
     },
     family,
     ledgers,
@@ -885,6 +898,40 @@ export async function updateProfilePaymentMethods(
     .update({ payment_methods: paymentMethods })
     .eq("id", userId);
   if (error) throw error;
+}
+
+export async function updateProfileActiveSession(
+  supabase: SupabaseClient,
+  userId: string,
+  sessionId: string | null
+): Promise<boolean> {
+  const { error } = await supabase
+    .from("profiles")
+    .update({ active_session_id: sessionId })
+    .eq("id", userId);
+  // Gracefully ignore when SQL migration 0016 hasn't been applied yet
+  if (error && error.message?.includes("active_session_id")) {
+    return false;
+  }
+  return !error;
+}
+
+export async function fetchProfileActiveSession(
+  supabase: SupabaseClient,
+  userId: string
+): Promise<string | null | undefined> {
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("active_session_id")
+    .eq("id", userId)
+    .maybeSingle();
+  if (error) {
+    // Column not yet migrated or transient error => do not falsely kick out
+    return undefined;
+  }
+  if (!data) return null;
+  const raw = (data as Record<string, unknown>).active_session_id;
+  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
 }
 
 export async function createCategoryRecord(

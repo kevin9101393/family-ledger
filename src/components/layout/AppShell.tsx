@@ -57,10 +57,14 @@ import { compressAvatarFile } from "@/lib/avatar";
 import {
   AUTO_LOCK_CHANGED_EVENT,
   AUTO_LOCK_STORAGE_KEY,
+  clearDeviceSessionId,
   clearLastActivity,
+  generateDeviceSessionId,
   getAutoLockEnabled,
+  getDeviceSessionId,
   getLastActivity,
   INACTIVITY_TIMEOUT_MS,
+  setDeviceSessionId,
   touchLastActivity,
 } from "@/lib/biometrics-client";
 import { LedgerIcon } from "@/lib/ledger-icons";
@@ -77,6 +81,7 @@ import {
   deleteFamilyGroup,
   deleteLedgerRecord,
   deleteLoanRecord,
+  fetchProfileActiveSession,
   fetchWorkspaceData,
   joinFamilyByCode,
   leaveFamilyGroup,
@@ -96,6 +101,7 @@ import {
   updateLedgerSharing,
   updateLoanRecord,
   updateLoanSharing,
+  updateProfileActiveSession,
   updateProfileAvatar,
   updateProfileDisplayName,
   updateProfileExcludedLedgers,
@@ -461,14 +467,47 @@ export function AppShell() {
     }
   }, [liveMode]);
 
+  const triggerReplacedSessionSignOut = useCallback(async () => {
+    if (signingOutForIdleRef.current) return;
+    signingOutForIdleRef.current = true;
+    clearLastActivity();
+    clearDeviceSessionId();
+    const supabase = createClient();
+    if (supabase) {
+      try {
+        await supabase.auth.signOut({ scope: "local" });
+      } catch {
+        // proceed to login redirect even if offline
+      }
+    }
+    router.replace("/login?reason=other_device");
+    router.refresh();
+  }, [router]);
+
   const loadLiveWorkspace = useCallback(async () => {
     const supabase = createClient();
     if (!supabase) return;
     const snapshot = await fetchWorkspaceData(supabase);
     if (!snapshot) {
-      router.push("/login");
+      router.replace("/login");
       return;
     }
+
+    // Enforce single active device per account when migration 0016 is active
+    const remoteSessionId = snapshot.profile.activeSessionId;
+    if (remoteSessionId === null) {
+      // First device after migration claims ownership without disrupting the current session
+      const claimedId = getDeviceSessionId() ?? generateDeviceSessionId();
+      setDeviceSessionId(claimedId);
+      void updateProfileActiveSession(supabase, snapshot.userId, claimedId).catch(() => {});
+    } else if (typeof remoteSessionId === "string" && remoteSessionId.length > 0) {
+      const localSessionId = getDeviceSessionId();
+      if (localSessionId !== remoteSessionId) {
+        await triggerReplacedSessionSignOut();
+        return;
+      }
+    }
+
     setUserId(snapshot.userId);
     setUserEmail(snapshot.userEmail);
     setDisplayName(snapshot.profile.displayName);
@@ -502,7 +541,7 @@ export function AppShell() {
         : CENTRAL_LEDGER_ID
     );
     setLoading(false);
-  }, [router]);
+  }, [router, triggerReplacedSessionSignOut]);
 
   useEffect(() => {
     if (!liveMode) return;
@@ -557,6 +596,77 @@ export function AppShell() {
       supabase.removeChannel(channel);
     };
   }, [liveMode, loadLiveWorkspace]);
+
+  // Single-device enforcement: instant Realtime kick-out + focus/visibility session check
+  useEffect(() => {
+    if (!liveMode || !userId) return;
+    const supabase = createClient();
+    if (!supabase) return;
+
+    const verifyActiveDevice = async () => {
+      if (signingOutForIdleRef.current) return;
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (!user) {
+          await triggerReplacedSessionSignOut();
+          return;
+        }
+        const remoteSessionId = await fetchProfileActiveSession(supabase, userId);
+        if (typeof remoteSessionId === "string" && remoteSessionId.length > 0) {
+          const localSessionId = getDeviceSessionId();
+          if (localSessionId !== remoteSessionId) {
+            await triggerReplacedSessionSignOut();
+          }
+        }
+      } catch {
+        // ignore transient network errors while offline
+      }
+    };
+
+    const profileChannel = supabase
+      .channel(`profile-session-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "profiles",
+          filter: `id=eq.${userId}`,
+        },
+        (payload) => {
+          const nextId = (payload.new as { active_session_id?: string | null } | null)
+            ?.active_session_id;
+          const localId = getDeviceSessionId();
+          if (typeof nextId === "string" && nextId.length > 0 && localId !== nextId) {
+            void triggerReplacedSessionSignOut();
+          }
+        }
+      )
+      .subscribe();
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void verifyActiveDevice();
+      }
+    };
+    const onFocus = () => {
+      void verifyActiveDevice();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    const intervalId = window.setInterval(() => {
+      void verifyActiveDevice();
+    }, 30_000);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(intervalId);
+      supabase.removeChannel(profileChannel);
+    };
+  }, [liveMode, userId, triggerReplacedSessionSignOut]);
 
   const isCentral = activeLedgerId === CENTRAL_LEDGER_ID;
 
@@ -2251,9 +2361,10 @@ export function AppShell() {
 
   const handleSignOut = async () => {
     clearLastActivity();
+    clearDeviceSessionId();
     const supabase = createClient();
     if (supabase) {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: "local" });
       router.push("/login");
       router.refresh();
     }
@@ -2286,10 +2397,11 @@ export function AppShell() {
       if (signingOutForIdleRef.current) return;
       signingOutForIdleRef.current = true;
       clearLastActivity();
+      clearDeviceSessionId();
       const supabase = createClient();
       if (supabase) {
         try {
-          await supabase.auth.signOut();
+          await supabase.auth.signOut({ scope: "local" });
         } catch {
           // proceed to login redirect even if offline
         }

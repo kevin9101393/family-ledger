@@ -17,6 +17,7 @@
     "biometricSignIn": "使用生物辨識快速登入",
     "biometricChecking": "正在驗證生物辨識...",
     "biometricTimeoutBanner": "已閒置超過 10 分鐘，為保護帳務安全已自動登出。",
+    "otherDeviceBanner": "此帳號已在其他裝置登入，本裝置已自動登出。",
     "biometricHttpsRequired": "生物辨識登入需要 HTTPS 安全連線，請使用 Vercel 正式網址開啟。",
     "biometricUnsupported": "此裝置或瀏覽器不支援生物辨識登入。",
     "biometricNotSetup": "此裝置尚未啟用生物辨識登入，請先用密碼登入並到「設定」開啟。",

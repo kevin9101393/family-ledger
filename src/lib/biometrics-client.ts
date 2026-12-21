@@ -3,6 +3,7 @@ export const LAST_ACTIVITY_STORAGE_KEY = "fl-last-activity-at";
 export const BIOMETRIC_DEVICE_STORAGE_KEY = "fl-biometric-device";
 export const AUTO_LOCK_STORAGE_KEY = "fl-auto-lock-enabled";
 export const AUTO_LOCK_CHANGED_EVENT = "fl-auto-lock-changed";
+export const DEVICE_SESSION_STORAGE_KEY = "fl-device-session-id";
 
 export interface StoredBiometricDevice {
   credentialId: string;
@@ -59,6 +60,41 @@ export function clearLastActivity(): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function generateDeviceSessionId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+export function getDeviceSessionId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const v = window.localStorage.getItem(DEVICE_SESSION_STORAGE_KEY);
+    return v && v.trim().length > 0 ? v.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setDeviceSessionId(sessionId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, sessionId);
+  } catch {
+    // ignore
+  }
+}
+
+export function clearDeviceSessionId(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(DEVICE_SESSION_STORAGE_KEY);
   } catch {
     // ignore
   }

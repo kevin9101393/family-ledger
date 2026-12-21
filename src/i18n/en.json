@@ -17,6 +17,7 @@
     "biometricSignIn": "Biometric Quick Sign-In",
     "biometricChecking": "Verifying biometrics...",
     "biometricTimeoutBanner": "Signed out automatically after 10 minutes of inactivity.",
+    "otherDeviceBanner": "Signed out because this account was signed in on another device.",
     "biometricHttpsRequired": "Biometric sign-in requires HTTPS. Please open the app via your Vercel URL.",
     "biometricUnsupported": "Biometric sign-in is not supported on this device or browser.",
     "biometricNotSetup": "Biometric sign-in isn't enabled on this device yet. Sign in with your password and enable it in Settings.",

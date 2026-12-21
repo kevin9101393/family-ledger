@@ -10,12 +10,15 @@ import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   clearStoredBiometricDevice,
+  generateDeviceSessionId,
   getAutoLockEnabled,
   getStoredBiometricDevice,
   isPlatformBiometricSupported,
   setAutoLockEnabled,
+  setDeviceSessionId,
   setStoredBiometricDevice,
 } from "@/lib/biometrics-client";
+import { updateProfileActiveSession } from "@/lib/supabase/repository";
 import { useI18n } from "@/i18n/context";
 import { Card } from "@/components/ui/card";
 
@@ -32,6 +35,7 @@ export default function LoginPage() {
   const [biometricLoading, setBiometricLoading] = useState(false);
   const [staySignedIn, setStaySignedIn] = useState(true);
   const [timeoutNotice, setTimeoutNotice] = useState(false);
+  const [otherDeviceNotice, setOtherDeviceNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
@@ -39,8 +43,11 @@ export default function LoginPage() {
     if (typeof window === "undefined") return;
     setStaySignedIn(!getAutoLockEnabled());
     const params = new URLSearchParams(window.location.search);
-    if (params.get("reason") === "timeout") {
+    const reason = params.get("reason");
+    if (reason === "timeout") {
       setTimeoutNotice(true);
+    } else if (reason === "other_device") {
+      setOtherDeviceNotice(true);
     }
   }, []);
 
@@ -97,6 +104,7 @@ export default function LoginPage() {
         verified?: boolean;
         credentialId?: string;
         email?: string;
+        deviceSessionId?: string;
         code?: string;
         error?: string;
       };
@@ -114,6 +122,10 @@ export default function LoginPage() {
           credentialId: verifyData.credentialId,
           email: verifyData.email || localDevice?.email || "",
         });
+      }
+
+      if (verifyData.deviceSessionId) {
+        setDeviceSessionId(verifyData.deviceSessionId);
       }
 
       setAutoLockEnabled(!staySignedIn);
@@ -145,11 +157,23 @@ export default function LoginPage() {
     setLoading(true);
     try {
       if (mode === "signin") {
-        const { error: signInErr } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
+        const { data: signInData, error: signInErr } =
+          await supabase.auth.signInWithPassword({
+            email,
+            password,
+          });
         if (signInErr) throw signInErr;
+
+        // Enforce single active device: stamp fresh session ID & kick out other devices
+        const deviceSessionId = generateDeviceSessionId();
+        setDeviceSessionId(deviceSessionId);
+        if (signInData.user?.id) {
+          await updateProfileActiveSession(supabase, signInData.user.id, deviceSessionId).catch(
+            () => {}
+          );
+        }
+        await supabase.auth.signOut({ scope: "others" }).catch(() => {});
+
         setAutoLockEnabled(!staySignedIn);
         router.push("/");
         router.refresh();
@@ -165,6 +189,15 @@ export default function LoginPage() {
         });
         if (signUpErr) throw signUpErr;
         if (data.session) {
+          const deviceSessionId = generateDeviceSessionId();
+          setDeviceSessionId(deviceSessionId);
+          if (data.user?.id) {
+            await updateProfileActiveSession(supabase, data.user.id, deviceSessionId).catch(
+              () => {}
+            );
+          }
+          await supabase.auth.signOut({ scope: "others" }).catch(() => {});
+
           setAutoLockEnabled(!staySignedIn);
           router.push("/");
           router.refresh();
@@ -218,6 +251,12 @@ export default function LoginPage() {
       {timeoutNotice && (
         <Card className="mb-4 border-[var(--fl-accent)]/35 bg-[var(--fl-accent-soft)] px-4 py-3 text-xs font-medium text-[var(--fl-accent)]">
           ⏱ {t.auth.biometricTimeoutBanner}
+        </Card>
+      )}
+
+      {otherDeviceNotice && (
+        <Card className="mb-4 border-[var(--fl-warning)]/45 bg-[var(--fl-warning-soft)] px-4 py-3 text-xs font-medium text-[var(--fl-warning)]">
+          🔒 {t.auth.otherDeviceBanner}
         </Card>
       )}
 
