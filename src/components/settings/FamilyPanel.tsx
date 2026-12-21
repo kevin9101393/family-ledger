@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   Users,
   Copy,
@@ -13,7 +12,9 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
+import { useLastNonNull } from "@/lib/use-animated-presence";
 import type { FamilyInfo, MemberProfile } from "@/types/ledger";
+import { AnimatedDialog } from "@/components/ui/animated-dialog";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 import { UserAvatar } from "@/components/ui/user-avatar";
@@ -233,7 +234,6 @@ export function FamilyPanel({
   const [savedNameToast, setSavedNameToast] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [mounted, setMounted] = useState(false);
 
   const [viewingMember, setViewingMember] = useState<MemberProfile | null>(null);
   const [openMemberSwipeId, setOpenMemberSwipeId] = useState<string | null>(null);
@@ -241,10 +241,9 @@ export function FamilyPanel({
   const [confirmLeaveOrDelete, setConfirmLeaveOrDelete] = useState<"leave" | "delete" | null>(
     null
   );
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const displayViewing = useLastNonNull(viewingMember);
+  const displayRemove = useLastNonNull(confirmRemoveMember);
+  const displayLeaveOrDelete = useLastNonNull(confirmLeaveOrDelete);
 
   useEffect(() => {
     setRenameDraft(family?.name ?? "");
@@ -368,7 +367,7 @@ export function FamilyPanel({
     }
   };
 
-  const viewingInitial = (viewingMember?.displayName || "?").trim().charAt(0).toUpperCase();
+  const viewingInitial = (displayViewing?.displayName || "?").trim().charAt(0).toUpperCase();
 
   return (
     <>
@@ -588,151 +587,135 @@ export function FamilyPanel({
         </div>
       </CollapsibleCard>
 
-      {/* Big Profile Picture Preview Lightbox (Portaled to document.body) */}
-      {mounted &&
-        viewingMember &&
-        createPortal(
-          <div
-            onClick={() => setViewingMember(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="relative flex w-full max-w-[320px] flex-col items-center rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-6 pt-8 pb-6 shadow-[var(--fl-shadow-float)]"
+      {/* Big Profile Picture Preview Lightbox */}
+      <AnimatedDialog
+        open={Boolean(viewingMember)}
+        onClose={() => setViewingMember(null)}
+        backdropClassName="bg-black/70 p-6 backdrop-blur-sm"
+        panelClassName="relative flex max-w-[320px] flex-col items-center px-6 pt-8 pb-6"
+      >
+        {displayViewing && (
+          <>
+            <button
+              type="button"
+              onClick={() => setViewingMember(null)}
+              aria-label="Close"
+              className="absolute top-3 right-3 rounded-full p-1.5 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
             >
-              <button
-                type="button"
-                onClick={() => setViewingMember(null)}
-                aria-label="Close"
-                className="absolute top-3 right-3 rounded-full p-1.5 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <X className="h-5 w-5" />
+            </button>
 
-              {viewingMember.avatarUrl ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={viewingMember.avatarUrl}
-                  alt={viewingMember.displayName}
-                  className="h-52 w-52 rounded-full border-4 border-[var(--fl-surface-subtle)] object-cover shadow-lg"
-                />
-              ) : (
-                <div className="flex h-52 w-52 items-center justify-center rounded-full border-4 border-[var(--fl-surface-subtle)] bg-[var(--fl-accent-soft)] text-6xl font-bold text-[var(--fl-accent)] shadow-lg">
-                  {viewingInitial}
-                </div>
-              )}
+            {displayViewing.avatarUrl ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={displayViewing.avatarUrl}
+                alt={displayViewing.displayName}
+                className="h-52 w-52 rounded-full border-4 border-[var(--fl-surface-subtle)] object-cover shadow-lg"
+              />
+            ) : (
+              <div className="flex h-52 w-52 items-center justify-center rounded-full border-4 border-[var(--fl-surface-subtle)] bg-[var(--fl-accent-soft)] text-6xl font-bold text-[var(--fl-accent)] shadow-lg">
+                {viewingInitial}
+              </div>
+            )}
 
-              <h3 className="mt-4 text-lg font-bold text-[var(--fl-text)]">
-                {viewingMember.displayName}
-              </h3>
-              <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-[var(--fl-surface-subtle)] px-3 py-0.5 text-xs font-medium text-[var(--fl-text-muted)]">
-                {viewingMember.role === "owner"
-                  ? t.settings.familyOwner
-                  : t.settings.familyMember}
-                {viewingMember.id === currentUserId
-                  ? locale === "zh-TW"
-                    ? " · 你"
-                    : " · You"
-                  : ""}
-              </p>
-            </div>
-          </div>,
-          document.body
+            <h3 className="mt-4 text-lg font-bold text-[var(--fl-text)]">
+              {displayViewing.displayName}
+            </h3>
+            <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-[var(--fl-surface-subtle)] px-3 py-0.5 text-xs font-medium text-[var(--fl-text-muted)]">
+              {displayViewing.role === "owner"
+                ? t.settings.familyOwner
+                : t.settings.familyMember}
+              {displayViewing.id === currentUserId
+                ? locale === "zh-TW"
+                  ? " · 你"
+                  : " · You"
+                : ""}
+            </p>
+          </>
         )}
+      </AnimatedDialog>
 
       {/* Remove Member Confirmation Modal */}
-      {mounted &&
-        confirmRemoveMember &&
-        createPortal(
-          <div
-            onClick={() => setConfirmRemoveMember(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]"
-            >
-              <h2 className="text-base font-bold text-[var(--fl-text)]">
-                {t.settings.familyRemoveConfirmTitle}
-              </h2>
-              <div className="mt-3 flex items-center gap-2.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm">
-                <UserAvatar
-                  name={confirmRemoveMember.displayName}
-                  avatarUrl={confirmRemoveMember.avatarUrl}
-                  size="md"
-                />
-                <span className="font-medium text-[var(--fl-text)]">
-                  {confirmRemoveMember.displayName}
-                </span>
-              </div>
-              <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
-                {t.settings.familyRemoveConfirmDesc}
-              </p>
-              <div className="mt-4 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmRemoveMember(null)}
-                  className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
-                >
-                  {t.ai.cancel}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmRemove}
-                  className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98]"
-                >
-                  {t.settings.familyRemoveMember}
-                </button>
-              </div>
+      <AnimatedDialog
+        open={Boolean(confirmRemoveMember)}
+        onClose={() => setConfirmRemoveMember(null)}
+      >
+        {displayRemove && (
+          <>
+            <h2 className="text-base font-bold text-[var(--fl-text)]">
+              {t.settings.familyRemoveConfirmTitle}
+            </h2>
+            <div className="mt-3 flex items-center gap-2.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm">
+              <UserAvatar
+                name={displayRemove.displayName}
+                avatarUrl={displayRemove.avatarUrl}
+                size="md"
+              />
+              <span className="font-medium text-[var(--fl-text)]">
+                {displayRemove.displayName}
+              </span>
             </div>
-          </div>,
-          document.body
+            <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
+              {t.settings.familyRemoveConfirmDesc}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmRemoveMember(null)}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+              >
+                {t.ai.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRemove}
+                className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98]"
+              >
+                {t.settings.familyRemoveMember}
+              </button>
+            </div>
+          </>
         )}
+      </AnimatedDialog>
 
       {/* Leave or Dissolve Family Confirmation Modal */}
-      {mounted &&
-        confirmLeaveOrDelete &&
-        createPortal(
-          <div
-            onClick={() => setConfirmLeaveOrDelete(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]"
-            >
-              <h2 className="text-base font-bold text-[var(--fl-text)]">
-                {confirmLeaveOrDelete === "delete"
-                  ? t.settings.familyDeleteConfirmTitle
-                  : t.settings.familyLeaveConfirmTitle}
-              </h2>
-              <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
-                {confirmLeaveOrDelete === "delete"
-                  ? t.settings.familyDeleteConfirmDesc
-                  : t.settings.familyLeaveConfirmDesc}
-              </p>
-              <div className="mt-4 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmLeaveOrDelete(null)}
-                  className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
-                >
-                  {t.ai.cancel}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmLeaveOrDelete}
-                  className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98]"
-                >
-                  {confirmLeaveOrDelete === "delete"
-                    ? t.settings.familyDeleteBtn
-                    : t.settings.familyLeaveBtn}
-                </button>
-              </div>
+      <AnimatedDialog
+        open={Boolean(confirmLeaveOrDelete)}
+        onClose={() => setConfirmLeaveOrDelete(null)}
+      >
+        {displayLeaveOrDelete && (
+          <>
+            <h2 className="text-base font-bold text-[var(--fl-text)]">
+              {displayLeaveOrDelete === "delete"
+                ? t.settings.familyDeleteConfirmTitle
+                : t.settings.familyLeaveConfirmTitle}
+            </h2>
+            <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
+              {displayLeaveOrDelete === "delete"
+                ? t.settings.familyDeleteConfirmDesc
+                : t.settings.familyLeaveConfirmDesc}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmLeaveOrDelete(null)}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+              >
+                {t.ai.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmLeaveOrDelete}
+                className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98]"
+              >
+                {displayLeaveOrDelete === "delete"
+                  ? t.settings.familyDeleteBtn
+                  : t.settings.familyLeaveBtn}
+              </button>
             </div>
-          </div>,
-          document.body
+          </>
         )}
+      </AnimatedDialog>
     </>
   );
 }

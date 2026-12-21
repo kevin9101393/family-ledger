@@ -5,6 +5,11 @@ import { createPortal } from "react-dom";
 import { Calendar, ChevronDown, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { cn } from "@/lib/utils";
+import {
+  getBackdropMotionClass,
+  getDialogMotionClass,
+  useAnimatedPresence,
+} from "@/lib/use-animated-presence";
 
 const ITEM_HEIGHT = 44;
 const VISIBLE_ITEMS = 5;
@@ -189,6 +194,7 @@ export function MonthWheelPicker({
   const [draftMonth, setDraftMonth] = useState<number>(() => parseValue(value).m);
   const [scrollSignal, setScrollSignal] = useState(0);
   const [mounted, setMounted] = useState(false);
+  const { rendered, visible } = useAnimatedPresence(open, 190);
 
   useEffect(() => {
     setMounted(true);
@@ -220,15 +226,21 @@ export function MonthWheelPicker({
   const triggerLabel = value === "all" ? t.expense.periodAllTime : value;
 
   const modalContent =
-    open && mounted
+    rendered && mounted
       ? createPortal(
           <div
             onClick={() => setOpen(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+            className={cn(
+              "fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]",
+              getBackdropMotionClass(visible)
+            )}
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[380px] overflow-hidden rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]"
+              className={cn(
+                "w-full max-w-[380px] overflow-hidden rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]",
+                getDialogMotionClass(visible)
+              )}
             >
               {/* Header */}
               <div className="mb-3 flex items-center justify-between">

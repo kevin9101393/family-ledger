@@ -8,6 +8,11 @@ import {
   CATEGORY_ICON_GROUPS,
   CATEGORY_PRESET_COLORS,
 } from "@/lib/category-icons";
+import {
+  getBackdropMotionClass,
+  getSheetMotionClass,
+  useAnimatedPresence,
+} from "@/lib/use-animated-presence";
 import type { Category, CategoryFormInput } from "@/types/ledger";
 import { cn } from "@/lib/utils";
 
@@ -57,7 +62,9 @@ export function CategoryModal({
     }
   }, [open, editingCategory, locale]);
 
-  if (!open || !mounted) return null;
+  const { rendered, visible } = useAnimatedPresence(open, 210);
+
+  if (!rendered || !mounted) return null;
 
   const activeGroup =
     CATEGORY_ICON_GROUPS.find((g) => g.id === activeGroupId) ??
@@ -98,11 +105,17 @@ export function CategoryModal({
   return createPortal(
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-3 backdrop-blur-[2px] sm:items-center"
+      className={cn(
+        "fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-3 backdrop-blur-[2px] sm:items-center",
+        getBackdropMotionClass(visible)
+      )}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90dvh] w-full max-w-[420px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]"
+        className={cn(
+          "max-h-[90dvh] w-full max-w-[420px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]",
+          getSheetMotionClass(visible)
+        )}
       >
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">

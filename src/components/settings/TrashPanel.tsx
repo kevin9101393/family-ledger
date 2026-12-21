@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Landmark, RotateCcw, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { LedgerIcon } from "@/lib/ledger-icons";
 import { TRASH_RETENTION_DAYS } from "@/lib/supabase/repository";
 import type { Category, Expense, Ledger, Loan } from "@/types/ledger";
+import { AnimatedDialog } from "@/components/ui/animated-dialog";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -250,15 +250,10 @@ export function TrashPanel({
   onEmptyTrash,
 }: TrashPanelProps) {
   const { locale, t } = useI18n();
-  const [mounted, setMounted] = useState(false);
   const [openSwipeKey, setOpenSwipeKey] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmEmptyOpen, setConfirmEmptyOpen] = useState(false);
   const [emptying, setEmptying] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const items: UnifiedTrashItem[] = useMemo(() => {
     const list: UnifiedTrashItem[] = [];
@@ -394,53 +389,43 @@ export function TrashPanel({
         </div>
       </CollapsibleCard>
 
-      {mounted &&
-        confirmEmptyOpen &&
-        createPortal(
-          <div
-            onClick={() => !emptying && setConfirmEmptyOpen(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]"
+      <AnimatedDialog
+        open={confirmEmptyOpen}
+        onClose={() => !emptying && setConfirmEmptyOpen(false)}
+      >
+        <h2 className="text-base font-bold text-[var(--fl-text)]">
+          {t.settings.trashEmptyConfirmTitle}
+        </h2>
+        <p className="mt-2 text-xs leading-relaxed text-[var(--fl-text-muted)]">
+          {t.settings.trashEmptyConfirmDesc}
+        </p>
+        <div className="mt-4 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            disabled={emptying}
+            onClick={() => setConfirmEmptyOpen(false)}
+            className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
           >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]"
-            >
-              <h2 className="text-base font-bold text-[var(--fl-text)]">
-                {t.settings.trashEmptyConfirmTitle}
-              </h2>
-              <p className="mt-2 text-xs leading-relaxed text-[var(--fl-text-muted)]">
-                {t.settings.trashEmptyConfirmDesc}
-              </p>
-              <div className="mt-4 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={emptying}
-                  onClick={() => setConfirmEmptyOpen(false)}
-                  className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
-                >
-                  {t.ai.cancel}
-                </button>
-                <button
-                  type="button"
-                  disabled={emptying}
-                  onClick={async () => {
-                    setEmptying(true);
-                    try {
-                      await onEmptyTrash();
-                      setConfirmEmptyOpen(false);
-                    } finally {
-                      setEmptying(false);
-                    }
-                  }}
-                  className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98] disabled:opacity-50"
-                >
-                  {emptying ? "..." : t.settings.trashEmptyBtn}
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+            {t.ai.cancel}
+          </button>
+          <button
+            type="button"
+            disabled={emptying}
+            onClick={async () => {
+              setEmptying(true);
+              try {
+                await onEmptyTrash();
+                setConfirmEmptyOpen(false);
+              } finally {
+                setEmptying(false);
+              }
+            }}
+            className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98] disabled:opacity-50"
+          >
+            {emptying ? "..." : t.settings.trashEmptyBtn}
+          </button>
+        </div>
+      </AnimatedDialog>
     </>
   );
 }

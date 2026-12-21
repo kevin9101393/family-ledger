@@ -588,7 +588,7 @@ export function AiQuickBar({
     <div className="space-y-2.5">
       {/* Error Card */}
       {errorMsg && (
-        <Card className="border-[var(--fl-danger)]/40 bg-[var(--fl-danger-soft)] p-3 text-xs text-[var(--fl-danger)] shadow-[var(--fl-shadow-float)]">
+        <Card className="fl-pop-card border-[var(--fl-danger)]/40 bg-[var(--fl-danger-soft)] p-3 text-xs text-[var(--fl-danger)] shadow-[var(--fl-shadow-float)]">
           <div className="flex items-start justify-between gap-2">
             <span>{errorMsg}</span>
             <button type="button" onClick={() => setErrorMsg(null)}>
@@ -600,7 +600,7 @@ export function AiQuickBar({
 
       {/* Confirmation Card (One-by-One Queue for Single or Multiple Items) */}
       {currentProposal && (
-        <Card className="border-[var(--fl-accent)]/40 p-4 shadow-[var(--fl-shadow-float)]">
+        <Card className="fl-pop-card border-[var(--fl-accent)]/40 p-4 shadow-[var(--fl-shadow-float)]">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fl-accent)]">
               <Sparkles className="h-4 w-4 shrink-0" />
@@ -1179,7 +1179,7 @@ export function AiQuickBar({
 
       {/* Q&A Answer Card */}
       {answer && (
-        <Card className="max-h-[45dvh] overflow-y-auto overscroll-contain p-3.5 shadow-[var(--fl-shadow-float)]">
+        <Card className="fl-pop-card max-h-[45dvh] overflow-y-auto overscroll-contain p-3.5 shadow-[var(--fl-shadow-float)]">
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 items-start gap-2.5 text-sm">
               <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--fl-accent)]" />

@@ -157,8 +157,61 @@ body {
   .fl-nav-anim-ledgers *,
   .fl-nav-anim-loans *,
   .fl-nav-anim-stats *,
-  .fl-nav-anim-settings * {
+  .fl-nav-anim-settings *,
+  .fl-pop-dropdown,
+  .fl-pop-card,
+  .fl-bell-ring {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ==========================================================================
+   Dynamic Pop-Out Modals, Sheets, Dropdowns & Trigger Micro-Animations
+   ========================================================================== */
+
+/* Dropdowns & inline slide-down drawers */
+.fl-pop-dropdown {
+  transform-origin: top center;
+  animation: fl-dropdown-in 240ms cubic-bezier(0.22, 1.08, 0.36, 1) both;
+}
+@keyframes fl-dropdown-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Floating cards (AI confirmation / Q&A / inline edit drawers) */
+.fl-pop-card {
+  transform-origin: bottom center;
+  animation: fl-card-in 260ms cubic-bezier(0.22, 1.08, 0.36, 1) both;
+}
+@keyframes fl-card-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Notification Bell subtle ring wiggle on tap */
+.fl-bell-ring {
+  transform-origin: top center;
+  animation: fl-bell-wiggle 380ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+@keyframes fl-bell-wiggle {
+  0% { transform: rotate(0deg); }
+  20% { transform: rotate(15deg); }
+  45% { transform: rotate(-12deg); }
+  70% { transform: rotate(7deg); }
+  88% { transform: rotate(-3deg); }
+  100% { transform: rotate(0deg); }
 }

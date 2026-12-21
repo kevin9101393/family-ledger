@@ -6,6 +6,11 @@ import { Landmark, Lock, Pencil, TrendingUp, Users, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { normalizeLoanRateChanges, summarizeLoan } from "@/lib/loans";
+import {
+  getBackdropMotionClass,
+  getSheetMotionClass,
+  useAnimatedPresence,
+} from "@/lib/use-animated-presence";
 import { Badge } from "@/components/ui/badge";
 import type { Loan } from "@/types/ledger";
 import { cn } from "@/lib/utils";
@@ -18,7 +23,7 @@ interface LoanDetailModalProps {
 }
 
 export function LoanDetailModal({
-  loan,
+  loan: loanProp,
   baseCurrency,
   onClose,
   onEdit,
@@ -26,19 +31,27 @@ export function LoanDetailModal({
   const { locale, t } = useI18n();
   const [mounted, setMounted] = useState(false);
   const [filter, setFilter] = useState<"upcoming" | "paid" | "all">("upcoming");
+  const [displayLoan, setDisplayLoan] = useState<Loan | null>(loanProp);
+  const { rendered, visible } = useAnimatedPresence(Boolean(loanProp), 210);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   useEffect(() => {
-    if (!loan) return;
+    if (loanProp) setDisplayLoan(loanProp);
+  }, [loanProp]);
+
+  useEffect(() => {
+    if (!loanProp) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [loan]);
+  }, [loanProp]);
+
+  const loan = loanProp ?? displayLoan;
 
   const summary = useMemo(
     () => (loan ? summarizeLoan(loan, baseCurrency) : null),
@@ -50,7 +63,7 @@ export function LoanDetailModal({
     setFilter(summary.isPaidOff ? "paid" : "upcoming");
   }, [summary]);
 
-  if (!loan || !summary || !mounted) return null;
+  if (!rendered || !loan || !summary || !mounted) return null;
 
   const rateChanges = normalizeLoanRateChanges(loan.rateChanges);
 
@@ -69,11 +82,17 @@ export function LoanDetailModal({
   return createPortal(
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 backdrop-blur-[2px] sm:items-center"
+      className={cn(
+        "fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 backdrop-blur-[2px] sm:items-center",
+        getBackdropMotionClass(visible)
+      )}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] shadow-[var(--fl-shadow-float)]"
+        className={cn(
+          "flex max-h-[90dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] shadow-[var(--fl-shadow-float)]",
+          getSheetMotionClass(visible)
+        )}
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-2 border-b border-[var(--fl-border)] px-5 py-4">

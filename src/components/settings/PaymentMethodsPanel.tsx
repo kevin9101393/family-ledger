@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Bell, Calendar, CreditCard, Pencil, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import {
@@ -13,12 +12,14 @@ import {
   normalizeRecurringReminders,
   normalizeReminderTime,
 } from "@/lib/recurring";
+import { useLastNonNull } from "@/lib/use-animated-presence";
 import type {
   Locale,
   PaymentMethodItem,
   PaymentMethodType,
   RecurringReminderRule,
 } from "@/types/ledger";
+import { AnimatedDialog } from "@/components/ui/animated-dialog";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -336,7 +337,7 @@ function CardBillingEditor({
           )}
 
           {editingTarget !== null ? (
-            <div className="space-y-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-accent)]/35 bg-[var(--fl-surface)] p-2.5">
+            <div className="fl-pop-dropdown space-y-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-accent)]/35 bg-[var(--fl-surface)] p-2.5">
               <p className="text-[11px] font-semibold text-[var(--fl-accent)]">
                 {editingTarget === "new"
                   ? t.expense.recurringReminderAdd
@@ -625,7 +626,6 @@ export function PaymentMethodsPanel({
   onRemove,
 }: PaymentMethodsPanelProps) {
   const { locale, t } = useI18n();
-  const [mounted, setMounted] = useState(false);
 
   const [name, setName] = useState("");
   const [type, setType] = useState<PaymentMethodType>("credit_card");
@@ -639,10 +639,7 @@ export function PaymentMethodsPanel({
   const [editDueDay, setEditDueDay] = useState<number | null>(null);
   const [editReminders, setEditReminders] = useState<RecurringReminderRule[]>([]);
   const [pendingDelete, setPendingDelete] = useState<PaymentMethodItem | null>(null);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const displayDelete = useLastNonNull(pendingDelete);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -743,7 +740,7 @@ export function PaymentMethodsPanel({
 
                 {/* Inline Edit Drawer directly underneath the selected payment method */}
                 {editingId === m.id && (
-                  <div className="space-y-2.5 border-t border-[var(--fl-accent)]/25 bg-[var(--fl-surface)] p-3 shadow-[inset_3px_0_0_0_var(--fl-accent)]">
+                  <div className="fl-pop-dropdown space-y-2.5 border-t border-[var(--fl-accent)]/25 bg-[var(--fl-surface)] p-3 shadow-[inset_3px_0_0_0_var(--fl-accent)]">
                     <p className="text-[11px] font-semibold text-[var(--fl-accent)]">
                       {locale === "zh-TW" ? "編輯付款方式" : "Edit Payment Method"}
                     </p>
@@ -866,51 +863,45 @@ export function PaymentMethodsPanel({
       </CollapsibleCard>
 
       {/* Delete Payment Method Confirmation Modal */}
-      {mounted &&
-        pendingDelete &&
-        createPortal(
-          <div
-            onClick={() => setPendingDelete(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]"
-            >
-              <h2 className="text-base font-bold text-[var(--fl-text)]">
-                {locale === "zh-TW" ? "確認移除付款方式？" : "Remove payment method?"}
-              </h2>
-              <p className="mt-2.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm font-medium text-[var(--fl-text)]">
-                {pendingDelete.name}
-              </p>
-              <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
-                {locale === "zh-TW"
-                  ? "既有的消費紀錄仍會保留此付款方式名稱。"
-                  : "Existing expenses using this method will keep their saved label."}
-              </p>
-              <div className="mt-4 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPendingDelete(null)}
-                  className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
-                >
-                  {t.ai.cancel}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onRemove(pendingDelete.id);
-                    setPendingDelete(null);
-                  }}
-                  className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98]"
-                >
-                  {t.expense.deleteConfirmAction}
-                </button>
-              </div>
+      <AnimatedDialog
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+      >
+        {displayDelete && (
+          <>
+            <h2 className="text-base font-bold text-[var(--fl-text)]">
+              {locale === "zh-TW" ? "確認移除付款方式？" : "Remove payment method?"}
+            </h2>
+            <p className="mt-2.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm font-medium text-[var(--fl-text)]">
+              {displayDelete.name}
+            </p>
+            <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
+              {locale === "zh-TW"
+                ? "既有的消費紀錄仍會保留此付款方式名稱。"
+                : "Existing expenses using this method will keep their saved label."}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDelete(null)}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+              >
+                {t.ai.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onRemove(displayDelete.id);
+                  setPendingDelete(null);
+                }}
+                className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98]"
+              >
+                {t.expense.deleteConfirmAction}
+              </button>
             </div>
-          </div>,
-          document.body
+          </>
         )}
+      </AnimatedDialog>
     </>
   );
 }

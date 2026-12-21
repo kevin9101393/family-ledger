@@ -1,9 +1,15 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { X, Palette } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { LEDGER_ICONS } from "@/lib/ledger-icons";
+import {
+  getBackdropMotionClass,
+  getSheetMotionClass,
+  useAnimatedPresence,
+} from "@/lib/use-animated-presence";
 import type { Ledger } from "@/types/ledger";
 import type { CurrencyCode } from "@/lib/currency";
 import { cn } from "@/lib/utils";
@@ -76,7 +82,14 @@ export function NewLedgerModal({
     }
   }, [open, editingLedger, hasFamily, locale]);
 
-  if (!open) return null;
+  const [mounted, setMounted] = useState(false);
+  const { rendered, visible } = useAnimatedPresence(open, 210);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  if (!rendered || !mounted) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,9 +114,21 @@ export function NewLedgerModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:items-center">
-      <div className="max-h-[90dvh] w-full max-w-[440px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
+  return createPortal(
+    <div
+      onClick={onClose}
+      className={cn(
+        "fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:items-center",
+        getBackdropMotionClass(visible)
+      )}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={cn(
+          "max-h-[90dvh] w-full max-w-[440px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]",
+          getSheetMotionClass(visible)
+        )}
+      >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-bold">
             {editingLedger ? t.ledger.editLedger : t.ledger.newLedger}
@@ -318,6 +343,7 @@ export function NewLedgerModal({
           </button>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -1,8 +1,14 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Bell, CalendarClock, Pencil, Plus, Repeat, Trash2, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
+import {
+  getBackdropMotionClass,
+  getSheetMotionClass,
+  useAnimatedPresence,
+} from "@/lib/use-animated-presence";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
   generateInstallmentSchedule,
@@ -473,6 +479,13 @@ export function AddExpenseModal({
     editingExpense,
   ]);
 
+  const [mounted, setMounted] = useState(false);
+  const { rendered, visible } = useAnimatedPresence(open, 210);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   const recurringNextBillingDate = useMemo(() => {
     if (!recurringPreviewPlan) return null;
     return getNextBillingDateFromToday({
@@ -481,7 +494,7 @@ export function AddExpenseModal({
     });
   }, [recurringPreviewPlan, date]);
 
-  if (!open) return null;
+  if (!rendered || !mounted) return null;
 
   const hasCustomOrLegacyMethod =
     paymentMethod !== DEFAULT_PAYMENT_METHOD &&
@@ -545,9 +558,21 @@ export function AddExpenseModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:items-center">
-      <div className="max-h-[92dvh] w-full max-w-[440px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
+  return createPortal(
+    <div
+      onClick={onClose}
+      className={cn(
+        "fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:items-center",
+        getBackdropMotionClass(visible)
+      )}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={cn(
+          "max-h-[92dvh] w-full max-w-[440px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]",
+          getSheetMotionClass(visible)
+        )}
+      >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-bold">
             {editingExpense
@@ -1384,6 +1409,7 @@ export function AddExpenseModal({
           </button>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

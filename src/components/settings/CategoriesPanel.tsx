@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Pencil, Plus, Tag, Trash2, Users } from "lucide-react";
 import { useI18n } from "@/i18n/context";
+import { useLastNonNull } from "@/lib/use-animated-presence";
 import type { Category, Locale } from "@/types/ledger";
+import { AnimatedDialog } from "@/components/ui/animated-dialog";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -179,14 +180,10 @@ export function CategoriesPanel({
   onDelete,
 }: CategoriesPanelProps) {
   const { locale, t } = useI18n();
-  const [mounted, setMounted] = useState(false);
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Category | null>(null);
+  const displayDelete = useLastNonNull(pendingDelete);
   const [deleting, setDeleting] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const customCategories = categories.filter((c) => c.isSystem === false);
   const builtInCategories = categories.filter((c) => c.isSystem !== false);
@@ -272,59 +269,53 @@ export function CategoriesPanel({
         </div>
       </CollapsibleCard>
 
-      {mounted &&
-        pendingDelete &&
-        createPortal(
-          <div
-            onClick={() => !deleting && setPendingDelete(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]"
-            >
-              <h2 className="text-base font-bold text-[var(--fl-text)]">
-                {t.settings.categoryDeleteConfirmTitle}
-              </h2>
-              <div className="mt-2.5 flex items-center gap-2.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm font-medium text-[var(--fl-text)]">
-                <span>{pendingDelete.emoji}</span>
-                <span>
-                  {locale === "zh-TW" ? pendingDelete.nameZh : pendingDelete.nameEn}
-                </span>
-              </div>
-              <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
-                {t.settings.categoryDeleteConfirmDesc}
-              </p>
-              <div className="mt-4 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() => setPendingDelete(null)}
-                  className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
-                >
-                  {t.ai.cancel}
-                </button>
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={async () => {
-                    setDeleting(true);
-                    try {
-                      await onDelete(pendingDelete.id);
-                      setPendingDelete(null);
-                    } finally {
-                      setDeleting(false);
-                    }
-                  }}
-                  className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98] disabled:opacity-50"
-                >
-                  {deleting ? "..." : t.expense.deleteConfirmAction}
-                </button>
-              </div>
+      <AnimatedDialog
+        open={Boolean(pendingDelete)}
+        onClose={() => !deleting && setPendingDelete(null)}
+      >
+        {displayDelete && (
+          <>
+            <h2 className="text-base font-bold text-[var(--fl-text)]">
+              {t.settings.categoryDeleteConfirmTitle}
+            </h2>
+            <div className="mt-2.5 flex items-center gap-2.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm font-medium text-[var(--fl-text)]">
+              <span>{displayDelete.emoji}</span>
+              <span>
+                {locale === "zh-TW" ? displayDelete.nameZh : displayDelete.nameEn}
+              </span>
             </div>
-          </div>,
-          document.body
+            <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
+              {t.settings.categoryDeleteConfirmDesc}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setPendingDelete(null)}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+              >
+                {t.ai.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  try {
+                    await onDelete(displayDelete.id);
+                    setPendingDelete(null);
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+                className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98] disabled:opacity-50"
+              >
+                {deleting ? "..." : t.expense.deleteConfirmAction}
+              </button>
+            </div>
+          </>
         )}
+      </AnimatedDialog>
     </>
   );
 }

@@ -9,6 +9,11 @@ import { parseYmd } from "@/lib/installments";
 import { compareLoanMethods, normalizeLoanRateChanges, summarizeLoan } from "@/lib/loans";
 import { getTodayLocalYmd } from "@/lib/recurring";
 import {
+  getBackdropMotionClass,
+  getSheetMotionClass,
+  useAnimatedPresence,
+} from "@/lib/use-animated-presence";
+import {
   DEFAULT_PAYMENT_METHOD,
   getPaymentMethodEmoji,
 } from "@/lib/payment-methods";
@@ -421,7 +426,9 @@ export function LoanModal({
     baseCurrency,
   ]);
 
-  if (!open || !mounted) return null;
+  const { rendered, visible } = useAnimatedPresence(open, 210);
+
+  if (!rendered || !mounted) return null;
 
   const hasCustomOrLegacyMethod =
     paymentMethod !== DEFAULT_PAYMENT_METHOD &&
@@ -570,11 +577,17 @@ export function LoanModal({
   return createPortal(
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:items-center"
+      className={cn(
+        "fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:items-center",
+        getBackdropMotionClass(visible)
+      )}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[92dvh] w-full max-w-[440px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]"
+        className={cn(
+          "max-h-[92dvh] w-full max-w-[440px] overflow-y-auto rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]",
+          getSheetMotionClass(visible)
+        )}
       >
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">

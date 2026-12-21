@@ -116,7 +116,9 @@ import type {
   ProposedExpense,
 } from "@/types/ledger";
 import { Card } from "@/components/ui/card";
+import { AnimatedDialog } from "@/components/ui/animated-dialog";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
+import { useLastNonNull } from "@/lib/use-animated-presence";
 import { Badge } from "@/components/ui/badge";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { RubberBandScroll } from "@/components/ui/rubber-band-scroll";
@@ -373,6 +375,7 @@ export function AppShell() {
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [bellAnimKey, setBellAnimKey] = useState(0);
   const [readReminderKeys, setReadReminderKeys] = useState<string[]>([]);
   const [reminderClockTick, setReminderClockTick] = useState(0);
   const [autoLockEnabled, setAutoLockEnabledState] = useState<boolean>(false);
@@ -2353,6 +2356,10 @@ export function AppShell() {
 
   const ledgerName = (l: Ledger) => (locale === "zh-TW" ? l.nameZh : l.nameEn);
 
+  const displayDeleteLoan = useLastNonNull(pendingDeleteLoan);
+  const displayDeleteLedger = useLastNonNull(pendingDeleteLedger);
+  const displayDeleteExpense = useLastNonNull(pendingDeleteExpense);
+
   if (loading || !activeLedger) {
     return (
       <div className="mx-auto flex min-h-dvh w-full max-w-[460px] items-center justify-center bg-[var(--fl-bg)] text-sm text-[var(--fl-text-muted)]">
@@ -2389,24 +2396,33 @@ export function AppShell() {
             <span className="max-w-[200px] truncate text-sm font-semibold">
               {ledgerName(activeLedger)}
             </span>
-            <ChevronDown className="h-4 w-4 text-[var(--fl-text-muted)]" />
+            <ChevronDown
+              className={cn(
+                "h-4 w-4 text-[var(--fl-text-muted)] transition-transform duration-300 ease-[cubic-bezier(0.34,1.35,0.64,1)]",
+                switcherOpen ? "rotate-180 text-[var(--fl-accent)]" : ""
+              )}
+            />
           </button>
 
           <button
             type="button"
             onClick={() => {
+              setBellAnimKey((k) => k + 1);
               setSwitcherOpen(false);
               setNotificationsOpen(true);
             }}
             aria-label={t.notifications.bellLabel}
             className={cn(
-              "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95",
+              "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-90",
               unreadNotificationCount > 0
                 ? "bg-[var(--fl-warning-soft)] text-[var(--fl-warning)]"
                 : "bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)] hover:text-[var(--fl-text)]"
             )}
           >
-            <Bell className="h-4.5 w-4.5" />
+            <Bell
+              key={bellAnimKey}
+              className={cn("h-4.5 w-4.5", bellAnimKey > 0 && "fl-bell-ring")}
+            />
             {unreadNotificationCount > 0 && (
               <span className="absolute -top-0.5 -right-0.5 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-[var(--fl-danger)] px-1 text-[10px] leading-none font-bold text-white ring-2 ring-[var(--fl-surface)]">
                 {unreadNotificationCount > 9 ? "9+" : unreadNotificationCount}
@@ -2417,7 +2433,7 @@ export function AppShell() {
 
         {/* Ledger Switcher Dropdown */}
         {switcherOpen && (
-          <div className="mt-3 space-y-1.5 rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-2 shadow-[var(--fl-shadow-float)]">
+          <div className="fl-pop-dropdown mt-3 space-y-1.5 rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-2 shadow-[var(--fl-shadow-float)]">
             <div className="flex items-center justify-between px-2 py-1">
               <p className="text-xs font-medium text-[var(--fl-text-muted)]">
                 {t.ledger.switchTitle}
@@ -2957,15 +2973,15 @@ export function AppShell() {
                         </Badge>
                         <ChevronDown
                           className={cn(
-                            "h-4 w-4 text-[var(--fl-text-muted)] transition-transform",
-                            statsSwitcherOpen ? "rotate-180" : ""
+                            "h-4 w-4 text-[var(--fl-text-muted)] transition-transform duration-300 ease-[cubic-bezier(0.34,1.35,0.64,1)]",
+                            statsSwitcherOpen ? "rotate-180 text-[var(--fl-accent)]" : ""
                           )}
                         />
                       </span>
                     </button>
 
                     {statsSwitcherOpen && (
-                      <div className="mt-2 space-y-2 rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-2.5 shadow-[var(--fl-shadow-float)]">
+                      <div className="fl-pop-dropdown mt-2 space-y-2 rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-2.5 shadow-[var(--fl-shadow-float)]">
                         {/* Top Header: Prompt + Select All / Clear */}
                         <div className="flex items-center justify-between border-b border-[var(--fl-border)] px-1 pb-2">
                           <span className="text-[11px] font-medium text-[var(--fl-text-subtle)]">
@@ -3626,17 +3642,20 @@ export function AppShell() {
       />
 
       {/* Delete Loan Confirmation Modal */}
-      {pendingDeleteLoan && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]">
-          <div className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
+      <AnimatedDialog
+        open={Boolean(pendingDeleteLoan)}
+        onClose={() => setPendingDeleteLoan(null)}
+      >
+        {displayDeleteLoan && (
+          <>
             <h2 className="text-base font-bold text-[var(--fl-text)]">
               {t.loan.deleteConfirmTitle}
             </h2>
             <div className="mt-3 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm">
-              <p className="font-medium text-[var(--fl-text)]">{pendingDeleteLoan.name}</p>
+              <p className="font-medium text-[var(--fl-text)]">{displayDeleteLoan.name}</p>
               <p className="mt-0.5 text-xs text-[var(--fl-text-muted)]">
-                {formatMoney(pendingDeleteLoan.principal, pendingDeleteLoan.currency, locale)} ·{" "}
-                {pendingDeleteLoan.annualRate}%
+                {formatMoney(displayDeleteLoan.principal, displayDeleteLoan.currency, locale)} ·{" "}
+                {displayDeleteLoan.annualRate}%
               </p>
             </div>
             <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
@@ -3658,25 +3677,28 @@ export function AppShell() {
                 {t.expense.deleteConfirmAction}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AnimatedDialog>
 
       {/* Delete Ledger Confirmation Modal */}
-      {pendingDeleteLedger && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]">
-          <div className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
+      <AnimatedDialog
+        open={Boolean(pendingDeleteLedger)}
+        onClose={() => setPendingDeleteLedger(null)}
+      >
+        {displayDeleteLedger && (
+          <>
             <h2 className="text-base font-bold text-[var(--fl-text)]">
               {t.ledger.deleteConfirmTitle}
             </h2>
             <div className="mt-3 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm">
               <p className="font-medium text-[var(--fl-text)]">
-                {ledgerName(pendingDeleteLedger)}
+                {ledgerName(displayDeleteLedger)}
               </p>
             </div>
             <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
               {(() => {
-                const count = expenses.filter((e) => e.ledgerId === pendingDeleteLedger.id).length;
+                const count = expenses.filter((e) => e.ledgerId === displayDeleteLedger.id).length;
                 return locale === "zh-TW"
                   ? `此帳本內的 ${count} 筆消費紀錄將一併永久刪除，且無法復原。`
                   : `All ${count} expense(s) inside this ledger will be permanently deleted and cannot be undone.`;
@@ -3698,34 +3720,37 @@ export function AppShell() {
                 {t.ledger.deleteConfirmAction}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AnimatedDialog>
 
       {/* Delete Expense Confirmation Modal */}
-      {pendingDeleteExpense && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]">
-          <div className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]">
+      <AnimatedDialog
+        open={Boolean(pendingDeleteExpense)}
+        onClose={() => setPendingDeleteExpense(null)}
+      >
+        {displayDeleteExpense && (
+          <>
             <h2 className="text-base font-bold text-[var(--fl-text)]">
               {t.expense.deleteConfirmTitle}
             </h2>
             <div className="mt-3 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm">
               <p className="font-medium text-[var(--fl-text)]">
-                {pendingDeleteExpense.title}
+                {displayDeleteExpense.title}
               </p>
               <p className="mt-0.5 text-xs text-[var(--fl-text-muted)]">
-                {pendingDeleteExpense.expenseDate} ·{" "}
+                {displayDeleteExpense.expenseDate} ·{" "}
                 {formatMoney(
-                  pendingDeleteExpense.baseAmount,
+                  displayDeleteExpense.baseAmount,
                   activeLedger.baseCurrency,
                   locale
                 )}
               </p>
             </div>
             <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
-              {pendingDeleteExpense.installment
+              {displayDeleteExpense.installment
                 ? t.expense.installmentDeleteNote
-                : pendingDeleteExpense.recurring
+                : displayDeleteExpense.recurring
                   ? t.expense.recurringDeleteNote
                   : t.expense.deleteConfirmDesc}
             </p>
@@ -3745,9 +3770,9 @@ export function AppShell() {
                 {t.expense.deleteConfirmAction}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AnimatedDialog>
 
       {/* Dynamic Bottom Tab Navigation */}
       <BottomNav

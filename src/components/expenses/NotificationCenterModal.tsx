@@ -28,6 +28,12 @@ import {
   type UpcomingScheduledReminder,
 } from "@/lib/recurring";
 import { cn } from "@/lib/utils";
+import {
+  getBackdropMotionClass,
+  getDialogMotionClass,
+  getSheetMotionClass,
+  useAnimatedPresence,
+} from "@/lib/use-animated-presence";
 import type { Category, Expense, PaymentMethodItem, RecurringReminderRule } from "@/types/ledger";
 
 export interface ActiveAlertItem {
@@ -95,11 +101,21 @@ export function NotificationCenterModal({
   const { locale, t } = useI18n();
   const [mounted, setMounted] = useState(false);
   const [pendingCancel, setPendingCancel] = useState<ActiveAlertItem | null>(null);
+  const [displayCancel, setDisplayCancel] = useState<ActiveAlertItem | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const { rendered, visible } = useAnimatedPresence(open, 210);
+  const { rendered: cancelRendered, visible: cancelVisible } = useAnimatedPresence(
+    Boolean(pendingCancel),
+    190
+  );
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (pendingCancel) setDisplayCancel(pendingCancel);
+  }, [pendingCancel]);
 
   useEffect(() => {
     if (!open) return;
@@ -121,7 +137,7 @@ export function NotificationCenterModal({
     };
   }, [open, busyId, pendingCancel, onClose]);
 
-  if (!mounted || !open) return null;
+  if (!mounted || !rendered) return null;
 
   const combinedActive: (
     | { kind: "subscription"; item: ActiveAlertItem; isUnread: boolean; daysUntil: number; sortTime: string }
@@ -203,14 +219,20 @@ export function NotificationCenterModal({
     <>
       <div
         onClick={() => !busyId && onClose()}
-        className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[2px] sm:items-center sm:p-4"
+        className={cn(
+          "fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[2px] sm:items-center sm:p-4",
+          getBackdropMotionClass(visible)
+        )}
       >
         <div
           onClick={(e) => e.stopPropagation()}
           role="dialog"
           aria-modal="true"
           aria-label={t.notifications.title}
-          className="flex max-h-[85dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-t-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] shadow-[var(--fl-shadow-float)] sm:rounded-[var(--fl-radius-lg)]"
+          className={cn(
+            "flex max-h-[85dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-t-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] shadow-[var(--fl-shadow-float)] sm:rounded-[var(--fl-radius-lg)]",
+            getSheetMotionClass(visible)
+          )}
         >
           {/* Sticky Header */}
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--fl-border)] px-4 py-3.5">
@@ -610,30 +632,37 @@ export function NotificationCenterModal({
       </div>
 
       {/* Cancel Subscription Confirmation Modal */}
-      {pendingCancel &&
+      {cancelRendered &&
+        displayCancel &&
         createPortal(
           <div
             onClick={() => !busyId && setPendingCancel(null)}
-            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-5 backdrop-blur-[2px]"
+            className={cn(
+              "fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-5 backdrop-blur-[2px]",
+              getBackdropMotionClass(cancelVisible)
+            )}
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]"
+              className={cn(
+                "w-full max-w-[360px] rounded-[var(--fl-radius-lg)] border border-[var(--fl-border)] bg-[var(--fl-surface)] p-5 shadow-[var(--fl-shadow-float)]",
+                getDialogMotionClass(cancelVisible)
+              )}
             >
               <h2 className="text-base font-bold text-[var(--fl-text)]">
                 {t.expense.renewalCancelTitle}
               </h2>
               <div className="mt-2.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm">
                 <p className="font-semibold text-[var(--fl-text)]">
-                  {pendingCancel.category.emoji} {pendingCancel.expense.title}
+                  {displayCancel.category.emoji} {displayCancel.expense.title}
                 </p>
                 <p className="mt-0.5 text-xs text-[var(--fl-text-muted)]">
                   {formatMoney(
-                    pendingCancel.expense.amount,
-                    pendingCancel.expense.currency || baseCurrency,
+                    displayCancel.expense.amount,
+                    displayCancel.expense.currency || baseCurrency,
                     locale
                   )}{" "}
-                  · {t.expense.recurringNextBill}: {pendingCancel.alert.nextBillingDate}
+                  · {t.expense.recurringNextBill}: {displayCancel.alert.nextBillingDate}
                 </p>
               </div>
               <p className="mt-2.5 text-xs leading-relaxed text-[var(--fl-text-muted)]">
@@ -652,7 +681,7 @@ export function NotificationCenterModal({
                   type="button"
                   disabled={Boolean(busyId)}
                   onClick={async () => {
-                    const target = pendingCancel;
+                    const target = displayCancel;
                     setBusyId(target.expense.id);
                     try {
                       await onCancelSubscription(
