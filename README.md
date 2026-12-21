@@ -4,6 +4,33 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 
 ---
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><strong>Feed & AI Assistant</strong></td>
+    <td align="center"><strong>Notification Center</strong></td>
+    <td align="center"><strong>Ledgers & Family Sync</strong></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/feed.png" alt="Feed and AI Voice/Text Bar" width="240" /></td>
+    <td align="center"><img src="docs/screenshots/notifications.png" alt="Notification Center with Subscription and Credit Card Alerts" width="240" /></td>
+    <td align="center"><img src="docs/screenshots/ledgers.png" alt="Ledgers and Family Sync Controls" width="240" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Loan Tracking</strong></td>
+    <td align="center"><strong>Spending Stats</strong></td>
+    <td align="center"><strong>Settings</strong></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/loans.png" alt="Loan Tracking and Amortization Summary" width="240" /></td>
+    <td align="center"><img src="docs/screenshots/stats.png" alt="Multi-Source Spending Stats and Donut Chart" width="240" /></td>
+    <td align="center"><img src="docs/screenshots/settings.png" alt="Foldable Settings Panel" width="240" /></td>
+  </tr>
+</table>
+
+---
+
 ## Key Features
 
 ### Ledgers & Family Sync
