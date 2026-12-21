@@ -38,3 +38,127 @@ body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* ==========================================================================
+   Dynamic Bottom Navigation SVG Micro-Animations (Crisp & Subtle, 280-360ms)
+   ========================================================================== */
+
+/* 1. Feed (Receipt): gentle lift + sequential line draw */
+.fl-nav-anim-feed .fl-receipt-body {
+  animation: fl-receipt-lift 300ms cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.fl-nav-anim-feed .fl-receipt-line-1 {
+  stroke-dasharray: 8;
+  stroke-dashoffset: 8;
+  animation: fl-line-draw 190ms ease-out forwards;
+}
+.fl-nav-anim-feed .fl-receipt-line-2 {
+  stroke-dasharray: 8;
+  stroke-dashoffset: 8;
+  animation: fl-line-draw 190ms ease-out 55ms forwards;
+}
+.fl-nav-anim-feed .fl-receipt-line-3 {
+  stroke-dasharray: 5;
+  stroke-dashoffset: 5;
+  animation: fl-line-draw 170ms ease-out 110ms forwards;
+}
+@keyframes fl-receipt-lift {
+  0% { transform: translateY(0); }
+  42% { transform: translateY(-1.8px); }
+  100% { transform: translateY(0); }
+}
+@keyframes fl-line-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+/* 2. Ledgers (BookOpen): pages fan open from center spine */
+.fl-book-left,
+.fl-book-right {
+  transform-origin: 12px 13px;
+}
+.fl-nav-anim-ledgers .fl-book-left {
+  animation: fl-book-open-l 340ms cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+.fl-nav-anim-ledgers .fl-book-right {
+  animation: fl-book-open-r 340ms cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+@keyframes fl-book-open-l {
+  0% { transform: scaleX(0.68) rotate(3deg); }
+  55% { transform: scaleX(1.05) rotate(-1.5deg); }
+  100% { transform: scaleX(1) rotate(0deg); }
+}
+@keyframes fl-book-open-r {
+  0% { transform: scaleX(0.68) rotate(-3deg); }
+  55% { transform: scaleX(1.05) rotate(1.5deg); }
+  100% { transform: scaleX(1) rotate(0deg); }
+}
+
+/* 3. Loans (Landmark): columns rise in sequence, roof settles */
+.fl-loan-pillar {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+}
+.fl-nav-anim-loans .fl-loan-p1 {
+  animation: fl-pillar-rise 240ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+.fl-nav-anim-loans .fl-loan-p2 {
+  animation: fl-pillar-rise 240ms cubic-bezier(0.34, 1.4, 0.64, 1) 35ms both;
+}
+.fl-nav-anim-loans .fl-loan-p3 {
+  animation: fl-pillar-rise 240ms cubic-bezier(0.34, 1.4, 0.64, 1) 70ms both;
+}
+.fl-nav-anim-loans .fl-loan-p4 {
+  animation: fl-pillar-rise 240ms cubic-bezier(0.34, 1.4, 0.64, 1) 105ms both;
+}
+.fl-nav-anim-loans .fl-loan-roof {
+  animation: fl-roof-settle 320ms cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+@keyframes fl-pillar-rise {
+  0% { transform: scaleY(0.35); opacity: 0.45; }
+  70% { transform: scaleY(1.08); opacity: 1; }
+  100% { transform: scaleY(1); opacity: 1; }
+}
+@keyframes fl-roof-settle {
+  0% { transform: translateY(-2.4px); }
+  60% { transform: translateY(0.5px); }
+  100% { transform: translateY(0); }
+}
+
+/* 4. Stats (PieChart): top-right slice pops out & stays subtly lifted while active */
+.fl-pie-slice {
+  transition: transform 280ms cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+.fl-nav-stats-active .fl-pie-slice {
+  transform: translate(1.2px, -1.2px);
+}
+.fl-nav-anim-stats .fl-pie-slice {
+  animation: fl-pie-pop 340ms cubic-bezier(0.34, 1.5, 0.64, 1);
+}
+@keyframes fl-pie-pop {
+  0% { transform: translate(0, 0); }
+  52% { transform: translate(2.4px, -2.4px); }
+  100% { transform: translate(1.2px, -1.2px); }
+}
+
+/* 5. Settings (Gear): crisp 72-degree mechanical turn with spring settle */
+.fl-gear-wheel {
+  transform-origin: 12px 12px;
+}
+.fl-nav-anim-settings .fl-gear-wheel {
+  animation: fl-gear-turn 360ms cubic-bezier(0.34, 1.38, 0.64, 1);
+}
+@keyframes fl-gear-turn {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(72deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fl-nav-anim-feed *,
+  .fl-nav-anim-ledgers *,
+  .fl-nav-anim-loans *,
+  .fl-nav-anim-stats *,
+  .fl-nav-anim-settings * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

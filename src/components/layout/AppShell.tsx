@@ -4,10 +4,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation";
 import {
   ChevronDown,
-  BookOpen,
-  ReceiptText,
-  PieChart,
-  Settings,
   Globe,
   Plus,
   LogOut,
@@ -152,6 +148,7 @@ import { NotificationsPanel } from "@/components/settings/NotificationsPanel";
 import { TrashPanel } from "@/components/settings/TrashPanel";
 import { DataExportPanel } from "@/components/settings/DataExportPanel";
 import { DonutChart } from "@/components/stats/DonutChart";
+import { BottomNav } from "@/components/layout/BottomNav";
 import { cn } from "@/lib/utils";
 
 type TabId = "expenses" | "ledgers" | "loans" | "stats" | "settings";
@@ -3752,46 +3749,23 @@ export function AppShell() {
         </div>
       )}
 
-      {/* Bottom Tab Navigation */}
-      <nav className="pb-safe fixed right-0 bottom-0 left-0 z-40 mx-auto max-w-[460px] border-t border-[var(--fl-border)] bg-[var(--fl-surface)]/95 px-1 pt-2 backdrop-blur-md">
-        <div className="grid grid-cols-5">
-          {[
-            { id: "expenses" as const, label: t.nav.expenses, icon: ReceiptText },
-            { id: "ledgers" as const, label: t.nav.ledgers, icon: BookOpen },
-            { id: "loans" as const, label: t.nav.loans, icon: Landmark },
-            { id: "stats" as const, label: t.nav.stats, icon: PieChart },
-            { id: "settings" as const, label: t.nav.settings, icon: Settings },
-          ].map(({ id, label, icon: Icon }) => {
-            const active = activeTab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setSwitcherOpen(false);
-                  setStatsSwitcherOpen(false);
-                  setActiveTab(id);
-                }}
-                className={cn(
-                  "flex flex-col items-center gap-1 py-1 text-[11px] font-medium transition",
-                  active ? "text-[var(--fl-accent)]" : "text-[var(--fl-text-muted)]"
-                )}
-              >
-                <span className="relative">
-                  <Icon className="h-5 w-5" />
-                  {id === "expenses" && unreadNotificationCount > 0 && !active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-[var(--fl-danger)] ring-2 ring-[var(--fl-surface)]"
-                    />
-                  )}
-                </span>
-                <span>{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Dynamic Bottom Tab Navigation */}
+      <BottomNav
+        activeTab={activeTab}
+        unreadCount={unreadNotificationCount}
+        labels={{
+          expenses: t.nav.expenses,
+          ledgers: t.nav.ledgers,
+          loans: t.nav.loans,
+          stats: t.nav.stats,
+          settings: t.nav.settings,
+        }}
+        onSelect={(id) => {
+          setSwitcherOpen(false);
+          setStatsSwitcherOpen(false);
+          setActiveTab(id);
+        }}
+      />
     </div>
   );
 }
