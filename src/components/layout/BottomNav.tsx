@@ -180,7 +180,7 @@ export function BottomNav({
               onClick={() => handlePress(id)}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "relative z-10 flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] transition-[color,transform] duration-150 active:scale-[0.93]",
+                "relative z-10 flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] transition duration-150 active:scale-[0.93]",
                 active
                   ? "font-semibold text-[var(--fl-accent)]"
                   : "font-medium text-[var(--fl-text-muted)]"

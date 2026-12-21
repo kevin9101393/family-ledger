@@ -158,6 +158,9 @@ body {
   .fl-nav-anim-loans *,
   .fl-nav-anim-stats *,
   .fl-nav-anim-settings *,
+  .fl-backdrop,
+  .fl-sheet,
+  .fl-dialog,
   .fl-pop-dropdown,
   .fl-pop-card,
   .fl-bell-ring {
@@ -168,17 +171,64 @@ body {
 
 /* ==========================================================================
    Dynamic Pop-Out Modals, Sheets, Dropdowns & Trigger Micro-Animations
+   (Uses real GPU transform + opacity so transitions never clash with Tailwind v4
+    individual translate/scale CSS properties.)
    ========================================================================== */
+
+.fl-backdrop {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease-in;
+}
+.fl-backdrop-open {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 240ms ease-out;
+}
+
+.fl-sheet {
+  opacity: 0;
+  transform: translate3d(0, 72px, 0) scale(0.96);
+  transform-origin: bottom center;
+  will-change: transform, opacity;
+  transition:
+    transform 210ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 190ms ease-in;
+}
+.fl-sheet-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    transform 320ms cubic-bezier(0.22, 1.08, 0.36, 1),
+    opacity 220ms ease-out;
+}
+
+.fl-dialog {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0) scale(0.88);
+  transform-origin: center center;
+  will-change: transform, opacity;
+  transition:
+    transform 180ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 160ms ease-in;
+}
+.fl-dialog-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    transform 280ms cubic-bezier(0.22, 1.14, 0.36, 1),
+    opacity 200ms ease-out;
+}
 
 /* Dropdowns & inline slide-down drawers */
 .fl-pop-dropdown {
   transform-origin: top center;
-  animation: fl-dropdown-in 240ms cubic-bezier(0.22, 1.08, 0.36, 1) both;
+  animation: fl-dropdown-in 260ms cubic-bezier(0.22, 1.08, 0.36, 1) both;
 }
 @keyframes fl-dropdown-in {
   0% {
     opacity: 0;
-    transform: translate3d(0, -8px, 0) scale(0.975);
+    transform: translate3d(0, -10px, 0) scale(0.965);
   }
   100% {
     opacity: 1;
@@ -186,15 +236,15 @@ body {
   }
 }
 
-/* Floating cards (AI confirmation / Q&A / inline edit drawers) */
+/* Floating cards (AI confirmation / Q&A / error) */
 .fl-pop-card {
   transform-origin: bottom center;
-  animation: fl-card-in 260ms cubic-bezier(0.22, 1.08, 0.36, 1) both;
+  animation: fl-card-in 280ms cubic-bezier(0.22, 1.08, 0.36, 1) both;
 }
 @keyframes fl-card-in {
   0% {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.97);
+    transform: translate3d(0, 18px, 0) scale(0.95);
   }
   100% {
     opacity: 1;
@@ -205,13 +255,13 @@ body {
 /* Notification Bell subtle ring wiggle on tap */
 .fl-bell-ring {
   transform-origin: top center;
-  animation: fl-bell-wiggle 380ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  animation: fl-bell-wiggle 420ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 @keyframes fl-bell-wiggle {
   0% { transform: rotate(0deg); }
-  20% { transform: rotate(15deg); }
-  45% { transform: rotate(-12deg); }
-  70% { transform: rotate(7deg); }
-  88% { transform: rotate(-3deg); }
+  18% { transform: rotate(20deg); }
+  42% { transform: rotate(-16deg); }
+  66% { transform: rotate(10deg); }
+  85% { transform: rotate(-5deg); }
   100% { transform: rotate(0deg); }
 }

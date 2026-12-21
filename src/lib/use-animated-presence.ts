@@ -45,19 +45,13 @@ export function useLastNonNull<T>(value: T | null): T | null {
 }
 
 export function getBackdropMotionClass(visible: boolean): string {
-  return visible
-    ? "opacity-100 transition-opacity duration-200 ease-out"
-    : "pointer-events-none opacity-0 transition-opacity duration-180 ease-in";
+  return visible ? "fl-backdrop fl-backdrop-open" : "fl-backdrop";
 }
 
 export function getSheetMotionClass(visible: boolean): string {
-  return visible
-    ? "translate-y-0 scale-100 opacity-100 transition-[transform,opacity] duration-280 ease-[cubic-bezier(0.22,1.08,0.36,1)] will-change-transform"
-    : "translate-y-7 scale-[0.98] opacity-0 transition-[transform,opacity] duration-200 ease-in will-change-transform";
+  return visible ? "fl-sheet fl-sheet-open" : "fl-sheet";
 }
 
 export function getDialogMotionClass(visible: boolean): string {
-  return visible
-    ? "translate-y-0 scale-100 opacity-100 transition-[transform,opacity] duration-240 ease-[cubic-bezier(0.22,1.12,0.36,1)] will-change-transform"
-    : "translate-y-2 scale-[0.93] opacity-0 transition-[transform,opacity] duration-170 ease-in will-change-transform";
+  return visible ? "fl-dialog fl-dialog-open" : "fl-dialog";
 }
