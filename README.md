@@ -1,13 +1,53 @@
 # Family Ledger (家庭記帳本)
 
-A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA expense tracker built for shared household daily bookkeeping and separate travel ledgers—powered by **Next.js**, **Supabase**, and **Google Gemini AI**.
+A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for household daily bookkeeping, travel ledgers, subscriptions, credit card bills, and loan tracking — powered by **Next.js 15**, **Tailwind CSS v4**, **Supabase** (PostgreSQL + Auth + RLS + Realtime), and **Google Gemini AI**.
 
-## Core Features
-- **iOS & Android PWA:** Install directly to Home Screen with zero app-store friction.
-- **Unified Daily & Travel Ledgers:** Switch between daily expenses and trip-specific ledgers (with local currency + automatic base-currency conversion).
-- **Per-Ledger Family Sync:** Toggle `Sync with Family` ON or OFF per ledger, enforced by PostgreSQL Row-Level Security (RLS).
-- **Built-in AI Assistant:** Natural-language entry (e.g., `"幫我記帳中餐200元"`) with an editable **Confirm-Before-Save Card**, plus spending Q&A.
-- **Figma-Ready Styling:** Centralized CSS tokens in `src/styles/tokens.css` and isolated UI primitives in `src/components/ui/`.
+---
+
+## Key Features
+
+### Ledgers & Family Sync
+- **Centralized All Ledgers Overview:** Aggregate spending across all selected ledgers and loans with 1-tap include/exclude chips.
+- **Daily & Travel Ledgers:** Separate ledgers with custom icons, accent colors, date ranges, and per-ledger default currencies.
+- **Per-Ledger Family Sync:** Create or join a Family Group with a 6-character invite code, toggle `Sync with Family` per ledger or loan (enforced by PostgreSQL RLS), manage members, and upload circular profile photos with tap-to-zoom preview.
+
+### Expenses, Installments & Recurring Subscriptions
+- **Multi-Currency Bookkeeping:** Supports `TWD`, `RMB`, `JPY`, `USD`, `EUR`, `KRW`, and `GBP` with live exchange rates (`/api/rates`) and automatic base-currency conversion.
+- **Feed & Period Picker:** Defaults to the current month (`This Month`), displays signed net spending at the top, and provides a smooth spin-wheel Year & Month picker (`All Time`, `This Month`, or any month).
+- **Installment Plans:** Record monthly or yearly installment purchases with a collapsed single-item view and an expandable per-period schedule.
+- **Recurring Expenses / Subscriptions:** Track ongoing monthly or yearly subscriptions with optional end dates and cumulative billed totals.
+- **Unified Gesture UX:** Consistent slide-left `[ Edit ][ Delete ]` actions across expenses, ledgers, loans, payment methods, categories, rate changes, and reminders.
+
+### Standalone Loan Tracking
+- **Full Amortization Engine:** Track mortgages, renovation loans, and auto loans with principal, annual rate, loan term, grace period, origination fee, and **Equal Payment (本息平均攤還)** or **Equal Principal (本金平均攤還)** schedules.
+- **Interest Rate History:** Add, edit, or remove mid-term rate changes that re-amortize remaining principal over remaining periods without altering past payments, with a dedicated `Rate` column in the Amortization Schedule.
+
+### Built-in AI Voice & Text Assistant
+- **Voice & Text Expense Entry:** Speak or type single or multiple expenses (including installments and recurring subscriptions) into the floating AI bar; Gemini parses them into an editable **Confirm-Before-Save** queue.
+- **Spending Q&A & Summaries:** Ask natural-language questions over voice or text (e.g., *"summarize my spendings this month"*, *"what was my biggest expense?"*, *"how much did I spend at Costco?"*) backed by live RLS-scoped data across expenses, installments, subscriptions, and loans.
+
+### Notifications, Subscription & Credit Card Bill Reminders
+- **Multi-Reminder Exact-Time Scheduling:** Configure multiple reminders per subscription or credit card down to exact `days before` + `HH:MM`.
+- **Credit Card Due Dates:** Set a monthly payment due day (`1–31`) on any credit card in Settings; alerts also show your current month's recorded spend on that card with a 1-tap **Mark Paid** action.
+- **In-App Notification Center:** Circular Feed header Bell icon with red unread count badge, cross-tab red dot on the bottom nav, **Active Alerts** (`Keep / Renew`, `Cancel Sub`, `Mark Paid`, `Mark as Read`), and **Upcoming Scheduled** list.
+- **OS Lock-Screen Web Push:** Real mobile/desktop push notifications via Service Worker (`public/sw.js`), Web Push (`web-push`), and `/api/cron/reminders`.
+
+### Spending Stats & Custom Categories
+- **Multi-Source Stats Filter:** Independently pick any combination of individual ledgers and loans in Stats (`Select All`, `Clear`, per-row `Only`), with an interactive SVG Donut chart and category/payer breakdowns.
+- **Built-in & Custom Categories:** Create family-shared custom categories with 84 curated icons (or any custom emoji) and custom colors.
+
+### Security, Theme & Native-Like PWA Polish
+- **Flexible Sign-In Security:** Choose per device between **Stay Signed In** (no timeout — opens straight to your ledger) or **10-Minute Auto-Lock** on both the Login page and Settings.
+- **Biometric Quick Sign-In:** WebAuthn passkey support (Face ID / Touch ID / Fingerprint) via `@simplewebauthn`.
+- **System / Light / Dark Theme:** Zero-flash theme switching persisted per device.
+- **Dynamic UI Motion:** Dynamic bottom navigation bar (smooth sliding active pill + bespoke SVG micro-animations for all 5 tabs), spring-animated pop-out sheets/dialogs/dropdowns, smooth collapsible Settings cards, pull-down-to-reload with automatic PWA update checks (`/api/version`), and elastic rubber-band scrolling.
+
+### Data Safety, Trash Bin & Backups
+- **30-Day Trash Bin:** Deleted expenses, ledgers, and loans move to Settings → Trash for 30 days with 1-tap Restore, permanent delete, Empty Trash, and automatic hourly purge.
+- **Manual Export:** One-tap UTF-8 CSV (Excel-friendly) and full JSON export in Settings.
+- **Local Mirror Backup:** Automated script (`scripts/backup-supabase.mjs`) to mirror Supabase tables locally plus a restore utility (`scripts/restore-supabase.mjs`).
+
+---
 
 ## Getting Started
 
@@ -19,9 +59,51 @@ npm run dev
 
 Open `http://localhost:3000` in your browser.
 
-## Milestones
-- [x] **Milestone 1:** Repo scaffold, Next.js + Tailwind + PWA, design tokens, bilingual `zh-TW`/`en`, minimalist mobile shell & interactive AI confirmation preview.
-- [x] **Milestone 2:** Supabase PostgreSQL schema, RLS policies, Auth, Family invite pairing, Daily/Travel ledger modal & live Realtime sync.
-- [x] **Milestone 3:** Multi-currency expense editing, live exchange rates (`/api/rates` incl. RMB), month filtering & SVG Donut chart.
-- [x] **Milestone 4:** Live Google Gemini API `/api/ai/chat` tool-calling (`propose_expense` & `query_expenses`).
-- [x] **Milestone 5:** Native PNG PWA icons (iOS/Android) & Vercel HTTPS deployment ready.
+### Environment Variables
+
+| Variable | Scope | Description |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Public / Config | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Public / Config | Supabase publishable/anon key |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server Secret | Required for WebAuthn biometric login, `/api/cron/reminders`, and local backup scripts |
+| `GEMINI_API_KEY` | Server Secret | Google Gemini API key for `/api/ai/chat` |
+| `GEMINI_MODEL` | Optional | Defaults to `gemini-3.5-flash-lite` |
+| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | Public / Config | Web Push VAPID public key |
+| `VAPID_PRIVATE_KEY` | Server Secret | Web Push VAPID private key |
+| `CRON_SECRET` | Server Secret | Bearer token protecting `/api/cron/reminders` |
+| `NEXT_PUBLIC_DEFAULT_CURRENCY` | Optional | Default base currency (defaults to `TWD`) |
+| `NEXT_PUBLIC_DEFAULT_LOCALE` | Optional | Default UI locale (`zh-TW` or `en`) |
+
+---
+
+## Database Migrations
+
+Apply SQL migrations in order via the Supabase SQL Editor (`supabase/migrations/`):
+
+1. `0001_initial_schema.sql` — Core tables (`profiles`, `families`, `family_members`, `ledgers`, `categories`, `expenses`) & RLS policies
+2. `0002_fix_family_rpcs.sql` — Family create/join RPC fixes
+3. `0003_central_ledger_prefs.sql` — Excluded ledger preferences for All Ledgers
+4. `0004_expense_details_and_payments.sql` — Expense title, location, payment methods & profile cards JSONB
+5. `0005_installments.sql` — Installment plan JSONB on `expenses`
+6. `0006_passkeys.sql` — WebAuthn passkey credentials & challenges
+7. `0007_recurring.sql` — Recurring expense & reminder JSONB on `expenses`
+8. `0008_more_categories.sql` — Expanded built-in categories
+9. `0009_family_management.sql` — Family rename, member removal, leave & dissolve RPCs
+10. `0010_loans.sql` — Loans table & RLS policies
+11. `0011_standalone_loans.sql` — Standalone loans decoupled from ledgers
+12. `0012_loan_rate_changes.sql` — Mid-term interest rate change history JSONB on `loans`
+13. `0013_custom_categories.sql` — Family-shared custom categories & 6 new built-ins
+14. `0014_push_subscriptions.sql` — Web Push subscription storage
+15. `0015_trash_bin.sql` — 30-day soft-delete `deleted_at` columns & indexes on `expenses`, `ledgers`, and `loans`
+
+---
+
+## Scripts & Automation
+
+```bash
+npm run typecheck          # TypeScript check (tsc --noEmit)
+npm run build              # Production Next.js build
+npm run backup             # Mirror Supabase tables locally (~/backups/family-ledger/latest/)
+node scripts/restore-supabase.mjs <backup-dir>   # Restore from a local mirror backup
+node scripts/trigger-reminders.mjs               # Minute-granularity cron trigger for /api/cron/reminders
+```
