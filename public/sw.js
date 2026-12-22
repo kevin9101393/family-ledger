@@ -1,12 +1,11 @@
 /* Ledger (帳) Service Worker — Offline App Shell & Web Push Reminders */
 
-const CACHE_NAME = "fl-app-shell-v6";
+const CACHE_NAME = "fl-app-shell-v7";
 const PRECACHE_URLS = [
-  "/icons/icon-maskable-192.png?v=5",
-  "/icons/icon-maskable-512.png?v=5",
-  "/icons/icon-192.png?v=5",
-  "/icons/icon-512.png?v=5",
-  "/icons/icon.svg?v=5",
+  "/icons/hearth-maskable-192.png",
+  "/icons/hearth-maskable-512.png",
+  "/icons/hearth-any-192.png",
+  "/icons/hearth-any-512.png",
 ];
 const NAV_NETWORK_TIMEOUT_MS = 3000;
 
@@ -130,9 +129,10 @@ self.addEventListener("fetch", (event) => {
   if (isStaticAsset) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
+        const isNextChunk = url.pathname.startsWith("/_next/static/");
         const cached =
           (await cache.match(request)) ||
-          (await cache.match(request, { ignoreSearch: true }));
+          (isNextChunk ? await cache.match(request, { ignoreSearch: true }) : undefined);
         if (cached) return cached;
         const response = await fetch(request);
         if (response && response.ok && response.type === "basic") {
@@ -224,8 +224,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
+      icon: "/icons/hearth-any-192.png",
+      badge: "/icons/hearth-any-192.png",
       tag: payload.tag,
       renotify: true,
       data: { url: payload.url || "/" },
