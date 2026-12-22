@@ -296,9 +296,9 @@ export function IncomeForm({
     <form onSubmit={handleSubmit} className="space-y-3.5">
       {/* 1-Tap Payslip Templates Bar */}
       {!editingIncome && (
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--fl-text-muted)]">
-            <Bookmark className="h-3 w-3 text-[var(--fl-success)]" />
+        <div className="space-y-1.5 rounded-[var(--fl-radius-md)] border border-[var(--fl-accent)]/25 bg-[var(--fl-accent-soft)]/45 p-2.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--fl-accent)]">
+            <Bookmark className="h-3 w-3" />
             <span>{t.income.templatesTitle}</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -307,7 +307,7 @@ export function IncomeForm({
               return (
                 <div
                   key={tpl.id}
-                  className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-success)]/40 bg-[var(--fl-success-soft)] py-1 pr-1.5 pl-2.5 text-[11px] font-semibold text-[var(--fl-success)]"
+                  className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-accent)]/40 bg-[var(--fl-surface)] py-1 pr-1.5 pl-2.5 text-[11px] font-semibold text-[var(--fl-accent)] shadow-2xs"
                 >
                   <button
                     type="button"
@@ -324,7 +324,7 @@ export function IncomeForm({
                       void onDeleteTemplate(tpl.id);
                     }}
                     aria-label={t.expense.delete}
-                    className="rounded-full p-0.5 text-[var(--fl-success)]/70 hover:bg-[var(--fl-danger-soft)] hover:text-[var(--fl-danger)]"
+                    className="rounded-full p-0.5 text-[var(--fl-accent)]/70 hover:bg-[var(--fl-danger-soft)] hover:text-[var(--fl-danger)]"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -337,7 +337,7 @@ export function IncomeForm({
                   key={starter.key}
                   type="button"
                   onClick={() => applyStarterTemplate(starter)}
-                  className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-success)]/35 bg-[var(--fl-success-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--fl-success)] transition active:scale-95"
+                  className="inline-flex items-center gap-1 rounded-[var(--fl-radius-full)] border border-[var(--fl-accent)]/40 bg-[var(--fl-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--fl-accent)] shadow-2xs transition active:scale-95"
                 >
                   <span>{INCOME_TYPES.find((it) => it.id === starter.incomeType)?.emoji}</span>
                   <span>{locale === "zh-TW" ? starter.nameZh : starter.nameEn}</span>
