@@ -1,7 +1,76 @@
 /* Family Ledger Service Worker — Offline App Shell & Web Push Reminders */
 
-const CACHE_NAME = "fl-app-shell-v1";
+const CACHE_NAME = "fl-app-shell-v2";
 const PRECACHE_URLS = ["/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
+const NAV_NETWORK_TIMEOUT_MS = 3000;
+
+function extractStaticAssetsFromHtml(html) {
+  const matches = html.match(/\/_next\/static\/[^\s"'<>\\)]+/g);
+  if (!matches) return [];
+  const unique = new Set();
+  for (const raw of matches) {
+    // Strip trailing punctuation if any leaked from inline JSON
+    const cleaned = raw.replace(/[,;]+$/, "");
+    if (cleaned.startsWith("/_next/static/")) {
+      unique.add(cleaned);
+    }
+  }
+  return Array.from(unique);
+}
+
+async function cacheAssetList(cache, assetUrls) {
+  await Promise.all(
+    assetUrls.map(async (assetUrl) => {
+      if (typeof assetUrl !== "string" || !assetUrl.startsWith("/")) return;
+      try {
+        const existing =
+          (await cache.match(assetUrl)) ||
+          (await cache.match(assetUrl, { ignoreSearch: true }));
+        if (existing) return;
+        const res = await fetch(assetUrl, { credentials: "same-origin" });
+        if (res && res.ok && res.type === "basic") {
+          await cache.put(assetUrl, res.clone());
+        }
+      } catch {
+        // ignore individual asset fetch failures
+      }
+    })
+  );
+}
+
+async function cacheRootAndEmbeddedAssets(cache, response, extraAssets = []) {
+  try {
+    const forCache = response.clone();
+    const forText = response.clone();
+    await cache.put("/", forCache);
+    const html = await forText.text();
+    const htmlAssets = extractStaticAssetsFromHtml(html);
+    const merged = Array.from(new Set([...htmlAssets, ...extraAssets]));
+    await cacheAssetList(cache, merged);
+  } catch {
+    // ignore cache warming errors
+  }
+}
+
+function fetchWithTimeout(request, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (controller) controller.abort();
+      reject(new Error("Navigation network timeout"));
+    }, timeoutMs);
+
+    fetch(request, controller ? { signal: controller.signal } : undefined)
+      .then((res) => {
+        clearTimeout(timer);
+        resolve(res);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -46,7 +115,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Cache-First for immutable Next.js chunks, icons, and manifest
+  // Cache-First for immutable Next.js chunks, fonts, CSS, icons, and manifest
   const isStaticAsset =
     url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/icons/") ||
@@ -56,7 +125,9 @@ self.addEventListener("fetch", (event) => {
   if (isStaticAsset) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match(request);
+        const cached =
+          (await cache.match(request)) ||
+          (await cache.match(request, { ignoreSearch: true }));
         if (cached) return cached;
         const response = await fetch(request);
         if (response && response.ok && response.type === "basic") {
@@ -68,25 +139,28 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-First with Cache Fallback for page navigations (keeps deploys fresh online, boots offline)
+  // Network-First (with timeout fallback) for page navigations:
+  // Fresh deploys load immediately online, while offline / flaky networks boot from cache without hanging.
   if (request.mode === "navigate") {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE_NAME);
+        const cachedRoot = await cache.match("/");
         try {
-          const response = await fetch(request);
+          const response = cachedRoot
+            ? await fetchWithTimeout(request, NAV_NETWORK_TIMEOUT_MS)
+            : await fetch(request);
           if (response && response.ok && !response.redirected) {
             const finalPath = new URL(response.url).pathname;
             if (finalPath === "/") {
-              void cache.put("/", response.clone()).catch(() => undefined);
+              event.waitUntil(cacheRootAndEmbeddedAssets(cache, response.clone()));
             }
           }
           return response;
         } catch {
           const exactMatch = await cache.match(request);
           if (exactMatch) return exactMatch;
-          const rootMatch = await cache.match("/");
-          if (rootMatch) return rootMatch;
+          if (cachedRoot) return cachedRoot;
           return new Response("Offline", {
             status: 503,
             statusText: "Offline",
@@ -100,35 +174,27 @@ self.addEventListener("fetch", (event) => {
 
 self.addEventListener("message", (event) => {
   if (!event.data || event.data.type !== "WARM_OFFLINE_CACHE") return;
-  const assets = Array.isArray(event.data.assets) ? event.data.assets : [];
+  const extraAssets = Array.isArray(event.data.assets) ? event.data.assets : [];
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
       try {
-        const rootRes = await fetch("/", { credentials: "same-origin" });
+        const rootRes = await fetch("/", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
         if (rootRes && rootRes.ok && !rootRes.redirected) {
           const finalPath = new URL(rootRes.url).pathname;
           if (finalPath === "/") {
-            await cache.put("/", rootRes.clone());
+            await cacheRootAndEmbeddedAssets(cache, rootRes, extraAssets);
+            return;
           }
         }
       } catch {
         // ignore if offline
       }
-      await Promise.all(
-        assets.map(async (assetUrl) => {
-          if (typeof assetUrl !== "string") return;
-          try {
-            const existing = await cache.match(assetUrl);
-            if (existing) return;
-            const res = await fetch(assetUrl, { credentials: "same-origin" });
-            if (res && res.ok && res.type === "basic") {
-              await cache.put(assetUrl, res.clone());
-            }
-          } catch {
-            // ignore individual asset errors
-          }
-        })
-      );
+      if (extraAssets.length > 0) {
+        await cacheAssetList(cache, extraAssets);
+      }
     })
   );
 });

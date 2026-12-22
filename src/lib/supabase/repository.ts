@@ -61,15 +61,30 @@ function formatDateRange(start?: string | null, end?: string | null): string | u
   return s || e;
 }
 
+function isSupabaseNetworkError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { name?: unknown; message?: unknown; status?: unknown; __isAuthError?: unknown };
+  if (e.name === "AuthRetryableFetchError") return true;
+  if (e.__isAuthError && e.status === 0) return true;
+  const text = `${String(e.name ?? "")} ${String(e.message ?? "")}`;
+  return /failed to fetch|networkerror|load failed|fetch failed|internet_disconnected|err_network|network\s+error|timed?\s*out/i.test(
+    text
+  );
+}
+
 export async function fetchWorkspaceData(
   supabase: SupabaseClient
 ): Promise<WorkspaceSnapshot | null> {
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
+  if (authError && isSupabaseNetworkError(authError)) {
+    throw authError;
+  }
   if (!user) return null;
 
-  const [{ data: profileRow }, { data: membershipRows }, { data: ledgerRows }, { data: categoryRows }] =
+  const [profileRes, membershipRes, ledgerRes, categoryRes] =
     await Promise.all([
       supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
       supabase
@@ -80,6 +95,21 @@ export async function fetchWorkspaceData(
       supabase.from("ledgers").select("*").is("archived_at", null).order("created_at", { ascending: true }),
       supabase.from("categories").select("*").order("sort_order", { ascending: true }),
     ]);
+
+  const firstNetworkErr = [
+    profileRes.error,
+    membershipRes.error,
+    ledgerRes.error,
+    categoryRes.error,
+  ].find((e) => isSupabaseNetworkError(e));
+  if (firstNetworkErr) {
+    throw firstNetworkErr;
+  }
+
+  const profileRow = profileRes.data;
+  const membershipRows = membershipRes.data;
+  const ledgerRows = ledgerRes.data;
+  const categoryRows = categoryRes.data;
 
   let family: FamilyInfo | null = null;
   const profileNameMap = new Map<string, string>();

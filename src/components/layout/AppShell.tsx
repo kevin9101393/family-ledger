@@ -635,14 +635,29 @@ export function AppShell() {
           applyWorkspaceSnapshot(cached);
           return;
         }
+        setLoading(false);
+        return;
       }
       throw err;
     }
 
     if (!snapshot) {
+      // Double-check we are genuinely online before redirecting to /login
+      if (isBrowserOffline()) {
+        setIsOnline(false);
+        const cached = loadOfflineSnapshot();
+        if (cached) {
+          applyWorkspaceSnapshot(cached);
+        } else {
+          setLoading(false);
+        }
+        return;
+      }
       router.replace("/login");
       return;
     }
+
+    setIsOnline(true);
 
     // Enforce single active device per account when migration 0016 is active
     const remoteSessionId = snapshot.profile.activeSessionId;
@@ -663,42 +678,87 @@ export function AppShell() {
     applyWorkspaceSnapshot(snapshot);
   }, [router, triggerReplacedSessionSignOut, applyWorkspaceSnapshot, flushPendingOfflineChanges]);
 
-  // Register Service Worker unconditionally on mount so offline app-shell caching works for everyone
+  // Instant Stale-While-Revalidate Hydration: render cached local snapshot immediately on cold start
+  // so offline launches (or slow mobile networks) never hang on the Loading screen.
+  useEffect(() => {
+    if (!liveMode) return;
+    const cached = loadOfflineSnapshot();
+    if (cached) {
+      applyWorkspaceSnapshot(cached);
+    }
+  }, [liveMode, applyWorkspaceSnapshot]);
+
+  // Register Service Worker unconditionally on mount and warm offline cache on install & update
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
     let cancelled = false;
+
+    const collectLoadedStaticAssets = (): string[] => {
+      const assets: string[] = [];
+      document
+        .querySelectorAll<HTMLScriptElement | HTMLLinkElement>(
+          'script[src*="/_next/static/"], link[href*="/_next/static/"]'
+        )
+        .forEach((el) => {
+          try {
+            const rawUrl =
+              "src" in el && el.src ? el.src : "href" in el && el.href ? el.href : "";
+            if (!rawUrl) return;
+            const parsedUrl = new URL(rawUrl, window.location.origin);
+            const assetPath = `${parsedUrl.pathname}${parsedUrl.search}`;
+            if (parsedUrl.pathname.startsWith("/_next/static/") && !assets.includes(assetPath)) {
+              assets.push(assetPath);
+            }
+          } catch {
+            // ignore invalid URL
+          }
+        });
+      return assets;
+    };
+
+    const sendWarmCache = (worker?: ServiceWorker | null) => {
+      if (cancelled || !navigator.onLine) return;
+      const target = worker ?? navigator.serviceWorker.controller;
+      if (!target) return;
+      target.postMessage({
+        type: "WARM_OFFLINE_CACHE",
+        assets: collectLoadedStaticAssets(),
+      });
+    };
+
+    const onControllerChange = () => {
+      sendWarmCache(navigator.serviceWorker.controller);
+    };
+    navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+
     navigator.serviceWorker
       .register("/sw.js", { scope: "/" })
       .then(async (reg) => {
         if (cancelled) return;
-        await navigator.serviceWorker.ready;
-        if (cancelled || !navigator.onLine) return;
-        const target = navigator.serviceWorker.controller ?? reg.active;
-        if (!target) return;
-        const assets: string[] = [];
-        document
-          .querySelectorAll<HTMLScriptElement | HTMLLinkElement>(
-            'script[src*="/_next/static/"], link[href*="/_next/static/"]'
-          )
-          .forEach((el) => {
-            try {
-              const rawUrl = "src" in el && el.src ? el.src : "href" in el && el.href ? el.href : "";
-              if (!rawUrl) return;
-              const pathname = new URL(rawUrl, window.location.origin).pathname;
-              if (pathname.startsWith("/_next/static/") && !assets.includes(pathname)) {
-                assets.push(pathname);
-              }
-            } catch {
-              // ignore invalid URL
+        // Proactively check for SW updates (e.g. upgrading from push-only SW to offline-capable SW)
+        void reg.update().catch(() => {});
+        const handleUpdateFound = () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener("statechange", () => {
+            if (installing.state === "activated") {
+              sendWarmCache(installing);
             }
           });
-        target.postMessage({ type: "WARM_OFFLINE_CACHE", assets });
+        };
+        reg.addEventListener("updatefound", handleUpdateFound);
+        await navigator.serviceWorker.ready;
+        if (!cancelled) {
+          sendWarmCache(navigator.serviceWorker.controller ?? reg.active);
+        }
       })
       .catch(() => {
         // Service worker registration optional on unsupported browsers
       });
+
     return () => {
       cancelled = true;
+      navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
     };
   }, []);
 
@@ -796,7 +856,9 @@ export function AppShell() {
 
   useEffect(() => {
     if (!liveMode) return;
-    loadLiveWorkspace();
+    loadLiveWorkspace().catch(() => {
+      // Ignore unhandled network rejection on initial boot; offline fallback already applied
+    });
 
     const supabase = createClient();
     if (!supabase) return;
@@ -859,7 +921,11 @@ export function AppShell() {
       try {
         const {
           data: { user },
+          error: authError,
         } = await supabase.auth.getUser();
+        if (authError && isLikelyNetworkError(authError)) {
+          return;
+        }
         if (!user) {
           await triggerReplacedSessionSignOut();
           return;

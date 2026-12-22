@@ -161,15 +161,20 @@ export function isLikelyNetworkError(err: unknown): boolean {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return true;
   }
+  if (typeof err === "object" && err !== null) {
+    const record = err as { name?: unknown; status?: unknown; __isAuthError?: unknown };
+    if (record.name === "AuthRetryableFetchError") return true;
+    if (record.__isAuthError && record.status === 0) return true;
+  }
   const msg =
     err instanceof Error
       ? `${err.name} ${err.message}`
       : typeof err === "object" && err !== null && "message" in err
-        ? String((err as { message?: unknown }).message ?? "")
+        ? `${String((err as { name?: unknown }).name ?? "")} ${String((err as { message?: unknown }).message ?? "")}`
         : typeof err === "string"
           ? err
           : "";
-  return /failed to fetch|networkerror|load failed|fetch failed|network request failed|internet_disconnected|err_network|offline|network\s+error|aborterror|timed?\s*out/i.test(
+  return /failed to fetch|networkerror|load failed|fetch failed|network request failed|internet_disconnected|err_network|offline|network\s+error|aborterror|timed?\s*out|authretryablefetcherror/i.test(
     msg
   );
 }
