@@ -18,7 +18,7 @@
     </linearGradient>
   </defs>
   <rect width="512" height="512" fill="url(#hearth-m-bg)"/>
-  <g transform="translate(256 256) scale(1.04) translate(-256 -244)">
+  <g transform="translate(256 256) scale(0.96) translate(-256 -244)">
     <path d="M116 238 L256 124 L396 238" fill="none" stroke="url(#hearth-m-roof)" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
     <path d="M150 264 C150 250 162 240 176 242 L242 256 L242 374 L168 358 C157 356 150 347 150 336 Z" fill="url(#hearth-m-left)"/>
     <path d="M362 264 C362 250 350 240 336 242 L270 256 L270 374 L344 358 C355 356 362 347 362 336 Z" fill="url(#hearth-m-right)"/>

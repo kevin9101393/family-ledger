@@ -8,14 +8,6 @@ const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem("fl-theme"
 export const metadata: Metadata = {
   title: "Ledger · 帳",
   description: "Bilingual daily, travel, income & loan tracker with AI assistant",
-  manifest: "/manifest.json",
-  icons: {
-    icon: [
-      { url: "/icons/hearth-any-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/icons/icon.svg?v=6", type: "image/svg+xml" },
-    ],
-    apple: [{ url: "/icons/apple-touch-icon.png?v=6", sizes: "180x180", type: "image/png" }],
-  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
@@ -44,6 +36,10 @@ export default function RootLayout({
   return (
     <html lang="zh-Hant" suppressHydrationWarning>
       <head>
+        <link rel="manifest" href="/manifest.json" />
+        <link rel="icon" href="/icons/hearth-any-192.png" sizes="192x192" type="image/png" />
+        <link rel="icon" href="/icons/icon.svg?v=6" type="image/svg+xml" />
+        <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=6" sizes="180x180" />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>
