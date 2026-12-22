@@ -1,12 +1,12 @@
 /* Ledger (帳) Service Worker — Offline App Shell & Web Push Reminders */
 
-const CACHE_NAME = "fl-app-shell-v5";
+const CACHE_NAME = "fl-app-shell-v6";
 const PRECACHE_URLS = [
-  "/icons/icon-maskable-192.png",
-  "/icons/icon-maskable-512.png",
-  "/icons/icon-192.png",
-  "/icons/icon-512.png",
-  "/icons/icon.svg",
+  "/icons/icon-maskable-192.png?v=5",
+  "/icons/icon-maskable-512.png?v=5",
+  "/icons/icon-192.png?v=5",
+  "/icons/icon-512.png?v=5",
+  "/icons/icon.svg?v=5",
 ];
 const NAV_NETWORK_TIMEOUT_MS = 3000;
 
