@@ -1,6 +1,6 @@
 # Family Ledger (家庭記帳本)
 
-A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for household daily bookkeeping, travel ledgers, subscriptions, credit card bills, and loan tracking — powered by **Next.js 15**, **Tailwind CSS v4**, **Supabase** (PostgreSQL + Auth + RLS + Realtime), and **Google Gemini AI**.
+A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for household daily bookkeeping, travel ledgers, income & payslip tracking, subscriptions, credit card bills, and loan tracking — powered by **Next.js 15**, **Tailwind CSS v4**, **Supabase** (PostgreSQL + Auth + RLS + Realtime), and **Google Gemini AI**.
 
 ---
 
@@ -56,8 +56,8 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 - **Interest Rate History:** Add, edit, or remove mid-term rate changes that re-amortize remaining principal over remaining periods without altering past payments, with a dedicated `Rate` column in the Amortization Schedule.
 
 ### Built-in AI Voice & Text Assistant
-- **Voice & Text Expense Entry:** Speak or type single or multiple expenses (including installments and recurring subscriptions) into the floating AI bar; Gemini parses them into an editable **Confirm-Before-Save** queue.
-- **Spending Q&A & Summaries:** Ask natural-language questions over voice or text (e.g., *"summarize my spendings this month"*, *"what was my biggest expense?"*, *"how much did I spend at Costco?"*) backed by live RLS-scoped data across expenses, installments, subscriptions, and loans.
+- **Voice & Text Expense & Income Entry:** Speak or type single or multiple expenses (including installments and recurring subscriptions) or income/payslips (salary, bonus, custom earnings & deductions) into the floating AI bar; Gemini parses them into an editable **Confirm-Before-Save** card or queue.
+- **Spending & Income Q&A:** Ask natural-language questions over voice or text (e.g., *"summarize my spendings this month"*, *"what was my biggest expense?"*, *"how much income did I earn this year?"*) backed by live RLS-scoped data across expenses, incomes, installments, subscriptions, and loans.
 
 ### Notifications, Subscription & Credit Card Bill Reminders
 - **Multi-Reminder Exact-Time Scheduling:** Configure multiple reminders per subscription or credit card down to exact `days before` + `HH:MM`.
@@ -70,7 +70,7 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 - **Built-in & Custom Categories:** Create family-shared custom categories with 84 curated icons (or any custom emoji) and custom colors.
 
 ### Security, Theme & Native-Like PWA Polish
-- **Offline Mode & Auto-Sync:** Service Worker app-shell and static asset caching (`public/sw.js`) paired with a local workspace snapshot and persistent offline mutation queue (`src/lib/offline-store.ts`) — browse all expenses, ledgers, loans, and stats completely offline, add/edit/delete expenses (including quick offline text entry in the AI bar), ledgers, and loans while offline, and automatically sync in FIFO order with temp-ID remapping as soon as connectivity returns.
+- **Offline Mode & Auto-Sync:** Service Worker app-shell and static asset caching (`public/sw.js`) paired with a local workspace snapshot and persistent offline mutation queue (`src/lib/offline-store.ts`) — browse all expenses, incomes, ledgers, loans, and stats completely offline, add/edit/delete expenses (including quick offline text entry in the AI bar), incomes, payslip templates, ledgers, and loans while offline, and automatically sync in FIFO order with temp-ID remapping as soon as connectivity returns.
 - **Single Active Device Enforcement:** Restricts each account to one active device at a time — signing in on a new device (via password or biometrics) revokes previous Supabase sessions and immediately signs out the earlier device via Supabase Realtime.
 - **Flexible Sign-In Security:** Choose per device between **Stay Signed In** (no timeout — opens straight to your ledger) or **10-Minute Auto-Lock** on both the Login page and Settings.
 - **Biometric Quick Sign-In:** WebAuthn passkey support (Face ID / Touch ID / Fingerprint) via `@simplewebauthn`.
@@ -78,8 +78,8 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 - **Dynamic UI Motion:** Dynamic bottom navigation bar (smooth sliding active pill + bespoke SVG micro-animations for all 5 tabs), spring-animated pop-out sheets/dialogs/dropdowns, smooth collapsible Settings cards, animated Donut chart slice drawing and growing status/progress bars across Stats and Loans, pull-down-to-reload with automatic PWA update checks (`/api/version`), and elastic rubber-band scrolling.
 
 ### Data Safety, Trash Bin & Backups
-- **30-Day Trash Bin:** Deleted expenses, ledgers, and loans move to Settings → Trash for 30 days with 1-tap Restore, permanent delete, Empty Trash, and automatic hourly purge.
-- **Manual Export:** One-tap UTF-8 CSV (Excel-friendly) and full JSON export in Settings.
+- **30-Day Trash Bin:** Deleted expenses, incomes, ledgers, and loans move to Settings → Trash for 30 days with 1-tap Restore, permanent delete, Empty Trash, and automatic hourly purge.
+- **Manual Export:** One-tap UTF-8 CSV (expenses & itemized income payslips) and full JSON export in Settings.
 - **Local Mirror Backup:** Automated script (`scripts/backup-supabase.mjs`) to mirror Supabase tables locally plus a restore utility (`scripts/restore-supabase.mjs`).
 
 ---
