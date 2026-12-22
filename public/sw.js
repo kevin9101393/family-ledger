@@ -1,8 +1,7 @@
 /* Ledger (帳) Service Worker — Offline App Shell & Web Push Reminders */
 
-const CACHE_NAME = "fl-app-shell-v7";
+const CACHE_NAME = "fl-app-shell-v8";
 const PRECACHE_URLS = [
-  "/icons/hearth-maskable-192.png",
   "/icons/hearth-maskable-512.png",
   "/icons/hearth-any-192.png",
   "/icons/hearth-any-512.png",
