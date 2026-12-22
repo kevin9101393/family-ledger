@@ -1,5 +1,5 @@
 {
-  "appName": "家庭記帳本",
+  "appName": "帳",
   "auth": {
     "signIn": "登入",
     "signUp": "註冊新帳號",
@@ -315,7 +315,7 @@
     "pushDesc": "在訂閱扣款前每天早上 09:00 推送通知到手機，提醒你決定續訂或退訂。",
     "pushSendTest": "發送測試通知",
     "pushTestSent": "已發送測試通知！",
-    "pushUnsupported": "此瀏覽器不支援推播通知，請先將 Family Ledger「加入主畫面」並從主畫面開啟。",
+    "pushUnsupported": "此瀏覽器不支援推播通知，請先將「帳」加入主畫面並從主畫面開啟。",
     "pushDenied": "通知權限已被系統或瀏覽器封鎖，請先在手機設定中開啟通知權限後重試。",
     "pushServerMissing": "伺服器尚未設定 VAPID 金鑰，請先在 Vercel 加入 NEXT_PUBLIC_VAPID_PUBLIC_KEY 與 VAPID_PRIVATE_KEY。",
     "trashTitle": "垃圾桶（30 天內可還原）",

@@ -37,7 +37,7 @@ export function getWebAuthnRpInfo(request: Request): {
 
   return {
     rpID,
-    rpName: "Family Ledger",
+    rpName: "Ledger",
     origin,
   };
 }

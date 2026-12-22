@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Wallet, ArrowRight, Globe, Fingerprint } from "lucide-react";
+import { ArrowRight, Globe, Fingerprint } from "lucide-react";
 import { startAuthentication } from "@simplewebauthn/browser";
 import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { createClient } from "@/lib/supabase/client";
@@ -217,12 +217,17 @@ export default function LoginPage() {
     <div className="mx-auto flex min-h-dvh w-full max-w-[460px] flex-col justify-center bg-[var(--fl-bg)] px-5 py-10">
       <div className="mb-6 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--fl-accent)] text-white shadow-sm">
-            <Wallet className="h-5 w-5" />
-          </span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icons/icon.svg?v=2"
+            alt={t.appName}
+            className="h-11 w-11 rounded-2xl shadow-sm"
+          />
           <div>
             <h1 className="text-lg font-bold tracking-tight">{t.appName}</h1>
-            <p className="text-xs text-[var(--fl-text-muted)]">Family Ledger</p>
+            <p className="text-xs text-[var(--fl-text-muted)]">
+              {locale === "zh-TW" ? "Ledger" : "帳"}
+            </p>
           </div>
         </div>
         <button

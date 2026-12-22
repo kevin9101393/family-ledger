@@ -1,7 +1,12 @@
-/* Family Ledger Service Worker — Offline App Shell & Web Push Reminders */
+/* Ledger (帳) Service Worker — Offline App Shell & Web Push Reminders */
 
-const CACHE_NAME = "fl-app-shell-v2";
-const PRECACHE_URLS = ["/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
+const CACHE_NAME = "fl-app-shell-v3";
+const PRECACHE_URLS = [
+  "/manifest.json",
+  "/icons/icon-192.png?v=2",
+  "/icons/icon-512.png?v=2",
+  "/icons/icon.svg?v=2",
+];
 const NAV_NETWORK_TIMEOUT_MS = 3000;
 
 function extractStaticAssetsFromHtml(html) {
@@ -203,7 +208,7 @@ self.addEventListener("push", (event) => {
   if (!event.data) return;
 
   let payload = {
-    title: "Family Ledger",
+    title: "Ledger · 帳",
     body: "You have an upcoming subscription renewal.",
     url: "/",
     tag: "fl-renewal",

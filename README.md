@@ -1,4 +1,4 @@
-# Family Ledger (家庭記帳本)
+# Ledger (帳)
 
 A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for household daily bookkeeping, travel ledgers, income & payslip tracking, subscriptions, credit card bills, and loan tracking — powered by **Next.js 15**, **Tailwind CSS v4**, **Supabase** (PostgreSQL + Auth + RLS + Realtime), and **Google Gemini AI**.
 

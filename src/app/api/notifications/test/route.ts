@@ -44,7 +44,7 @@ export async function POST(request: Request) {
   let sent = 0;
   for (const sub of subs) {
     const res = await sendWebPush(sub, {
-      title: isZh ? "🔔 Family Ledger 續訂提醒測試" : "🔔 Family Ledger Test Reminder",
+      title: isZh ? "🔔 帳（Ledger）續訂提醒測試" : "🔔 Ledger Test Reminder",
       body: isZh
         ? "推播通知運作正常！訂閱即將扣款前，我們會在這裡提醒你決定續訂或退訂。"
         : "Push notifications are working! We'll remind you here before upcoming subscriptions renew.",
