@@ -415,6 +415,10 @@
     "statsByRecipient": "By Recipient",
     "statsEmptyIncome": "No income records in this period yet.",
     "statsNetSavings": "Net Savings",
-    "statsSavingsRate": "Savings Rate"
+    "statsSavingsRate": "Savings Rate",
+    "ledgerName": "Income",
+    "ledgerBadge": "Income",
+    "ledgerEmptySub": "Track salaries, bonuses & payslips",
+    "ledgerRecords": "records"
   }
 }

@@ -415,6 +415,10 @@
     "statsByRecipient": "成員收入分佈",
     "statsEmptyIncome": "此期間尚無收入紀錄。",
     "statsNetSavings": "本月淨儲蓄",
-    "statsSavingsRate": "儲蓄率"
+    "statsSavingsRate": "儲蓄率",
+    "ledgerName": "收入總覽",
+    "ledgerBadge": "收入",
+    "ledgerEmptySub": "追蹤薪資、獎金與各項收入明細",
+    "ledgerRecords": "筆紀錄"
   }
 }

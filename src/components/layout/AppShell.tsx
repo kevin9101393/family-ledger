@@ -20,6 +20,7 @@ import {
   Bell,
   WifiOff,
   RefreshCw,
+  Wallet,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { useTheme, type ThemePreference } from "@/components/theme/ThemeProvider";
@@ -227,6 +228,7 @@ type UnifiedFeedEntry =
   | { kind: "income"; key: string; displayDate: string; row: DisplayIncomeRow };
 
 const CENTRAL_LEDGER_ID = "__all__";
+const INCOME_LEDGER_ID = "__income__";
 const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
 const INCLUDE_LOANS_STORAGE_KEY = "fl-include-loans-central";
 const INCLUDE_INCOME_STORAGE_KEY = "fl-include-income-central";
@@ -598,7 +600,9 @@ export function AppShell() {
       // ignore
     }
     setActiveLedgerId((prev) =>
-      prev === CENTRAL_LEDGER_ID || snapshot.ledgers.some((l) => l.id === prev)
+      prev === CENTRAL_LEDGER_ID ||
+      prev === INCOME_LEDGER_ID ||
+      snapshot.ledgers.some((l) => l.id === prev)
         ? prev
         : CENTRAL_LEDGER_ID
     );
@@ -1056,6 +1060,7 @@ export function AppShell() {
   }, [liveMode, userId, triggerReplacedSessionSignOut]);
 
   const isCentral = activeLedgerId === CENTRAL_LEDGER_ID;
+  const isIncomeView = activeLedgerId === INCOME_LEDGER_ID;
 
   const centralLedger: Ledger = useMemo(
     () => ({
@@ -1072,6 +1077,21 @@ export function AppShell() {
     [t.ledger.centralName]
   );
 
+  const incomeLedger: Ledger = useMemo(
+    () => ({
+      id: INCOME_LEDGER_ID,
+      nameZh: t.income.ledgerName,
+      nameEn: t.income.ledgerName,
+      type: "daily",
+      icon: "wallet",
+      isShared: false,
+      baseCurrency: "TWD",
+      defaultEntryCurrency: "TWD",
+      accentColor: "#10b981",
+    }),
+    [t.income.ledgerName]
+  );
+
   const ledgerById = useMemo(
     () => new Map(ledgers.map((l) => [l.id, l])),
     [ledgers]
@@ -1084,8 +1104,9 @@ export function AppShell() {
 
   const activeLedger = useMemo(() => {
     if (isCentral) return centralLedger;
+    if (isIncomeView) return incomeLedger;
     return ledgers.find((l) => l.id === activeLedgerId) ?? ledgers[0] ?? centralLedger;
-  }, [isCentral, centralLedger, ledgers, activeLedgerId]);
+  }, [isCentral, isIncomeView, centralLedger, incomeLedger, ledgers, activeLedgerId]);
 
   const payers: MemberProfile[] = useMemo(() => {
     if (family && family.members.length > 0) return family.members;
@@ -1275,25 +1296,43 @@ export function AppShell() {
   );
 
   const activeIncomeRows: DisplayIncomeRow[] = useMemo(() => {
-    if (!isCentral || !includeIncomeInCentral) return [];
+    if (!isIncomeView && (!isCentral || !includeIncomeInCentral)) return [];
     return buildIncomeDisplayRows(incomes, selectedMonth);
-  }, [isCentral, includeIncomeInCentral, incomes, selectedMonth, buildIncomeDisplayRows]);
+  }, [isIncomeView, isCentral, includeIncomeInCentral, incomes, selectedMonth, buildIncomeDisplayRows]);
 
   const totalIncomeBaseNet = useMemo(
     () => activeIncomeRows.reduce((sum, r) => sum + r.effectiveBaseNet, 0),
     [activeIncomeRows]
   );
 
+  const totalIncomeBaseGross = useMemo(
+    () => activeIncomeRows.reduce((sum, r) => sum + r.effectiveBaseGross, 0),
+    [activeIncomeRows]
+  );
+
+  const totalIncomeBaseDeductions = useMemo(
+    () => activeIncomeRows.reduce((sum, r) => sum + r.effectiveBaseDeductions, 0),
+    [activeIncomeRows]
+  );
+
+  const currentMonthIncomeNet = useMemo(() => {
+    const thisMonth = getTodayLocalYmd().slice(0, 7);
+    return buildIncomeDisplayRows(incomes, thisMonth).reduce(
+      (sum, r) => sum + r.effectiveBaseNet,
+      0
+    );
+  }, [incomes, buildIncomeDisplayRows]);
+
   const netCashflowBase = totalIncomeBaseNet - totalBaseAmount;
 
   const groupedFeedByDate = useMemo(() => {
     const entries: UnifiedFeedEntry[] = [];
-    if (!isCentral || feedFilter !== "income") {
+    if (!isIncomeView && (!isCentral || feedFilter !== "income")) {
       for (const row of activeDisplayRows) {
         entries.push({ kind: "expense", key: row.key, displayDate: row.displayDate, row });
       }
     }
-    if (isCentral && includeIncomeInCentral && feedFilter !== "expense") {
+    if (isIncomeView || (isCentral && includeIncomeInCentral && feedFilter !== "expense")) {
       for (const row of activeIncomeRows) {
         entries.push({ kind: "income", key: row.key, displayDate: row.displayDate, row });
       }
@@ -1307,7 +1346,7 @@ export function AppShell() {
       map.set(entry.displayDate, list);
     }
     return Array.from(map.entries());
-  }, [activeDisplayRows, activeIncomeRows, isCentral, includeIncomeInCentral, feedFilter]);
+  }, [activeDisplayRows, activeIncomeRows, isIncomeView, isCentral, includeIncomeInCentral, feedFilter]);
 
   // Stats Income & Cashflow metrics (independent of Feed's All-Ledgers filter)
   const statsIncomeRows: DisplayIncomeRow[] = useMemo(
@@ -3549,11 +3588,15 @@ export function AppShell() {
               style={
                 isCentral
                   ? { background: "linear-gradient(135deg, #0f172a, #2563eb)" }
-                  : { backgroundColor: activeLedger.accentColor }
+                  : isIncomeView
+                    ? { background: "linear-gradient(135deg, #059669, #10b981)" }
+                    : { backgroundColor: activeLedger.accentColor }
               }
             >
               {isCentral ? (
                 <Layers className="h-3.5 w-3.5" />
+              ) : isIncomeView ? (
+                <Wallet className="h-3.5 w-3.5" />
               ) : (
                 <LedgerIcon name={activeLedger.icon} className="h-3.5 w-3.5" />
               )}
@@ -3641,10 +3684,36 @@ export function AppShell() {
               </span>
             </button>
 
+            {/* Pinned Income Overview Option */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveLedgerId(INCOME_LEDGER_ID);
+                setSelectedMonth(getTodayLocalYmd().slice(0, 7));
+                setSwitcherOpen(false);
+              }}
+              className={cn(
+                "flex w-full items-center justify-between rounded-[var(--fl-radius-sm)] px-2.5 py-2 text-left text-sm transition",
+                isIncomeView
+                  ? "bg-[var(--fl-success-soft)] font-semibold text-[var(--fl-success)]"
+                  : "hover:bg-[var(--fl-surface-subtle)]"
+              )}
+            >
+              <span className="flex items-center gap-2">
+                <Wallet className="h-4 w-4 text-[var(--fl-success)]" />
+                <span>{t.income.ledgerName}</span>
+              </span>
+              <span className="text-xs font-medium text-[var(--fl-success)] tabular-nums">
+                {incomes.length > 0
+                  ? `+${formatMoney(currentMonthIncomeNet, "TWD", locale)}`
+                  : `0`}
+              </span>
+            </button>
+
             <div className="my-1 border-t border-[var(--fl-border)]" />
 
             {ledgers.map((l) => {
-              const selected = !isCentral && l.id === activeLedger.id;
+              const selected = !isCentral && !isIncomeView && l.id === activeLedger.id;
               return (
                 <button
                   key={l.id}
@@ -3742,37 +3811,44 @@ export function AppShell() {
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-xs font-medium text-[var(--fl-text-muted)]">
-                    {isCentral && includeIncomeInCentral && incomes.length > 0
+                    {isIncomeView
                       ? selectedMonth === "all"
-                        ? t.income.netBalance
-                        : `${selectedMonth} ${t.income.netBalance}`
-                      : selectedMonth === "all"
-                        ? t.ledger.totalSpending
-                        : `${selectedMonth} ${t.ledger.totalSpending}`}
+                        ? t.income.incomeNet
+                        : `${selectedMonth} ${t.income.incomeNet}`
+                      : isCentral && includeIncomeInCentral && incomes.length > 0
+                        ? selectedMonth === "all"
+                          ? t.income.netBalance
+                          : `${selectedMonth} ${t.income.netBalance}`
+                        : selectedMonth === "all"
+                          ? t.ledger.totalSpending
+                          : `${selectedMonth} ${t.ledger.totalSpending}`}
                   </p>
                   <p
                     className={cn(
                       "mt-1 text-3xl font-bold tracking-tight tabular-nums",
-                      isCentral && includeIncomeInCentral && netCashflowBase > 0
+                      isIncomeView ||
+                        (isCentral && includeIncomeInCentral && netCashflowBase > 0)
                         ? "text-[var(--fl-success)]"
                         : ""
                     )}
                   >
-                    {isCentral && includeIncomeInCentral && incomes.length > 0
-                      ? `${netCashflowBase > 0 ? "+" : ""}${formatMoney(
-                          netCashflowBase,
-                          activeLedger.baseCurrency,
-                          locale
-                        )}`
-                      : formatMoney(
-                          totalBaseAmount > 0 ? -totalBaseAmount : 0,
-                          activeLedger.baseCurrency,
-                          locale
-                        )}
+                    {isIncomeView
+                      ? `+${formatMoney(totalIncomeBaseNet, activeLedger.baseCurrency, locale)}`
+                      : isCentral && includeIncomeInCentral && incomes.length > 0
+                        ? `${netCashflowBase > 0 ? "+" : ""}${formatMoney(
+                            netCashflowBase,
+                            activeLedger.baseCurrency,
+                            locale
+                          )}`
+                        : formatMoney(
+                            totalBaseAmount > 0 ? -totalBaseAmount : 0,
+                            activeLedger.baseCurrency,
+                            locale
+                          )}
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1.5">
-                  {!isCentral && activeLedger.dateRange && (
+                  {!isCentral && !isIncomeView && activeLedger.dateRange && (
                     <Badge variant="accent">{activeLedger.dateRange}</Badge>
                   )}
                   <MonthWheelPicker
@@ -3782,6 +3858,28 @@ export function AppShell() {
                   />
                 </div>
               </div>
+
+              {/* Gross & Deductions Breakdown Pills (Dedicated Income View) */}
+              {isIncomeView && totalIncomeBaseGross > 0 && (
+                <div className="mt-3.5 grid grid-cols-2 gap-2">
+                  <div className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/70 px-3 py-2">
+                    <span className="block text-[10px] font-medium text-[var(--fl-text-muted)]">
+                      {locale === "zh-TW" ? "應發總額" : "Gross Pay"}
+                    </span>
+                    <span className="mt-0.5 block text-sm font-bold text-[var(--fl-text)] tabular-nums">
+                      {formatMoney(totalIncomeBaseGross, activeLedger.baseCurrency, locale)}
+                    </span>
+                  </div>
+                  <div className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/70 px-3 py-2">
+                    <span className="block text-[10px] font-medium text-[var(--fl-text-muted)]">
+                      {t.income.totalDeductions}
+                    </span>
+                    <span className="mt-0.5 block text-sm font-bold text-[var(--fl-danger)] tabular-nums">
+                      -{formatMoney(totalIncomeBaseDeductions, activeLedger.baseCurrency, locale)}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* Income & Spending Cashflow Summary Pills (All Ledgers when Income is active) */}
               {isCentral && includeIncomeInCentral && incomes.length > 0 && (
@@ -3932,9 +4030,11 @@ export function AppShell() {
             {/* Unified Expense & Income Feed Grouped by Date */}
             {groupedFeedByDate.length === 0 ? (
               <Card className="p-8 text-center text-sm text-[var(--fl-text-muted)]">
-                {isCentral && includedLedgerIds.length === 0 && !includeIncomeInCentral
-                  ? t.ledger.noIncludedLedgers
-                  : t.expense.empty}
+                {isIncomeView
+                  ? t.income.statsEmptyIncome
+                  : isCentral && includedLedgerIds.length === 0 && !includeIncomeInCentral
+                    ? t.ledger.noIncludedLedgers
+                    : t.expense.empty}
               </Card>
             ) : (
               groupedFeedByDate.map(([date, entries]) => {
@@ -4129,6 +4229,41 @@ export function AppShell() {
                   </div>
                 </div>
                 <Badge variant="accent">{t.ledger.centralBadge}</Badge>
+              </button>
+            </Card>
+
+            {/* Pinned Income Overview Card in Ledgers Tab */}
+            <Card className="border-[var(--fl-success)]/35 p-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveLedgerId(INCOME_LEDGER_ID);
+                  setSelectedMonth(getTodayLocalYmd().slice(0, 7));
+                  setActiveTab("expenses");
+                }}
+                className="flex w-full items-center justify-between gap-3 text-left"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white"
+                    style={{ background: "linear-gradient(135deg, #059669, #10b981)" }}
+                  >
+                    <Wallet className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold">{t.income.ledgerName}</p>
+                    <p className="truncate text-xs text-[var(--fl-text-muted)] tabular-nums">
+                      {incomes.length > 0
+                        ? `${getTodayLocalYmd().slice(0, 7)}: +${formatMoney(
+                            currentMonthIncomeNet,
+                            "TWD",
+                            locale
+                          )} · ${incomes.length} ${t.income.ledgerRecords}`
+                        : t.income.ledgerEmptySub}
+                    </p>
+                  </div>
+                </div>
+                <Badge variant="success">{t.income.ledgerBadge}</Badge>
               </button>
             </Card>
 
@@ -5154,7 +5289,7 @@ export function AppShell() {
           <div className="pointer-events-auto">
             <AiQuickBar
               activeLedger={activeLedger}
-              isCentral={isCentral}
+              isCentral={isCentral || isIncomeView}
               allLedgers={ledgers}
               includedLedgerIds={includedLedgerIds}
               includeLoansInCentral={includeLoansInCentral}
@@ -5169,7 +5304,9 @@ export function AppShell() {
               onManualAdd={() => {
                 setEditingExpense(null);
                 setEditingIncome(null);
-                setAddModalInitialMode(feedFilter === "income" ? "income" : "expense");
+                setAddModalInitialMode(
+                  isIncomeView || feedFilter === "income" ? "income" : "expense"
+                );
                 setAddExpenseOpen(true);
               }}
             />
@@ -5194,7 +5331,7 @@ export function AppShell() {
         initialMode={addModalInitialMode}
         activeLedger={activeLedger}
         ledgers={ledgers}
-        requireLedgerSelection={isCentral}
+        requireLedgerSelection={isCentral || isIncomeView}
         hasFamily={Boolean(family)}
         categories={categories}
         payers={payers}
