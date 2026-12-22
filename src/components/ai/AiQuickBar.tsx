@@ -271,7 +271,24 @@ export function AiQuickBar({
   const discardOnStopRef = useRef<boolean>(false);
 
   const currentProposal = proposalQueue[0] ?? null;
+  const hasProposal = Boolean(currentProposal);
   const currentStep = queueTotal > 0 ? queueTotal - proposalQueue.length + 1 : 1;
+
+  // Lock background ledger scroll while the AI confirmation card is open
+  useEffect(() => {
+    if (!hasProposal) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevHtmlOverscroll = document.documentElement.style.overscrollBehavior;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    document.documentElement.style.overscrollBehavior = "none";
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
+    };
+  }, [hasProposal]);
 
   const stopTracksAndTimer = () => {
     if (timerRef.current !== null) {
@@ -647,8 +664,12 @@ export function AiQuickBar({
 
       {/* Confirmation Card (One-by-One Queue for Single or Multiple Items) */}
       {currentProposal && (
-        <Card className="fl-pop-card border-[var(--fl-accent)]/40 p-4 shadow-[var(--fl-shadow-float)]">
-          <div className="mb-3 flex items-center justify-between gap-2">
+        <Card
+          onTouchMove={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          className="fl-pop-card flex max-h-[68dvh] flex-col overflow-hidden overscroll-contain border-[var(--fl-accent)]/40 shadow-[var(--fl-shadow-float)]"
+        >
+          <div className="flex shrink-0 touch-none items-center justify-between gap-2 px-4 pt-4 pb-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fl-accent)]">
               <Sparkles className="h-4 w-4 shrink-0" />
               <span>{t.ai.confirmTitle}</span>
@@ -678,7 +699,8 @@ export function AiQuickBar({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 text-sm">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-1">
+            <div className="grid grid-cols-2 gap-2.5 text-sm">
             {(isCentral || allLedgers.length > 1) && (
               <label className="col-span-2 flex flex-col gap-1">
                 <span className="text-xs text-[var(--fl-text-muted)]">
@@ -1170,21 +1192,22 @@ export function AiQuickBar({
                 </div>
               )}
             </div>
+            </div>
+
+            {currentProposal.currency !== activeLedger.baseCurrency && (
+              <p className="mt-2 text-xs text-[var(--fl-text-muted)]">
+                ≈{" "}
+                {formatMoney(
+                  convertToBase(currentProposal.amount, currentProposal.exchangeRate),
+                  activeLedger.baseCurrency,
+                  locale
+                )}{" "}
+                (rate {currentProposal.exchangeRate})
+              </p>
+            )}
           </div>
 
-          {currentProposal.currency !== activeLedger.baseCurrency && (
-            <p className="mt-2 text-xs text-[var(--fl-text-muted)]">
-              ≈{" "}
-              {formatMoney(
-                convertToBase(currentProposal.amount, currentProposal.exchangeRate),
-                activeLedger.baseCurrency,
-                locale
-              )}{" "}
-              (rate {currentProposal.exchangeRate})
-            </p>
-          )}
-
-          <div className="mt-3.5 flex items-center justify-between gap-2">
+          <div className="flex shrink-0 touch-none items-center justify-between gap-2 border-t border-[var(--fl-border)]/70 px-4 pt-3 pb-4">
             {proposalQueue.length > 1 ? (
               <button
                 type="button"
@@ -1231,7 +1254,11 @@ export function AiQuickBar({
 
       {/* Q&A Answer Card */}
       {answer && (
-        <Card className="fl-pop-card max-h-[45dvh] overflow-y-auto overscroll-contain p-3.5 shadow-[var(--fl-shadow-float)]">
+        <Card
+          onTouchMove={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          className="fl-pop-card max-h-[45dvh] overflow-y-auto overscroll-contain p-3.5 shadow-[var(--fl-shadow-float)]"
+        >
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 items-start gap-2.5 text-sm">
               <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--fl-accent)]" />
