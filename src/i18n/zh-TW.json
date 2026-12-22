@@ -354,5 +354,16 @@
     "cardMarkPaid": "已繳費",
     "cardRecordedSpend": "本月刷卡累計",
     "cardMarkedPaidToast": "已標記為已繳費，下期繳費前將再次提醒"
+  },
+  "offline": {
+    "bannerOffline": "目前離線中",
+    "bannerPending": "筆待同步",
+    "bannerSyncing": "正在同步離線變更...",
+    "bannerTapSync": "點擊立即同步",
+    "savedOfflineToast": "已離線儲存・恢復連線後將自動同步",
+    "reloadOfflineToast": "目前離線中・變更已暫存於本機",
+    "voiceOfflineHint": "語音 AI 需要網路連線，離線時請直接輸入文字（例：中餐 200）或點右側 ＋ 手動記帳。",
+    "localBadge": "離線模式",
+    "inputPlaceholder": "離線快速記帳，例：中餐 200..."
   }
 }

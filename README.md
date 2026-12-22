@@ -64,6 +64,7 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 - **Built-in & Custom Categories:** Create family-shared custom categories with 84 curated icons (or any custom emoji) and custom colors.
 
 ### Security, Theme & Native-Like PWA Polish
+- **Offline Mode & Auto-Sync:** Service Worker app-shell and static asset caching (`public/sw.js`) paired with a local workspace snapshot and persistent offline mutation queue (`src/lib/offline-store.ts`) — browse all expenses, ledgers, loans, and stats completely offline, add/edit/delete expenses (including quick offline text entry in the AI bar), ledgers, and loans while offline, and automatically sync in FIFO order with temp-ID remapping as soon as connectivity returns.
 - **Single Active Device Enforcement:** Restricts each account to one active device at a time — signing in on a new device (via password or biometrics) revokes previous Supabase sessions and immediately signs out the earlier device via Supabase Realtime.
 - **Flexible Sign-In Security:** Choose per device between **Stay Signed In** (no timeout — opens straight to your ledger) or **10-Minute Auto-Lock** on both the Login page and Settings.
 - **Biometric Quick Sign-In:** WebAuthn passkey support (Face ID / Touch ID / Fingerprint) via `@simplewebauthn`.

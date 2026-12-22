@@ -18,6 +18,8 @@ import {
   Sun,
   Moon,
   Bell,
+  WifiOff,
+  RefreshCw,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { useTheme, type ThemePreference } from "@/components/theme/ThemeProvider";
@@ -107,7 +109,18 @@ import {
   updateProfileExcludedLedgers,
   updateProfileLocale,
   updateProfilePaymentMethods,
+  type WorkspaceSnapshot,
 } from "@/lib/supabase/repository";
+import {
+  clearOfflineStorage,
+  enqueueOfflineMutation,
+  flushOfflineQueue,
+  getOfflineQueue,
+  isLikelyNetworkError,
+  loadOfflineSnapshot,
+  saveOfflineSnapshot,
+  type NewOfflineMutation,
+} from "@/lib/offline-store";
 import type {
   Category,
   CategoryFormInput,
@@ -394,6 +407,9 @@ export function AppShell() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [pendingOfflineCount, setPendingOfflineCount] = useState<number>(0);
+  const [syncingOffline, setSyncingOffline] = useState<boolean>(false);
   const [selectedMonth, setSelectedMonth] = useState<string>(() =>
     getTodayLocalYmd().slice(0, 7)
   );
@@ -402,6 +418,8 @@ export function AppShell() {
   const suppressRealtimeUntilRef = useRef(0);
   const realtimeTimerRef = useRef<number | null>(null);
   const signingOutForIdleRef = useRef(false);
+  const syncingOfflineRef = useRef(false);
+  const isBrowserOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
 
   const showSyncError = useCallback(
     (fallbackZh: string, fallbackEn: string) => {
@@ -472,6 +490,7 @@ export function AppShell() {
     signingOutForIdleRef.current = true;
     clearLastActivity();
     clearDeviceSessionId();
+    clearOfflineStorage();
     const supabase = createClient();
     if (supabase) {
       try {
@@ -484,30 +503,19 @@ export function AppShell() {
     router.refresh();
   }, [router]);
 
-  const loadLiveWorkspace = useCallback(async () => {
-    const supabase = createClient();
-    if (!supabase) return;
-    const snapshot = await fetchWorkspaceData(supabase);
-    if (!snapshot) {
-      router.replace("/login");
-      return;
-    }
-
-    // Enforce single active device per account when migration 0016 is active
-    const remoteSessionId = snapshot.profile.activeSessionId;
-    if (remoteSessionId === null) {
-      // First device after migration claims ownership without disrupting the current session
-      const claimedId = getDeviceSessionId() ?? generateDeviceSessionId();
-      setDeviceSessionId(claimedId);
-      void updateProfileActiveSession(supabase, snapshot.userId, claimedId).catch(() => {});
-    } else if (typeof remoteSessionId === "string" && remoteSessionId.length > 0) {
-      const localSessionId = getDeviceSessionId();
-      if (localSessionId !== remoteSessionId) {
-        await triggerReplacedSessionSignOut();
-        return;
+  const queueOfflineChange = useCallback(
+    (mutation: NewOfflineMutation, showToast = true) => {
+      const nextQueue = enqueueOfflineMutation(mutation);
+      setPendingOfflineCount(nextQueue.length);
+      if (showToast) {
+        setSaveToast(t.offline.savedOfflineToast);
+        window.setTimeout(() => setSaveToast(null), 2600);
       }
-    }
+    },
+    [t.offline.savedOfflineToast]
+  );
 
+  const applyWorkspaceSnapshot = useCallback((snapshot: WorkspaceSnapshot) => {
     setUserId(snapshot.userId);
     setUserEmail(snapshot.userEmail);
     setDisplayName(snapshot.profile.displayName);
@@ -541,7 +549,250 @@ export function AppShell() {
         : CENTRAL_LEDGER_ID
     );
     setLoading(false);
-  }, [router, triggerReplacedSessionSignOut]);
+  }, []);
+
+  const flushPendingOfflineChanges = useCallback(
+    async (opts?: { silent?: boolean }): Promise<boolean> => {
+      if (!liveMode || syncingOfflineRef.current) return false;
+      if (isBrowserOffline()) return false;
+      const queue = getOfflineQueue();
+      if (queue.length === 0) {
+        setPendingOfflineCount(0);
+        return false;
+      }
+      const supabase = createClient();
+      if (!supabase) return false;
+
+      syncingOfflineRef.current = true;
+      setSyncingOffline(true);
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 3000;
+      try {
+        let effectiveUserId = userId;
+        if (!effectiveUserId) {
+          const {
+            data: { user },
+          } = await supabase.auth.getUser();
+          effectiveUserId = user?.id;
+        }
+        if (!effectiveUserId) return false;
+
+        const cached = loadOfflineSnapshot();
+        const effectiveFamilyId = family?.id ?? cached?.family?.id ?? null;
+
+        const result = await flushOfflineQueue(supabase, {
+          userId: effectiveUserId,
+          familyId: effectiveFamilyId,
+        });
+        setPendingOfflineCount(result.remaining);
+        if (result.synced > 0 && !opts?.silent) {
+          setSaveToast(
+            locale === "zh-TW"
+              ? `已自動同步 ${result.synced} 筆離線變更`
+              : `Synced ${result.synced} offline ${result.synced === 1 ? "change" : "changes"}`
+          );
+          window.setTimeout(() => setSaveToast(null), 2800);
+        }
+        return result.synced > 0;
+      } catch {
+        return false;
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+        syncingOfflineRef.current = false;
+        setSyncingOffline(false);
+      }
+    },
+    [liveMode, userId, family?.id, locale]
+  );
+
+  const loadLiveWorkspace = useCallback(async () => {
+    const supabase = createClient();
+    if (!supabase) return;
+
+    if (isBrowserOffline()) {
+      const cached = loadOfflineSnapshot();
+      if (cached) {
+        applyWorkspaceSnapshot(cached);
+      } else {
+        setLoading(false);
+      }
+      return;
+    }
+
+    // Flush any queued offline mutations before pulling remote state so edits are never clobbered
+    if (getOfflineQueue().length > 0) {
+      await flushPendingOfflineChanges();
+    }
+
+    let snapshot: WorkspaceSnapshot | null = null;
+    try {
+      snapshot = await fetchWorkspaceData(supabase);
+    } catch (err) {
+      if (isLikelyNetworkError(err)) {
+        setIsOnline(false);
+        const cached = loadOfflineSnapshot();
+        if (cached) {
+          applyWorkspaceSnapshot(cached);
+          return;
+        }
+      }
+      throw err;
+    }
+
+    if (!snapshot) {
+      router.replace("/login");
+      return;
+    }
+
+    // Enforce single active device per account when migration 0016 is active
+    const remoteSessionId = snapshot.profile.activeSessionId;
+    if (remoteSessionId === null) {
+      // First device after migration claims ownership without disrupting the current session
+      const claimedId = getDeviceSessionId() ?? generateDeviceSessionId();
+      setDeviceSessionId(claimedId);
+      void updateProfileActiveSession(supabase, snapshot.userId, claimedId).catch(() => {});
+    } else if (typeof remoteSessionId === "string" && remoteSessionId.length > 0) {
+      const localSessionId = getDeviceSessionId();
+      if (localSessionId !== remoteSessionId) {
+        await triggerReplacedSessionSignOut();
+        return;
+      }
+    }
+
+    saveOfflineSnapshot(snapshot);
+    applyWorkspaceSnapshot(snapshot);
+  }, [router, triggerReplacedSessionSignOut, applyWorkspaceSnapshot, flushPendingOfflineChanges]);
+
+  // Register Service Worker unconditionally on mount so offline app-shell caching works for everyone
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    let cancelled = false;
+    navigator.serviceWorker
+      .register("/sw.js", { scope: "/" })
+      .then(async (reg) => {
+        if (cancelled) return;
+        await navigator.serviceWorker.ready;
+        if (cancelled || !navigator.onLine) return;
+        const target = navigator.serviceWorker.controller ?? reg.active;
+        if (!target) return;
+        const assets: string[] = [];
+        document
+          .querySelectorAll<HTMLScriptElement | HTMLLinkElement>(
+            'script[src*="/_next/static/"], link[href*="/_next/static/"]'
+          )
+          .forEach((el) => {
+            try {
+              const rawUrl = "src" in el && el.src ? el.src : "href" in el && el.href ? el.href : "";
+              if (!rawUrl) return;
+              const pathname = new URL(rawUrl, window.location.origin).pathname;
+              if (pathname.startsWith("/_next/static/") && !assets.includes(pathname)) {
+                assets.push(pathname);
+              }
+            } catch {
+              // ignore invalid URL
+            }
+          });
+        target.postMessage({ type: "WARM_OFFLINE_CACHE", assets });
+      })
+      .catch(() => {
+        // Service worker registration optional on unsupported browsers
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Track online/offline state and auto-sync pending offline mutations when reconnecting
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setIsOnline(navigator.onLine);
+    setPendingOfflineCount(getOfflineQueue().length);
+
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (liveMode) {
+        void (async () => {
+          const synced = await flushPendingOfflineChanges();
+          if (synced || getOfflineQueue().length === 0) {
+            void loadLiveWorkspace().catch(() => {});
+          }
+        })();
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible" && navigator.onLine && liveMode) {
+        setIsOnline(true);
+        if (getOfflineQueue().length > 0) {
+          void (async () => {
+            const synced = await flushPendingOfflineChanges();
+            if (synced) {
+              void loadLiveWorkspace().catch(() => {});
+            }
+          })();
+        }
+      }
+    };
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [liveMode, flushPendingOfflineChanges, loadLiveWorkspace]);
+
+  // Keep local offline workspace snapshot synced with local edits so reopening offline preserves all changes
+  useEffect(() => {
+    if (!liveMode || loading || !userId || signingOutForIdleRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (signingOutForIdleRef.current) return;
+      saveOfflineSnapshot({
+        userId,
+        userEmail,
+        profile: {
+          id: userId,
+          displayName,
+          avatarUrl,
+          preferredLocale: locale,
+          defaultCurrency: "TWD",
+          excludedLedgerIds,
+          paymentMethods,
+        },
+        family,
+        ledgers,
+        categories,
+        expenses,
+        loans,
+        trashedLedgers,
+        trashedExpenses,
+        trashedLoans,
+      });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [
+    liveMode,
+    loading,
+    userId,
+    userEmail,
+    displayName,
+    avatarUrl,
+    locale,
+    excludedLedgerIds,
+    paymentMethods,
+    family,
+    ledgers,
+    categories,
+    expenses,
+    loans,
+    trashedLedgers,
+    trashedExpenses,
+    trashedLoans,
+  ]);
 
   useEffect(() => {
     if (!liveMode) return;
@@ -604,7 +855,7 @@ export function AppShell() {
     if (!supabase) return;
 
     const verifyActiveDevice = async () => {
-      if (signingOutForIdleRef.current) return;
+      if (signingOutForIdleRef.current || isBrowserOffline()) return;
       try {
         const {
           data: { user },
@@ -1184,15 +1435,31 @@ export function AppShell() {
     window.setTimeout(() => setSaveToast(null), 2600);
 
     if (liveMode) {
+      if (isBrowserOffline() || expense.id.startsWith("temp-")) {
+        queueOfflineChange(
+          { type: "expense:recurring", expenseId: expense.id, recurring: nextRecurring },
+          false
+        );
+        return;
+      }
       const supabase = createClient();
       if (!supabase) return;
       inFlightWritesRef.current += 1;
       suppressRealtimeUntilRef.current = Date.now() + 2500;
       try {
         await updateExpenseRecurring(supabase, expense.id, nextRecurring);
-      } catch {
-        await loadLiveWorkspace();
-        showSyncError("更新提醒狀態失敗，請重試。", "Failed to update reminder. Please retry.");
+      } catch (err) {
+        if (isLikelyNetworkError(err)) {
+          setIsOnline(false);
+          queueOfflineChange({
+            type: "expense:recurring",
+            expenseId: expense.id,
+            recurring: nextRecurring,
+          });
+        } else {
+          await loadLiveWorkspace();
+          showSyncError("更新提醒狀態失敗，請重試。", "Failed to update reminder. Please retry.");
+        }
       } finally {
         inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
       }
@@ -1221,15 +1488,31 @@ export function AppShell() {
     window.setTimeout(() => setSaveToast(null), 2600);
 
     if (liveMode) {
+      if (isBrowserOffline() || expense.id.startsWith("temp-")) {
+        queueOfflineChange(
+          { type: "expense:recurring", expenseId: expense.id, recurring: nextRecurring },
+          false
+        );
+        return;
+      }
       const supabase = createClient();
       if (!supabase) return;
       inFlightWritesRef.current += 1;
       suppressRealtimeUntilRef.current = Date.now() + 2500;
       try {
         await updateExpenseRecurring(supabase, expense.id, nextRecurring);
-      } catch {
-        await loadLiveWorkspace();
-        showSyncError("停止訂閱失敗，請重試。", "Failed to stop subscription. Please retry.");
+      } catch (err) {
+        if (isLikelyNetworkError(err)) {
+          setIsOnline(false);
+          queueOfflineChange({
+            type: "expense:recurring",
+            expenseId: expense.id,
+            recurring: nextRecurring,
+          });
+        } else {
+          await loadLiveWorkspace();
+          showSyncError("停止訂閱失敗，請重試。", "Failed to stop subscription. Please retry.");
+        }
       } finally {
         inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
       }
@@ -1295,22 +1578,42 @@ export function AppShell() {
         )
       );
 
-      if (liveMode && !editingId.startsWith("temp-")) {
+      if (liveMode) {
+        const updatePayload = {
+          name: input.name,
+          icon: input.icon,
+          isShared: input.isShared,
+          defaultEntryCurrency: input.defaultEntryCurrency,
+          color: input.accentColor,
+          startDate: input.startDate,
+          endDate: input.endDate,
+        };
+        if (isBrowserOffline() || editingId.startsWith("temp-")) {
+          queueOfflineChange({
+            type: "ledger:update",
+            ledgerId: editingId,
+            payload: updatePayload,
+          });
+          return;
+        }
         const supabase = createClient();
         if (supabase) {
           inFlightWritesRef.current += 1;
           suppressRealtimeUntilRef.current = Date.now() + 2000;
           updateLedgerRecord(supabase, editingId, {
             familyId: family?.id ?? null,
-            name: input.name,
-            icon: input.icon,
-            isShared: input.isShared,
-            defaultEntryCurrency: input.defaultEntryCurrency,
-            color: input.accentColor,
-            startDate: input.startDate,
-            endDate: input.endDate,
+            ...updatePayload,
           })
-            .catch(() => {
+            .catch((err) => {
+              if (isLikelyNetworkError(err)) {
+                setIsOnline(false);
+                queueOfflineChange({
+                  type: "ledger:update",
+                  ledgerId: editingId,
+                  payload: updatePayload,
+                });
+                return;
+              }
               if (previous) {
                 setLedgers((prev) => prev.map((l) => (l.id === editingId ? previous : l)));
               }
@@ -1348,6 +1651,24 @@ export function AppShell() {
     setActiveTab("expenses");
 
     if (liveMode && userId) {
+      const createPayload = {
+        name: input.name,
+        icon: input.icon,
+        isShared: input.isShared,
+        baseCurrency: "TWD" as const,
+        defaultEntryCurrency: input.defaultEntryCurrency,
+        color: input.accentColor,
+        startDate: input.startDate,
+        endDate: input.endDate,
+      };
+      if (isBrowserOffline()) {
+        queueOfflineChange({
+          type: "ledger:create",
+          tempId,
+          payload: createPayload,
+        });
+        return;
+      }
       const supabase = createClient();
       if (supabase) {
         inFlightWritesRef.current += 1;
@@ -1355,14 +1676,7 @@ export function AppShell() {
         createLedgerRecord(supabase, {
           ownerId: userId,
           familyId: family?.id ?? null,
-          name: input.name,
-          icon: input.icon,
-          isShared: input.isShared,
-          baseCurrency: "TWD",
-          defaultEntryCurrency: input.defaultEntryCurrency,
-          color: input.accentColor,
-          startDate: input.startDate,
-          endDate: input.endDate,
+          ...createPayload,
         })
           .then((created) => {
             setLedgers((prev) =>
@@ -1370,7 +1684,16 @@ export function AppShell() {
             );
             setActiveLedgerId((prev) => (prev === tempId ? created.id : prev));
           })
-          .catch(() => {
+          .catch((err) => {
+            if (isLikelyNetworkError(err)) {
+              setIsOnline(false);
+              queueOfflineChange({
+                type: "ledger:create",
+                tempId,
+                payload: createPayload,
+              });
+              return;
+            }
             setLedgers((prev) => prev.filter((l) => l.id !== tempId));
             setActiveLedgerId((prev) => (prev === tempId ? CENTRAL_LEDGER_ID : prev));
             showSyncError("建立帳本失敗，請重試。", "Failed to create ledger.");
@@ -1403,13 +1726,25 @@ export function AppShell() {
     );
     window.setTimeout(() => setSaveToast(null), 2400);
 
-    if (liveMode && !removedLedger.id.startsWith("temp-")) {
+    if (liveMode) {
+      if (isBrowserOffline() || removedLedger.id.startsWith("temp-")) {
+        queueOfflineChange(
+          { type: "ledger:delete", ledgerId: removedLedger.id },
+          !removedLedger.id.startsWith("temp-")
+        );
+        return;
+      }
       const supabase = createClient();
       if (supabase) {
         inFlightWritesRef.current += 1;
         suppressRealtimeUntilRef.current = Date.now() + 2500;
         softDeleteLedgerRecord(supabase, removedLedger.id)
-          .catch(() => {
+          .catch((err) => {
+            if (isLikelyNetworkError(err)) {
+              setIsOnline(false);
+              queueOfflineChange({ type: "ledger:delete", ledgerId: removedLedger.id });
+              return;
+            }
             setLedgers((prev) => [...prev, removedLedger]);
             setExpenses((prev) => [...removedExpenses, ...prev]);
             setTrashedLedgers((prev) => prev.filter((l) => l.id !== removedLedger.id));
@@ -1457,29 +1792,51 @@ export function AppShell() {
         )
       );
 
-      if (liveMode && userId && !editingId.startsWith("temp-")) {
+      if (liveMode && userId) {
+        const updatePayload = {
+          ledgerId: proposal.ledgerId,
+          categoryId: proposal.categoryId,
+          paidBy: proposal.paidById ?? userId,
+          amount: proposal.amount,
+          currency: proposal.currency,
+          exchangeRate: proposal.exchangeRate,
+          expenseDate: proposal.expenseDate,
+          title: proposal.title,
+          note: proposal.note,
+          location: proposal.location,
+          paymentMethod: proposal.paymentMethod || "cash",
+          installment: proposal.installment ?? null,
+          hadInstallment: Boolean(previous?.installment),
+          recurring: proposal.installment ? null : (proposal.recurring ?? null),
+          hadRecurring: Boolean(previous?.recurring),
+        };
+        if (
+          isBrowserOffline() ||
+          editingId.startsWith("temp-") ||
+          proposal.ledgerId.startsWith("temp-")
+        ) {
+          queueOfflineChange({
+            type: "expense:update",
+            expenseId: editingId,
+            payload: updatePayload,
+          });
+          return;
+        }
         const supabase = createClient();
         if (supabase) {
           inFlightWritesRef.current += 1;
           suppressRealtimeUntilRef.current = Date.now() + 2000;
-          updateExpenseRecord(supabase, editingId, {
-            ledgerId: proposal.ledgerId,
-            categoryId: proposal.categoryId,
-            paidBy: proposal.paidById ?? userId,
-            amount: proposal.amount,
-            currency: proposal.currency,
-            exchangeRate: proposal.exchangeRate,
-            expenseDate: proposal.expenseDate,
-            title: proposal.title,
-            note: proposal.note,
-            location: proposal.location,
-            paymentMethod: proposal.paymentMethod || "cash",
-            installment: proposal.installment ?? null,
-            hadInstallment: Boolean(previous?.installment),
-            recurring: proposal.installment ? null : (proposal.recurring ?? null),
-            hadRecurring: Boolean(previous?.recurring),
-          })
-            .catch(() => {
+          updateExpenseRecord(supabase, editingId, updatePayload)
+            .catch((err) => {
+              if (isLikelyNetworkError(err)) {
+                setIsOnline(false);
+                queueOfflineChange({
+                  type: "expense:update",
+                  expenseId: editingId,
+                  payload: updatePayload,
+                });
+                return;
+              }
               if (previous) {
                 setExpenses((prev) =>
                   prev.map((item) => (item.id === editingId ? previous : item))
@@ -1519,44 +1876,60 @@ export function AppShell() {
     // Optimistic UI: appear immediately with 0ms wait
     setExpenses((prev) => [optimisticExpense, ...prev]);
 
+    const offlineNow = isBrowserOffline() || proposal.ledgerId.startsWith("temp-");
+
     if (source === "manual") {
-      const targetLedger = ledgerById.get(proposal.ledgerId);
-      const targetName = targetLedger
-        ? locale === "zh-TW"
-          ? targetLedger.nameZh
-          : targetLedger.nameEn
-        : "";
-      setSaveToast(
-        targetName
+      if (liveMode && offlineNow) {
+        setSaveToast(t.offline.savedOfflineToast);
+      } else {
+        const targetLedger = ledgerById.get(proposal.ledgerId);
+        const targetName = targetLedger
           ? locale === "zh-TW"
-            ? `已儲存到「${targetName}」`
-            : `Saved to ${targetName}`
-          : t.ai.saved
-      );
+            ? targetLedger.nameZh
+            : targetLedger.nameEn
+          : "";
+        setSaveToast(
+          targetName
+            ? locale === "zh-TW"
+              ? `已儲存到「${targetName}」`
+              : `Saved to ${targetName}`
+            : t.ai.saved
+        );
+      }
       window.setTimeout(() => setSaveToast(null), 2400);
     }
 
     if (liveMode && userId) {
+      const createPayload = {
+        ledgerId: proposal.ledgerId,
+        categoryId: proposal.categoryId,
+        paidBy: proposal.paidById ?? userId,
+        amount: proposal.amount,
+        currency: proposal.currency,
+        exchangeRate: proposal.exchangeRate,
+        expenseDate: proposal.expenseDate,
+        title: proposal.title,
+        note: proposal.note,
+        location: proposal.location,
+        paymentMethod: proposal.paymentMethod || "cash",
+        source,
+        installment: proposal.installment ?? null,
+        recurring: proposal.installment ? null : (proposal.recurring ?? null),
+      };
+      if (offlineNow) {
+        queueOfflineChange(
+          { type: "expense:create", tempId, payload: createPayload },
+          source !== "manual"
+        );
+        return;
+      }
       const supabase = createClient();
       if (supabase) {
         inFlightWritesRef.current += 1;
         suppressRealtimeUntilRef.current = Date.now() + 2500;
         createExpenseRecord(supabase, {
-          ledgerId: proposal.ledgerId,
-          categoryId: proposal.categoryId,
           createdBy: userId,
-          paidBy: proposal.paidById ?? userId,
-          amount: proposal.amount,
-          currency: proposal.currency,
-          exchangeRate: proposal.exchangeRate,
-          expenseDate: proposal.expenseDate,
-          title: proposal.title,
-          note: proposal.note,
-          location: proposal.location,
-          paymentMethod: proposal.paymentMethod || "cash",
-          source,
-          installment: proposal.installment ?? null,
-          recurring: proposal.installment ? null : (proposal.recurring ?? null),
+          ...createPayload,
         })
           .then((created) => {
             setExpenses((prev) =>
@@ -1565,7 +1938,16 @@ export function AppShell() {
               )
             );
           })
-          .catch(() => {
+          .catch((err) => {
+            if (isLikelyNetworkError(err)) {
+              setIsOnline(false);
+              queueOfflineChange({
+                type: "expense:create",
+                tempId,
+                payload: createPayload,
+              });
+              return;
+            }
             setExpenses((prev) => prev.filter((item) => item.id !== tempId));
             showSyncError("儲存消費失敗，請確認網路後重試。", "Failed to save expense. Rolled back.");
           })
@@ -1590,13 +1972,25 @@ export function AppShell() {
     );
     window.setTimeout(() => setSaveToast(null), 2400);
 
-    if (liveMode && !removed.id.startsWith("temp-")) {
+    if (liveMode) {
+      if (isBrowserOffline() || removed.id.startsWith("temp-")) {
+        queueOfflineChange(
+          { type: "expense:delete", expenseId: removed.id },
+          !removed.id.startsWith("temp-")
+        );
+        return;
+      }
       const supabase = createClient();
       if (supabase) {
         inFlightWritesRef.current += 1;
         suppressRealtimeUntilRef.current = Date.now() + 2000;
         softDeleteExpenseRecord(supabase, removed.id)
-          .catch(() => {
+          .catch((err) => {
+            if (isLikelyNetworkError(err)) {
+              setIsOnline(false);
+              queueOfflineChange({ type: "expense:delete", expenseId: removed.id });
+              return;
+            }
             setExpenses((prev) => [removed, ...prev]);
             setTrashedExpenses((prev) => prev.filter((e) => e.id !== removed.id));
             showSyncError("刪除消費失敗，已還原。", "Failed to delete expense. Restored.");
@@ -1623,18 +2017,38 @@ export function AppShell() {
         )
       );
 
-      if (liveMode && userId && !editingId.startsWith("temp-")) {
+      if (liveMode && userId) {
+        const updatePayload = {
+          ...input,
+          hadRateChanges: Boolean(previous?.rateChanges && previous.rateChanges.length > 0),
+        };
+        if (isBrowserOffline() || editingId.startsWith("temp-")) {
+          queueOfflineChange({
+            type: "loan:update",
+            loanId: editingId,
+            payload: updatePayload,
+          });
+          return;
+        }
         const supabase = createClient();
         if (supabase) {
           inFlightWritesRef.current += 1;
           suppressRealtimeUntilRef.current = Date.now() + 2000;
           updateLoanRecord(supabase, editingId, {
-            ...input,
+            ...updatePayload,
             familyId: family?.id ?? null,
             fallbackPaidBy: userId,
-            hadRateChanges: Boolean(previous?.rateChanges && previous.rateChanges.length > 0),
           })
-            .catch(() => {
+            .catch((err) => {
+              if (isLikelyNetworkError(err)) {
+                setIsOnline(false);
+                queueOfflineChange({
+                  type: "loan:update",
+                  loanId: editingId,
+                  payload: updatePayload,
+                });
+                return;
+              }
               if (previous) {
                 setLoans((prev) =>
                   prev.map((item) => (item.id === editingId ? previous : item))
@@ -1660,10 +2074,21 @@ export function AppShell() {
     };
     setLoans((prev) => [optimisticLoan, ...prev]);
 
-    setSaveToast(locale === "zh-TW" ? `已新增貸款「${input.name}」` : `Added loan "${input.name}"`);
+    const offlineNow = isBrowserOffline();
+    setSaveToast(
+      liveMode && offlineNow
+        ? t.offline.savedOfflineToast
+        : locale === "zh-TW"
+          ? `已新增貸款「${input.name}」`
+          : `Added loan "${input.name}"`
+    );
     window.setTimeout(() => setSaveToast(null), 2400);
 
     if (liveMode && userId) {
+      if (offlineNow) {
+        queueOfflineChange({ type: "loan:create", tempId, payload: input }, false);
+        return;
+      }
       const supabase = createClient();
       if (supabase) {
         inFlightWritesRef.current += 1;
@@ -1678,7 +2103,12 @@ export function AppShell() {
               prev.map((item) => (item.id === tempId ? { ...item, id: created.id } : item))
             );
           })
-          .catch(() => {
+          .catch((err) => {
+            if (isLikelyNetworkError(err)) {
+              setIsOnline(false);
+              queueOfflineChange({ type: "loan:create", tempId, payload: input });
+              return;
+            }
             setLoans((prev) => prev.filter((item) => item.id !== tempId));
             showSyncError(
               "儲存貸款失敗，請確認已執行 0011_standalone_loans.sql 並重試。",
@@ -1741,13 +2171,25 @@ export function AppShell() {
     );
     window.setTimeout(() => setSaveToast(null), 2400);
 
-    if (liveMode && !removed.id.startsWith("temp-")) {
+    if (liveMode) {
+      if (isBrowserOffline() || removed.id.startsWith("temp-")) {
+        queueOfflineChange(
+          { type: "loan:delete", loanId: removed.id },
+          !removed.id.startsWith("temp-")
+        );
+        return;
+      }
       const supabase = createClient();
       if (supabase) {
         inFlightWritesRef.current += 1;
         suppressRealtimeUntilRef.current = Date.now() + 2000;
         softDeleteLoanRecord(supabase, removed.id)
-          .catch(() => {
+          .catch((err) => {
+            if (isLikelyNetworkError(err)) {
+              setIsOnline(false);
+              queueOfflineChange({ type: "loan:delete", loanId: removed.id });
+              return;
+            }
             setLoans((prev) => [removed, ...prev]);
             setTrashedLoans((prev) => prev.filter((l) => l.id !== removed.id));
             showSyncError("刪除貸款失敗，已還原。", "Failed to delete loan. Restored.");
@@ -2338,12 +2780,19 @@ export function AppShell() {
 
   const handleManualReload = useCallback(async () => {
     if (refreshing) return;
+    if (isBrowserOffline()) {
+      setIsOnline(false);
+      setSaveToast(t.offline.reloadOfflineToast);
+      window.setTimeout(() => setSaveToast(null), 2200);
+      return;
+    }
     setRefreshing(true);
     const startedAt = Date.now();
     try {
       const reloading = await checkForAppUpdate();
       if (reloading) return;
       if (liveMode) {
+        await flushPendingOfflineChanges({ silent: true });
         await loadLiveWorkspace();
       }
       const elapsed = Date.now() - startedAt;
@@ -2357,14 +2806,29 @@ export function AppShell() {
     } finally {
       setRefreshing(false);
     }
-  }, [refreshing, checkForAppUpdate, liveMode, loadLiveWorkspace, locale, showSyncError]);
+  }, [
+    refreshing,
+    checkForAppUpdate,
+    liveMode,
+    flushPendingOfflineChanges,
+    loadLiveWorkspace,
+    locale,
+    showSyncError,
+    t.offline.reloadOfflineToast,
+  ]);
 
   const handleSignOut = async () => {
+    signingOutForIdleRef.current = true;
     clearLastActivity();
     clearDeviceSessionId();
+    clearOfflineStorage();
     const supabase = createClient();
     if (supabase) {
-      await supabase.auth.signOut({ scope: "local" });
+      try {
+        await supabase.auth.signOut({ scope: "local" });
+      } catch {
+        // proceed even if offline
+      }
       router.push("/login");
       router.refresh();
     }
@@ -2631,6 +3095,45 @@ export function AppShell() {
         refreshing={activeTab === "settings" ? false : refreshing}
         className="flex-1 space-y-4 px-4 pt-4 pb-36"
       >
+        {liveMode && (!isOnline || syncingOffline || pendingOfflineCount > 0) && (
+          <div className="flex justify-center">
+            {syncingOffline ? (
+              <div className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-full)] border border-[var(--fl-accent)]/35 bg-[var(--fl-accent-soft)] px-3.5 py-1 text-xs font-semibold text-[var(--fl-accent)] shadow-xs">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                <span>{t.offline.bannerSyncing}</span>
+              </div>
+            ) : !isOnline ? (
+              <div className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-full)] border border-[var(--fl-warning)]/40 bg-[var(--fl-warning-soft)] px-3.5 py-1 text-xs font-semibold text-[var(--fl-warning)] shadow-xs">
+                <WifiOff className="h-3.5 w-3.5" />
+                <span>
+                  {t.offline.bannerOffline}
+                  {pendingOfflineCount > 0
+                    ? locale === "zh-TW"
+                      ? `・${pendingOfflineCount} ${t.offline.bannerPending}`
+                      : ` · ${pendingOfflineCount} ${t.offline.bannerPending}`
+                    : ""}
+                </span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  void flushPendingOfflineChanges().then((synced) => {
+                    if (synced) void loadLiveWorkspace().catch(() => {});
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-full)] border border-[var(--fl-accent)]/35 bg-[var(--fl-accent-soft)] px-3.5 py-1 text-xs font-semibold text-[var(--fl-accent)] shadow-xs transition active:scale-95"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>
+                  {locale === "zh-TW"
+                    ? `${pendingOfflineCount} ${t.offline.bannerPending}・${t.offline.bannerTapSync}`
+                    : `${pendingOfflineCount} ${t.offline.bannerPending} · ${t.offline.bannerTapSync}`}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
         {saveToast && (
           <div className="rounded-[var(--fl-radius-full)] bg-[var(--fl-success)] px-4 py-1.5 text-center text-xs font-semibold text-white shadow">
             ✓ {saveToast}
@@ -3651,6 +4154,7 @@ export function AppShell() {
               payers={payers}
               currentUserId={userId}
               expenses={expenses}
+              isOnline={isOnline}
               onConfirmExpense={(p) => handleSaveExpense(p, "ai")}
               onManualAdd={() => {
                 setEditingExpense(null);

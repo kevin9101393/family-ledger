@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { CalendarClock, Repeat, Sparkles, Send, Check, X, HelpCircle, Loader2, Mic, Plus, Square } from "lucide-react";
+import { CalendarClock, Repeat, Sparkles, Send, Check, X, HelpCircle, Loader2, Mic, MicOff, Plus, Square } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { convertToBase, formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
@@ -44,6 +44,7 @@ interface AiQuickBarProps {
   payers: MemberProfile[];
   currentUserId?: string;
   expenses: Expense[];
+  isOnline?: boolean;
   onConfirmExpense: (proposal: ProposedExpense) => Promise<void> | void;
   onManualAdd?: () => void;
 }
@@ -88,6 +89,9 @@ function resolveCategoryId(slugOrHint: string, categories: Category[]): string {
 function parseFallbackPrompt(
   raw: string,
   activeLedger: Ledger,
+  isCentral: boolean,
+  allLedgers: Ledger[],
+  includedLedgerIds: string[],
   categories: Category[],
   payers: MemberProfile[],
   currentUserId: string | undefined,
@@ -97,8 +101,15 @@ function parseFallbackPrompt(
   const trimmed = raw.trim();
   const isQuestion = /[？?]|多少|花|how much|total|spent/i.test(trimmed) && !/\d+/.test(trimmed);
 
+  const defaultTargetLedger = isCentral
+    ? allLedgers.find((l) => includedLedgerIds.includes(l.id)) ?? allLedgers[0] ?? activeLedger
+    : activeLedger;
+
   if (isQuestion) {
-    const ledgerExpenses = expenses.filter((e) => e.ledgerId === activeLedger.id);
+    const includedSet = new Set(includedLedgerIds);
+    const ledgerExpenses = isCentral
+      ? expenses.filter((e) => includedSet.has(e.ledgerId))
+      : expenses.filter((e) => e.ledgerId === activeLedger.id);
     const isFood = /餐|吃|飯|food|dining|lunch|dinner/i.test(trimmed);
     const foodIds = new Set(
       categories
@@ -131,7 +142,7 @@ function parseFallbackPrompt(
   const amountMatch = trimmed.match(/(\d+(?:\.\d+)?)/);
   const amount = amountMatch ? parseFloat(amountMatch[1]) : 100;
 
-  let currency: CurrencyCode = activeLedger.defaultEntryCurrency;
+  let currency: CurrencyCode = defaultTargetLedger.defaultEntryCurrency;
   if (/人民幣|rmb|cny/i.test(trimmed)) currency = "RMB";
   else if (/日圓|日幣|jpy|yen/i.test(trimmed)) currency = "JPY";
   else if (/美金|美元|usd/i.test(trimmed)) currency = "USD";
@@ -204,12 +215,12 @@ function parseFallbackPrompt(
     type: "proposals",
     proposals: [
       {
-        ledgerId: activeLedger.id,
+        ledgerId: defaultTargetLedger.id,
         categoryId: resolveCategoryId(categorySlug, categories),
         amount,
         currency,
         exchangeRate:
-          currency === activeLedger.baseCurrency ? 1 : (FALLBACK_RATES_TO_TWD[currency] ?? 1),
+          currency === defaultTargetLedger.baseCurrency ? 1 : (FALLBACK_RATES_TO_TWD[currency] ?? 1),
         title: cleanedNote || (locale === "zh-TW" ? "消費紀錄" : "Expense"),
         note: "",
         location: "",
@@ -235,6 +246,7 @@ export function AiQuickBar({
   payers,
   currentUserId,
   expenses,
+  isOnline = true,
   onConfirmExpense,
   onManualAdd,
 }: AiQuickBarProps) {
@@ -329,6 +341,9 @@ export function AiQuickBar({
       const localResult = parseFallbackPrompt(
         fallbackText,
         activeLedger,
+        isCentral,
+        allLedgers,
+        includedLedgerIds,
         categories,
         payers,
         currentUserId,
@@ -400,6 +415,11 @@ export function AiQuickBar({
   const startRecording = async () => {
     if (thinking || recording) return;
     setErrorMsg(null);
+
+    if (!isOnline) {
+      setErrorMsg(t.offline.voiceOfflineHint);
+      return;
+    }
 
     if (
       typeof window === "undefined" ||
@@ -513,6 +533,30 @@ export function AiQuickBar({
 
     setInput("");
     setErrorMsg(null);
+
+    if (!isOnline) {
+      const localResult = parseFallbackPrompt(
+        query,
+        activeLedger,
+        isCentral,
+        allLedgers,
+        includedLedgerIds,
+        categories,
+        payers,
+        currentUserId,
+        expenses,
+        locale
+      );
+      setProvider("local");
+      if (localResult.type === "proposals") {
+        enqueueProposals(localResult.proposals);
+      } else {
+        clearQueue();
+        setAnswer(localResult.text);
+      }
+      return;
+    }
+
     setThinking(true);
 
     try {
@@ -539,6 +583,9 @@ export function AiQuickBar({
       const localResult = parseFallbackPrompt(
         query,
         activeLedger,
+        isCentral,
+        allLedgers,
+        includedLedgerIds,
         categories,
         payers,
         currentUserId,
@@ -613,6 +660,11 @@ export function AiQuickBar({
               {provider === "gemini" && (
                 <span className="rounded-full bg-[var(--fl-accent-soft)] px-2 py-0.5 text-[10px] font-semibold">
                   Gemini
+                </span>
+              )}
+              {provider === "local" && !isOnline && (
+                <span className="rounded-full bg-[var(--fl-warning-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--fl-warning)]">
+                  {t.offline.localBadge}
                 </span>
               )}
             </div>
@@ -1189,6 +1241,11 @@ export function AiQuickBar({
                     Gemini
                   </span>
                 )}
+                {provider === "local" && !isOnline && (
+                  <span className="inline-block rounded-full bg-[var(--fl-warning-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--fl-warning)]">
+                    {t.offline.localBadge}
+                  </span>
+                )}
                 <p className="leading-relaxed whitespace-pre-line text-[var(--fl-text)]">
                   {answer}
                 </p>
@@ -1265,7 +1322,9 @@ export function AiQuickBar({
                 ? locale === "zh-TW"
                   ? "AI 辨識與思考中..."
                   : "AI processing..."
-                : t.ai.placeholder
+                : !isOnline
+                  ? t.offline.inputPlaceholder
+                  : t.ai.placeholder
             }
             className="w-full bg-transparent text-sm font-medium text-[var(--fl-text)] placeholder:font-normal placeholder:text-[var(--fl-text-muted)] focus:outline-none disabled:opacity-60"
           />
@@ -1289,12 +1348,19 @@ export function AiQuickBar({
               disabled={thinking}
               onClick={startRecording}
               aria-label={locale === "zh-TW" ? "語音輸入" : "Voice input"}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] shadow-sm transition active:scale-95 disabled:opacity-60"
+              className={cn(
+                "flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow-sm transition active:scale-95 disabled:opacity-60",
+                isOnline
+                  ? "bg-[var(--fl-accent)] text-[var(--fl-accent-fg)]"
+                  : "border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)]"
+              )}
             >
               {thinking ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
+              ) : isOnline ? (
                 <Mic className="h-4 w-4" />
+              ) : (
+                <MicOff className="h-4 w-4" />
               )}
             </button>
           )}

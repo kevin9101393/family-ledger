@@ -354,5 +354,16 @@
     "cardMarkPaid": "Mark Paid",
     "cardRecordedSpend": "recorded spend",
     "cardMarkedPaidToast": "Marked paid — we'll remind you next month"
+  },
+  "offline": {
+    "bannerOffline": "Offline mode",
+    "bannerPending": "pending sync",
+    "bannerSyncing": "Syncing offline changes...",
+    "bannerTapSync": "Tap to sync",
+    "savedOfflineToast": "Saved offline · Will sync when online",
+    "reloadOfflineToast": "You're offline · Changes are saved locally",
+    "voiceOfflineHint": "Voice AI requires an internet connection — type an expense (e.g. Lunch 200) or tap + to add offline.",
+    "localBadge": "Offline",
+    "inputPlaceholder": "Offline quick entry, e.g. Lunch 200..."
   }
 }
