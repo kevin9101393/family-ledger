@@ -219,7 +219,7 @@ export default function LoginPage() {
         <div className="flex items-center gap-2.5">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/icons/icon.svg?v=2"
+            src="/icons/icon.svg?v=3"
             alt={t.appName}
             className="h-11 w-11 rounded-2xl shadow-sm"
           />

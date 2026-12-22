@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <radialGradient id="hearth-bg" cx="30%" cy="20%" r="85%">
+    <radialGradient id="hearth-bg" cx="32%" cy="22%" r="85%">
       <stop offset="0%" stop-color="#1e293b"/>
-      <stop offset="100%" stop-color="#090f1d"/>
+      <stop offset="100%" stop-color="#0b1120"/>
     </radialGradient>
     <linearGradient id="hearth-roof" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#38bdf8"/>
@@ -14,9 +14,10 @@
     </linearGradient>
   </defs>
   <rect width="512" height="512" fill="url(#hearth-bg)"/>
-  <circle cx="256" cy="256" r="175" fill="#38bdf8" opacity="0.07"/>
-  <path d="M116 238 L256 122 L396 238" fill="none" stroke="url(#hearth-roof)" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M150 264 C150 250 162 240 176 242 L244 256 L244 374 L168 358 C157 356 150 347 150 336 Z" fill="url(#hearth-roof)" opacity="0.92"/>
-  <path d="M362 264 C362 250 350 240 336 242 L268 256 L268 374 L344 358 C355 356 362 347 362 336 Z" fill="url(#hearth-leaf)"/>
-  <circle cx="256" cy="204" r="20" fill="#fbbf24"/>
+  <g transform="translate(256 256) scale(0.92) translate(-256 -256)">
+    <path d="M116 240 L256 126 L396 240" fill="none" stroke="url(#hearth-roof)" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M150 266 C150 252 162 242 176 244 L244 258 L244 374 L168 358 C157 356 150 347 150 336 Z" fill="url(#hearth-roof)" opacity="0.94"/>
+    <path d="M362 266 C362 252 350 242 336 244 L268 258 L268 374 L344 358 C355 356 362 347 362 336 Z" fill="url(#hearth-leaf)"/>
+    <circle cx="256" cy="208" r="20" fill="#fbbf24"/>
+  </g>
 </svg>
