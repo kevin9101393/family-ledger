@@ -1,11 +1,12 @@
 /* Ledger (帳) Service Worker — Offline App Shell & Web Push Reminders */
 
-const CACHE_NAME = "fl-app-shell-v4";
+const CACHE_NAME = "fl-app-shell-v5";
 const PRECACHE_URLS = [
-  "/manifest.json",
-  "/icons/icon-192.png?v=3",
-  "/icons/icon-512.png?v=3",
-  "/icons/icon.svg?v=3",
+  "/icons/icon-maskable-192.png",
+  "/icons/icon-maskable-512.png",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/icon.svg",
 ];
 const NAV_NETWORK_TIMEOUT_MS = 3000;
 
@@ -120,11 +121,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Cache-First for immutable Next.js chunks, fonts, CSS, icons, and manifest
+  // Cache-First for immutable Next.js chunks, fonts, CSS, and icons (NEVER manifest.json so PWA icon updates apply immediately)
   const isStaticAsset =
     url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/icons/") ||
-    url.pathname === "/manifest.json" ||
     url.pathname === "/favicon.ico";
 
   if (isStaticAsset) {
