@@ -3,7 +3,7 @@
 import React from "react";
 import { Download, FileJson, FileSpreadsheet } from "lucide-react";
 import { useI18n } from "@/i18n/context";
-import type { Category, Expense, Ledger, Loan } from "@/types/ledger";
+import type { Category, Expense, Income, Ledger, Loan } from "@/types/ledger";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
 
@@ -12,6 +12,7 @@ interface DataExportPanelProps {
   categories: Category[];
   expenses: Expense[];
   loans: Loan[];
+  incomes?: Income[];
 }
 
 function csvCell(val: unknown): string {
@@ -39,6 +40,7 @@ export function DataExportPanel({
   categories,
   expenses,
   loans,
+  incomes = [],
 }: DataExportPanelProps) {
   const { locale, t } = useI18n();
 
@@ -99,6 +101,57 @@ export function DataExportPanel({
     );
   };
 
+  const handleExportIncomesCsv = () => {
+    const headers = [
+      "date",
+      "type",
+      "title",
+      "payer",
+      "deposit_account",
+      "received_by",
+      "currency",
+      "exchange_rate",
+      "base_nominal",
+      "gross_amount",
+      "net_amount",
+      "base_net_amount",
+      "earnings",
+      "deductions",
+      "recurring",
+      "is_shared",
+      "note",
+    ];
+    const lines = [headers.join(",")];
+    for (const inc of incomes) {
+      const row = [
+        inc.incomeDate,
+        inc.incomeType,
+        inc.title,
+        inc.payer,
+        inc.depositAccount,
+        inc.receivedBy,
+        inc.currency,
+        inc.exchangeRate,
+        inc.baseAmountRaw,
+        inc.grossAmount,
+        inc.netAmount,
+        inc.baseNetAmount,
+        inc.earnings.length > 0 ? JSON.stringify(inc.earnings) : "",
+        inc.deductions.length > 0 ? JSON.stringify(inc.deductions) : "",
+        inc.recurring ? JSON.stringify(inc.recurring) : "",
+        inc.isShared,
+        inc.note,
+      ];
+      lines.push(row.map(csvCell).join(","));
+    }
+    const csvText = "\uFEFF" + lines.join("\r\n") + "\r\n";
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    triggerDownload(
+      new Blob([csvText], { type: "text/csv;charset=utf-8;" }),
+      `family-ledger-incomes-${dateStamp}.csv`
+    );
+  };
+
   const handleExportJson = () => {
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -106,6 +159,7 @@ export function DataExportPanel({
       categories,
       expenses,
       loans,
+      incomes,
     };
     const dateStamp = new Date().toISOString().slice(0, 10);
     triggerDownload(
@@ -120,7 +174,7 @@ export function DataExportPanel({
     <CollapsibleCard
       icon={<Download className="h-4 w-4 text-[var(--fl-accent)]" />}
       title={t.settings.dataExportTitle}
-      summary={<Badge variant="muted">{expenses.length}</Badge>}
+      summary={<Badge variant="muted">{expenses.length + incomes.length}</Badge>}
     >
       <div className="space-y-3">
         <p className="text-[11px] leading-relaxed text-[var(--fl-text-muted)]">
@@ -143,6 +197,16 @@ export function DataExportPanel({
             <FileJson className="h-4 w-4 text-[var(--fl-accent)]" />
             <span>{t.settings.exportJson}</span>
           </button>
+          {incomes.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportIncomesCsv}
+              className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-[var(--fl-radius-sm)] border border-[var(--fl-success)]/35 bg-[var(--fl-success-soft)] px-3 py-2 text-xs font-semibold text-[var(--fl-success)] transition active:scale-[0.98]"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>{t.settings.exportIncomesCsv}</span>
+            </button>
+          )}
         </div>
       </div>
     </CollapsibleCard>

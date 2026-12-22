@@ -19,15 +19,22 @@ import {
 } from "@/lib/payment-methods";
 import { FALLBACK_RATES_TO_TWD } from "@/lib/rates";
 import { cn } from "@/lib/utils";
+import {
+  computeIncomeTotals,
+  INCOME_TYPES,
+  makeLineItemId,
+} from "@/lib/incomes";
 import type {
   Category,
   Expense,
+  IncomeType,
   InstallmentFrequency,
   InstallmentPlan,
   Ledger,
   MemberProfile,
   PaymentMethodItem,
   ProposedExpense,
+  ProposedIncome,
   RecurringFrequency,
   RecurringPlan,
 } from "@/types/ledger";
@@ -46,6 +53,7 @@ interface AiQuickBarProps {
   expenses: Expense[];
   isOnline?: boolean;
   onConfirmExpense: (proposal: ProposedExpense) => Promise<void> | void;
+  onConfirmIncome?: (proposal: ProposedIncome) => Promise<void> | void;
   onManualAdd?: () => void;
 }
 
@@ -248,6 +256,7 @@ export function AiQuickBar({
   expenses,
   isOnline = true,
   onConfirmExpense,
+  onConfirmIncome,
   onManualAdd,
 }: AiQuickBarProps) {
   const { locale, t } = useI18n();
@@ -257,6 +266,7 @@ export function AiQuickBar({
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [provider, setProvider] = useState<"gemini" | "local">("local");
   const [proposalQueue, setProposalQueue] = useState<ProposedExpense[]>([]);
+  const [incomeProposal, setIncomeProposal] = useState<ProposedIncome | null>(null);
   const [queueTotal, setQueueTotal] = useState(0);
   const [answer, setAnswer] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -271,7 +281,7 @@ export function AiQuickBar({
   const discardOnStopRef = useRef<boolean>(false);
 
   const currentProposal = proposalQueue[0] ?? null;
-  const hasProposal = Boolean(currentProposal);
+  const hasProposal = Boolean(currentProposal) || Boolean(incomeProposal);
   const currentStep = queueTotal > 0 ? queueTotal - proposalQueue.length + 1 : 1;
 
   // Lock background ledger scroll while the AI confirmation card is open
@@ -313,6 +323,7 @@ export function AiQuickBar({
 
   const enqueueProposals = (items: ProposedExpense[]) => {
     setAnswer(null);
+    setIncomeProposal(null);
     setProposalQueue(items);
     setQueueTotal(items.length);
   };
@@ -341,9 +352,10 @@ export function AiQuickBar({
       configured?: boolean;
       fallback?: boolean;
       provider?: "gemini";
-      type?: "proposals" | "proposal" | "answer";
+      type?: "proposals" | "proposal" | "income_proposal" | "answer";
       proposals?: ProposedExpense[];
       proposal?: ProposedExpense;
+      incomeProposal?: ProposedIncome;
       text?: string;
       error?: string;
     },
@@ -372,18 +384,24 @@ export function AiQuickBar({
         enqueueProposals(localResult.proposals);
       } else {
         clearQueue();
+        setIncomeProposal(null);
         setAnswer(localResult.text);
       }
       return;
     }
 
     setProvider("gemini");
-    if (data.type === "proposals" && data.proposals && data.proposals.length > 0) {
+    if (data.type === "income_proposal" && data.incomeProposal) {
+      clearQueue();
+      setAnswer(null);
+      setIncomeProposal(data.incomeProposal);
+    } else if (data.type === "proposals" && data.proposals && data.proposals.length > 0) {
       enqueueProposals(data.proposals);
     } else if (data.type === "proposal" && data.proposal) {
       enqueueProposals([data.proposal]);
     } else if (data.type === "answer" && data.text) {
       clearQueue();
+      setIncomeProposal(null);
       setAnswer(data.text);
     }
   };
@@ -648,6 +666,19 @@ export function AiQuickBar({
     }
   };
 
+  const handleConfirmIncomeProposal = async () => {
+    if (!incomeProposal || !onConfirmIncome) return;
+    setSaving(true);
+    try {
+      await onConfirmIncome(incomeProposal);
+      setIncomeProposal(null);
+      setToast(locale === "zh-TW" ? "已儲存收入紀錄" : "Income saved");
+      window.setTimeout(() => setToast(null), 2400);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-2.5">
       {/* Error Card */}
@@ -661,6 +692,290 @@ export function AiQuickBar({
           </div>
         </Card>
       )}
+
+      {/* Income Confirmation Card (AI Voice/Text Payslip Proposal) */}
+      {incomeProposal && onConfirmIncome && (() => {
+        const incTotals = computeIncomeTotals(
+          incomeProposal.baseAmountRaw,
+          incomeProposal.earnings,
+          incomeProposal.deductions,
+          incomeProposal.exchangeRate
+        );
+        return (
+          <Card
+            onTouchMove={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            className="fl-pop-card flex max-h-[68dvh] flex-col overflow-hidden overscroll-contain border-[var(--fl-success)]/45 shadow-[var(--fl-shadow-float)]"
+          >
+            <div className="flex shrink-0 touch-none items-center justify-between gap-2 px-4 pt-4 pb-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fl-success)]">
+                <Sparkles className="h-4 w-4 shrink-0" />
+                <span>{t.income.confirmIncomeTitle}</span>
+                {provider === "gemini" && (
+                  <span className="rounded-full bg-[var(--fl-success-soft)] px-2 py-0.5 text-[10px] font-semibold">
+                    Gemini
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setIncomeProposal(null)}
+                className="rounded-full p-1 text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+                aria-label={t.ai.cancel}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-4 pb-2 text-sm">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="col-span-2 flex flex-col gap-1">
+                  <span className="text-xs text-[var(--fl-text-muted)]">
+                    {t.income.titleLabel}
+                  </span>
+                  <input
+                    type="text"
+                    value={incomeProposal.title}
+                    onChange={(e) =>
+                      setIncomeProposal({ ...incomeProposal, title: e.target.value })
+                    }
+                    className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-1.5 text-sm outline-none focus:border-[var(--fl-success)]"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-[var(--fl-text-muted)]">
+                    {t.income.baseNominal} ({incomeProposal.currency})
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    value={incomeProposal.baseAmountRaw}
+                    onChange={(e) =>
+                      setIncomeProposal({
+                        ...incomeProposal,
+                        baseAmountRaw: Number(e.target.value) || 0,
+                      })
+                    }
+                    className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-1.5 text-sm font-semibold outline-none focus:border-[var(--fl-success)]"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-[var(--fl-text-muted)]">
+                    {t.income.typeLabel}
+                  </span>
+                  <select
+                    value={incomeProposal.incomeType}
+                    onChange={(e) =>
+                      setIncomeProposal({
+                        ...incomeProposal,
+                        incomeType: e.target.value as IncomeType,
+                      })
+                    }
+                    className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs outline-none focus:border-[var(--fl-success)]"
+                  >
+                    {INCOME_TYPES.map((it) => (
+                      <option key={it.id} value={it.id}>
+                        {it.emoji} {locale === "zh-TW" ? it.labelZh : it.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-[var(--fl-text-muted)]">{t.expense.date}</span>
+                  <input
+                    type="date"
+                    value={incomeProposal.incomeDate}
+                    onChange={(e) =>
+                      setIncomeProposal({ ...incomeProposal, incomeDate: e.target.value })
+                    }
+                    className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs outline-none"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-[var(--fl-text-muted)]">
+                    {t.income.depositAccount}
+                  </span>
+                  <input
+                    type="text"
+                    value={incomeProposal.depositAccount}
+                    onChange={(e) =>
+                      setIncomeProposal({ ...incomeProposal, depositAccount: e.target.value })
+                    }
+                    placeholder={t.income.depositAccountPlaceholder}
+                    className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs outline-none"
+                  />
+                </label>
+              </div>
+
+              {/* Earnings lines */}
+              <div className="space-y-1.5 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] p-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[var(--fl-success)]">
+                    + {t.income.earningsSection}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setIncomeProposal({
+                        ...incomeProposal,
+                        earnings: [
+                          ...incomeProposal.earnings,
+                          { id: makeLineItemId(), label: "", amount: 0 },
+                        ],
+                      })
+                    }
+                    className="text-[11px] font-semibold text-[var(--fl-success)]"
+                  >
+                    + {t.income.addItem}
+                  </button>
+                </div>
+                {incomeProposal.earnings.map((row, idx) => (
+                  <div key={row.id} className="grid grid-cols-[1fr_80px_22px] items-center gap-1">
+                    <input
+                      type="text"
+                      value={row.label}
+                      onChange={(e) =>
+                        setIncomeProposal({
+                          ...incomeProposal,
+                          earnings: incomeProposal.earnings.map((it, i) =>
+                            i === idx ? { ...it, label: e.target.value } : it
+                          ),
+                        })
+                      }
+                      placeholder={t.income.itemLabelPlaceholder}
+                      className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1 text-xs outline-none"
+                    />
+                    <input
+                      type="number"
+                      value={row.amount || ""}
+                      onChange={(e) =>
+                        setIncomeProposal({
+                          ...incomeProposal,
+                          earnings: incomeProposal.earnings.map((it, i) =>
+                            i === idx ? { ...it, amount: Number(e.target.value) || 0 } : it
+                          ),
+                        })
+                      }
+                      className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-right text-xs font-semibold outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setIncomeProposal({
+                          ...incomeProposal,
+                          earnings: incomeProposal.earnings.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="text-center font-bold text-[var(--fl-danger)]"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Deductions lines */}
+              <div className="space-y-1.5 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] p-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[var(--fl-danger)]">
+                    - {t.income.deductionsSection}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setIncomeProposal({
+                        ...incomeProposal,
+                        deductions: [
+                          ...incomeProposal.deductions,
+                          { id: makeLineItemId(), label: "", amount: 0 },
+                        ],
+                      })
+                    }
+                    className="text-[11px] font-semibold text-[var(--fl-danger)]"
+                  >
+                    + {t.income.addItem}
+                  </button>
+                </div>
+                {incomeProposal.deductions.map((row, idx) => (
+                  <div key={row.id} className="grid grid-cols-[1fr_80px_22px] items-center gap-1">
+                    <input
+                      type="text"
+                      value={row.label}
+                      onChange={(e) =>
+                        setIncomeProposal({
+                          ...incomeProposal,
+                          deductions: incomeProposal.deductions.map((it, i) =>
+                            i === idx ? { ...it, label: e.target.value } : it
+                          ),
+                        })
+                      }
+                      placeholder={t.income.itemLabelPlaceholder}
+                      className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1 text-xs outline-none"
+                    />
+                    <input
+                      type="number"
+                      value={row.amount || ""}
+                      onChange={(e) =>
+                        setIncomeProposal({
+                          ...incomeProposal,
+                          deductions: incomeProposal.deductions.map((it, i) =>
+                            i === idx ? { ...it, amount: Number(e.target.value) || 0 } : it
+                          ),
+                        })
+                      }
+                      className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-right text-xs font-semibold outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setIncomeProposal({
+                          ...incomeProposal,
+                          deductions: incomeProposal.deductions.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="text-center font-bold text-[var(--fl-danger)]"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Net Summary */}
+              <div className="flex items-center justify-between rounded-[var(--fl-radius-sm)] border border-[var(--fl-success)]/35 bg-[var(--fl-success-soft)] px-3 py-2 text-xs font-bold text-[var(--fl-success)] tabular-nums">
+                <span>
+                  {t.income.netPay} ({t.income.grossPay}{" "}
+                  {formatMoney(incTotals.grossAmount, incomeProposal.currency, locale)})
+                </span>
+                <span>+{formatMoney(incTotals.netAmount, incomeProposal.currency, locale)}</span>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 touch-none items-center justify-end gap-2 border-t border-[var(--fl-border)]/70 px-4 pt-3 pb-4">
+              <button
+                type="button"
+                onClick={() => setIncomeProposal(null)}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-3.5 py-2 text-xs font-medium text-[var(--fl-text-muted)]"
+              >
+                {t.ai.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleConfirmIncomeProposal}
+                className="inline-flex items-center gap-1.5 rounded-[var(--fl-radius-sm)] bg-[var(--fl-success)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98] disabled:opacity-50"
+              >
+                <Check className="h-3.5 w-3.5" />
+                {saving ? "..." : t.ai.confirmSave}
+              </button>
+            </div>
+          </Card>
+        );
+      })()}
 
       {/* Confirmation Card (One-by-One Queue for Single or Multiple Items) */}
       {currentProposal && (

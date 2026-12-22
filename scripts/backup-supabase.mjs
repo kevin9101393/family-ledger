@@ -32,6 +32,8 @@ const TABLES = [
   "categories",
   "expenses",
   "loans",
+  "incomes",
+  "income_templates",
   "push_subscriptions",
 ];
 
@@ -188,6 +190,28 @@ async function main() {
     deleted_at: l.deleted_at || "",
   }));
 
+  const incomesCsvRows = (tablesData.incomes ?? []).map((inc) => ({
+    id: inc.id,
+    date: inc.income_date,
+    income_type: inc.income_type,
+    title: inc.title || "",
+    payer: inc.payer || "",
+    deposit_account: inc.deposit_account || "",
+    received_by: profileMap.get(inc.received_by) ?? inc.received_by,
+    currency: inc.currency,
+    exchange_rate: inc.exchange_rate,
+    base_amount_raw: inc.base_amount_raw,
+    gross_amount: inc.gross_amount,
+    net_amount: inc.net_amount,
+    base_net_amount: inc.base_net_amount,
+    earnings: inc.earnings ? JSON.stringify(inc.earnings) : "",
+    deductions: inc.deductions ? JSON.stringify(inc.deductions) : "",
+    recurring: inc.recurring ? JSON.stringify(inc.recurring) : "",
+    is_shared: inc.is_shared,
+    note: inc.note || "",
+    deleted_at: inc.deleted_at || "",
+  }));
+
   const snapshotObj = {
     version: 1,
     backedUpAt: startedAt,
@@ -260,6 +284,34 @@ async function main() {
         "deleted_at",
       ],
       loansCsvRows
+    ),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(tmpDir, "incomes.csv"),
+    toCsv(
+      [
+        "id",
+        "date",
+        "income_type",
+        "title",
+        "payer",
+        "deposit_account",
+        "received_by",
+        "currency",
+        "exchange_rate",
+        "base_amount_raw",
+        "gross_amount",
+        "net_amount",
+        "base_net_amount",
+        "earnings",
+        "deductions",
+        "recurring",
+        "is_shared",
+        "note",
+        "deleted_at",
+      ],
+      incomesCsvRows
     ),
     "utf8"
   );

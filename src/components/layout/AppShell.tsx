@@ -55,6 +55,14 @@ import {
   type LoanScheduleEntry,
   type LoanSummary,
 } from "@/lib/loans";
+import {
+  computeIncomeTotals,
+  getIncomeOccurrenceForMonth,
+  getIncomeSummaryToDate,
+  getIncomeTypeMeta,
+  type IncomeOccurrence,
+  type IncomeRecurringSummary,
+} from "@/lib/incomes";
 import { compressAvatarFile } from "@/lib/avatar";
 import {
   AUTO_LOCK_CHANGED_EVENT,
@@ -76,11 +84,15 @@ import {
   createCategoryRecord,
   createExpenseRecord,
   createFamilyGroup,
+  createIncomeRecord,
+  createIncomeTemplateRecord,
   createLedgerRecord,
   createLoanRecord,
   deleteCategoryRecord,
   deleteExpenseRecord,
   deleteFamilyGroup,
+  deleteIncomeRecord,
+  deleteIncomeTemplateRecord,
   deleteLedgerRecord,
   deleteLoanRecord,
   fetchProfileActiveSession,
@@ -91,14 +103,17 @@ import {
   removeFamilyMember,
   renameFamilyGroup,
   restoreExpenseRecord,
+  restoreIncomeRecord,
   restoreLedgerRecord,
   restoreLoanRecord,
   softDeleteExpenseRecord,
+  softDeleteIncomeRecord,
   softDeleteLedgerRecord,
   softDeleteLoanRecord,
   updateCategoryRecord,
   updateExpenseRecord,
   updateExpenseRecurring,
+  updateIncomeRecord,
   updateLedgerRecord,
   updateLedgerSharing,
   updateLoanRecord,
@@ -126,6 +141,11 @@ import type {
   CategoryFormInput,
   Expense,
   FamilyInfo,
+  Income,
+  IncomeFormInput,
+  IncomeTemplate,
+  IncomeTemplateInput,
+  IncomeType,
   Ledger,
   Loan,
   LoanFormInput,
@@ -133,6 +153,7 @@ import type {
   MemberProfile,
   PaymentMethodItem,
   ProposedExpense,
+  ProposedIncome,
 } from "@/types/ledger";
 import { Card } from "@/components/ui/card";
 import { AnimatedBar } from "@/components/ui/animated-bar";
@@ -148,6 +169,7 @@ import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewL
 import { SwipeableLedgerCard } from "@/components/ledgers/SwipeableLedgerCard";
 import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
 import { SwipeableExpenseRow } from "@/components/expenses/SwipeableExpenseRow";
+import { SwipeableIncomeRow } from "@/components/incomes/SwipeableIncomeRow";
 import {
   NotificationCenterModal,
   type ActiveAlertItem,
@@ -189,9 +211,25 @@ interface DisplayExpenseRow {
   loanSummary?: LoanSummary;
 }
 
+interface DisplayIncomeRow {
+  key: string;
+  income: Income;
+  displayDate: string;
+  occurrence?: IncomeOccurrence;
+  recurringSummary?: IncomeRecurringSummary;
+  effectiveBaseNet: number;
+  effectiveBaseGross: number;
+  effectiveBaseDeductions: number;
+}
+
+type UnifiedFeedEntry =
+  | { kind: "expense"; key: string; displayDate: string; row: DisplayExpenseRow }
+  | { kind: "income"; key: string; displayDate: string; row: DisplayIncomeRow };
+
 const CENTRAL_LEDGER_ID = "__all__";
 const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
 const INCLUDE_LOANS_STORAGE_KEY = "fl-include-loans-central";
+const INCLUDE_INCOME_STORAGE_KEY = "fl-include-income-central";
 const PAYMENT_METHODS_STORAGE_KEY = "fl-payment-methods";
 const CUSTOM_CATEGORIES_STORAGE_KEY = "fl-custom-categories";
 const STATS_EXCLUDED_LEDGERS_STORAGE_KEY = "fl-stats-excluded-ledgers";
@@ -372,14 +410,20 @@ export function AppShell() {
   const [activeLedgerId, setActiveLedgerId] = useState<string>(CENTRAL_LEDGER_ID);
   const [excludedLedgerIds, setExcludedLedgerIds] = useState<string[]>([]);
   const [includeLoansInCentral, setIncludeLoansInCentral] = useState<boolean>(true);
+  const [includeIncomeInCentral, setIncludeIncomeInCentral] = useState<boolean>(true);
+  const [feedFilter, setFeedFilter] = useState<"all" | "expense" | "income">("all");
+  const [statsViewMode, setStatsViewMode] = useState<"spending" | "income" | "cashflow">("spending");
   const [statsExcludedLedgerIds, setStatsExcludedLedgerIds] = useState<string[]>([]);
   const [statsExcludedLoanIds, setStatsExcludedLoanIds] = useState<string[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>(liveMode ? [] : INITIAL_EXPENSES);
   const [loans, setLoans] = useState<Loan[]>([]);
+  const [incomes, setIncomes] = useState<Income[]>([]);
+  const [incomeTemplates, setIncomeTemplates] = useState<IncomeTemplate[]>([]);
   const [trashedLedgers, setTrashedLedgers] = useState<Ledger[]>([]);
   const [trashedExpenses, setTrashedExpenses] = useState<Expense[]>([]);
   const [trashedLoans, setTrashedLoans] = useState<Loan[]>([]);
+  const [trashedIncomes, setTrashedIncomes] = useState<Income[]>([]);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [statsSwitcherOpen, setStatsSwitcherOpen] = useState(false);
@@ -393,7 +437,10 @@ export function AppShell() {
   const [openLoanSwipeId, setOpenLoanSwipeId] = useState<string | null>(null);
   const [pendingDeleteLoan, setPendingDeleteLoan] = useState<Loan | null>(null);
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
+  const [addModalInitialMode, setAddModalInitialMode] = useState<"expense" | "income">("expense");
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [editingIncome, setEditingIncome] = useState<Income | null>(null);
+  const [pendingDeleteIncome, setPendingDeleteIncome] = useState<Income | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [bellAnimKey, setBellAnimKey] = useState(0);
   const [readReminderKeys, setReadReminderKeys] = useState<string[]>([]);
@@ -448,6 +495,10 @@ export function AppShell() {
       const savedIncLoans = window.localStorage.getItem(INCLUDE_LOANS_STORAGE_KEY);
       if (savedIncLoans === "false") {
         setIncludeLoansInCentral(false);
+      }
+      const savedIncIncome = window.localStorage.getItem(INCLUDE_INCOME_STORAGE_KEY);
+      if (savedIncIncome === "false") {
+        setIncludeIncomeInCentral(false);
       }
       const savedStatsExLedgers = window.localStorage.getItem(
         STATS_EXCLUDED_LEDGERS_STORAGE_KEY
@@ -526,9 +577,12 @@ export function AppShell() {
     setLedgers(snapshot.ledgers);
     setExpenses(snapshot.expenses);
     setLoans(snapshot.loans);
+    setIncomes(snapshot.incomes ?? []);
+    setIncomeTemplates(snapshot.incomeTemplates ?? []);
     setTrashedLedgers(snapshot.trashedLedgers);
     setTrashedExpenses(snapshot.trashedExpenses);
     setTrashedLoans(snapshot.trashedLoans);
+    setTrashedIncomes(snapshot.trashedIncomes ?? []);
     setExcludedLedgerIds(snapshot.profile.excludedLedgerIds);
     setPaymentMethods(snapshot.profile.paymentMethods);
     try {
@@ -828,9 +882,12 @@ export function AppShell() {
         categories,
         expenses,
         loans,
+        incomes,
+        incomeTemplates,
         trashedLedgers,
         trashedExpenses,
         trashedLoans,
+        trashedIncomes,
       });
     }, 150);
     return () => window.clearTimeout(timer);
@@ -849,9 +906,12 @@ export function AppShell() {
     categories,
     expenses,
     loans,
+    incomes,
+    incomeTemplates,
     trashedLedgers,
     trashedExpenses,
     trashedLoans,
+    trashedIncomes,
   ]);
 
   useEffect(() => {
@@ -898,6 +958,16 @@ export function AppShell() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "categories" },
+        scheduleRealtimeRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "incomes" },
+        scheduleRealtimeRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "income_templates" },
         scheduleRealtimeRefresh
       )
       .subscribe();
@@ -1116,6 +1186,19 @@ export function AppShell() {
     }
   };
 
+  const handleToggleIncomeInCentral = () => {
+    const next = !includeIncomeInCentral;
+    setIncludeIncomeInCentral(next);
+    if (!next && feedFilter === "income") {
+      setFeedFilter("all");
+    }
+    try {
+      window.localStorage.setItem(INCLUDE_INCOME_STORAGE_KEY, String(next));
+    } catch {
+      // ignore
+    }
+  };
+
   const earliestExpenseYear = useMemo(() => {
     let minY = new Date().getFullYear() - 5;
     for (const e of expenses) {
@@ -1130,8 +1213,14 @@ export function AppShell() {
         minY = y;
       }
     }
+    for (const inc of incomes) {
+      const y = Number(inc.incomeDate.slice(0, 4));
+      if (Number.isFinite(y) && y > 1990 && y < minY) {
+        minY = y;
+      }
+    }
     return minY;
-  }, [expenses, loans]);
+  }, [expenses, loans, incomes]);
 
   const activeDisplayRows: DisplayExpenseRow[] = useMemo(() => {
     if (!activeLedger) return [];
@@ -1148,15 +1237,150 @@ export function AppShell() {
     [activeDisplayRows]
   );
 
-  const groupedByDate = useMemo(() => {
-    const map = new Map<string, DisplayExpenseRow[]>();
-    for (const row of activeDisplayRows) {
-      const list = map.get(row.displayDate) ?? [];
-      list.push(row);
-      map.set(row.displayDate, list);
+  const buildIncomeDisplayRows = useCallback(
+    (sourceIncomes: Income[], month: string): DisplayIncomeRow[] => {
+      const todayYmd = getTodayLocalYmd();
+      const rows: DisplayIncomeRow[] = [];
+      for (const inc of sourceIncomes) {
+        if (month === "all") {
+          const sum = getIncomeSummaryToDate(inc, todayYmd);
+          if (inc.recurring && sum.billedCount === 0) continue;
+          rows.push({
+            key: `inc-all-${inc.id}`,
+            income: inc,
+            displayDate: sum.latestDate,
+            recurringSummary: inc.recurring ? sum : undefined,
+            effectiveBaseNet: sum.totalBaseNetAmount,
+            effectiveBaseGross: sum.totalBaseGrossAmount,
+            effectiveBaseDeductions: sum.totalBaseDeductions,
+          });
+        } else {
+          const occ = getIncomeOccurrenceForMonth(inc, month);
+          if (occ) {
+            rows.push({
+              key: `inc-${inc.id}#${occ.date}`,
+              income: inc,
+              displayDate: occ.date,
+              occurrence: occ,
+              effectiveBaseNet: occ.baseNetAmount,
+              effectiveBaseGross: occ.baseGrossAmount,
+              effectiveBaseDeductions: occ.baseDeductionsTotal,
+            });
+          }
+        }
+      }
+      return rows.sort((a, b) => b.displayDate.localeCompare(a.displayDate));
+    },
+    []
+  );
+
+  const activeIncomeRows: DisplayIncomeRow[] = useMemo(() => {
+    if (!isCentral || !includeIncomeInCentral) return [];
+    return buildIncomeDisplayRows(incomes, selectedMonth);
+  }, [isCentral, includeIncomeInCentral, incomes, selectedMonth, buildIncomeDisplayRows]);
+
+  const totalIncomeBaseNet = useMemo(
+    () => activeIncomeRows.reduce((sum, r) => sum + r.effectiveBaseNet, 0),
+    [activeIncomeRows]
+  );
+
+  const netCashflowBase = totalIncomeBaseNet - totalBaseAmount;
+
+  const groupedFeedByDate = useMemo(() => {
+    const entries: UnifiedFeedEntry[] = [];
+    if (!isCentral || feedFilter !== "income") {
+      for (const row of activeDisplayRows) {
+        entries.push({ kind: "expense", key: row.key, displayDate: row.displayDate, row });
+      }
+    }
+    if (isCentral && includeIncomeInCentral && feedFilter !== "expense") {
+      for (const row of activeIncomeRows) {
+        entries.push({ kind: "income", key: row.key, displayDate: row.displayDate, row });
+      }
+    }
+    entries.sort((a, b) => b.displayDate.localeCompare(a.displayDate));
+
+    const map = new Map<string, UnifiedFeedEntry[]>();
+    for (const entry of entries) {
+      const list = map.get(entry.displayDate) ?? [];
+      list.push(entry);
+      map.set(entry.displayDate, list);
     }
     return Array.from(map.entries());
-  }, [activeDisplayRows]);
+  }, [activeDisplayRows, activeIncomeRows, isCentral, includeIncomeInCentral, feedFilter]);
+
+  // Stats Income & Cashflow metrics (independent of Feed's All-Ledgers filter)
+  const statsIncomeRows: DisplayIncomeRow[] = useMemo(
+    () => buildIncomeDisplayRows(incomes, selectedMonth),
+    [incomes, selectedMonth, buildIncomeDisplayRows]
+  );
+
+  const statsIncomeTotals = useMemo(() => {
+    let gross = 0;
+    let deductions = 0;
+    let net = 0;
+    const byTypeMap = new Map<IncomeType, number>();
+    const dedMap = new Map<string, number>();
+    const recipientMap = new Map<string, { amount: number; receivedById?: string }>();
+
+    for (const r of statsIncomeRows) {
+      gross += r.effectiveBaseGross;
+      deductions += r.effectiveBaseDeductions;
+      net += r.effectiveBaseNet;
+      byTypeMap.set(
+        r.income.incomeType,
+        (byTypeMap.get(r.income.incomeType) ?? 0) + r.effectiveBaseNet
+      );
+      const countMult = r.recurringSummary ? r.recurringSummary.billedCount : 1;
+      for (const d of r.income.deductions) {
+        const baseAmt = convertToBase(d.amount, r.income.exchangeRate) * countMult;
+        if (baseAmt > 0) {
+          dedMap.set(d.label, (dedMap.get(d.label) ?? 0) + baseAmt);
+        }
+      }
+      const existingRec = recipientMap.get(r.income.receivedBy);
+      recipientMap.set(r.income.receivedBy, {
+        amount: (existingRec?.amount ?? 0) + r.effectiveBaseNet,
+        receivedById: existingRec?.receivedById ?? r.income.receivedById,
+      });
+    }
+
+    const byType = Array.from(byTypeMap.entries())
+      .map(([type, amount]) => ({
+        meta: getIncomeTypeMeta(type),
+        amount,
+        pct: net > 0 ? Math.round((amount / net) * 100) : 0,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+
+    const deductionsBreakdown = Array.from(dedMap.entries())
+      .map(([label, amount]) => ({
+        label,
+        amount,
+        pct: deductions > 0 ? Math.round((amount / deductions) * 100) : 0,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+
+    const byRecipient = Array.from(recipientMap.entries())
+      .map(([recipient, info]) => ({
+        recipient,
+        receivedById: info.receivedById,
+        amount: info.amount,
+        pct: net > 0 ? Math.round((info.amount / net) * 100) : 0,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+
+    const takeHomePct = gross > 0 ? Math.round((net / gross) * 100) : 100;
+    return {
+      gross,
+      deductions,
+      net,
+      takeHomePct: Math.min(100, Math.max(0, takeHomePct)),
+      byType,
+      deductionsBreakdown,
+      byRecipient,
+    };
+  }, [statsIncomeRows]);
 
   // Independent multi-select filter state & computed stats for the Stats tab
   const persistStatsFilters = useCallback(
@@ -2267,6 +2491,300 @@ export function AppShell() {
     }
   };
 
+  const handleSaveIncome = (
+    input: IncomeFormInput | ProposedIncome,
+    source: "manual" | "ai",
+    editingId?: string
+  ) => {
+    const totals = computeIncomeTotals(
+      input.baseAmountRaw,
+      input.earnings,
+      input.deductions,
+      input.exchangeRate
+    );
+
+    if (editingId) {
+      const previous = incomes.find((item) => item.id === editingId);
+      setIncomes((prev) =>
+        prev.map((item) =>
+          item.id === editingId
+            ? {
+                ...item,
+                ...input,
+                familyId: input.isShared ? (family?.id ?? null) : null,
+                baseAmountRaw: totals.baseAmountRaw,
+                grossAmount: totals.grossAmount,
+                netAmount: totals.netAmount,
+                baseNetAmount: totals.baseNetAmount,
+              }
+            : item
+        )
+      );
+
+      if (liveMode && userId) {
+        if (isBrowserOffline() || editingId.startsWith("temp-")) {
+          queueOfflineChange({
+            type: "income:update",
+            incomeId: editingId,
+            payload: input,
+          });
+          return;
+        }
+        const supabase = createClient();
+        if (supabase) {
+          inFlightWritesRef.current += 1;
+          suppressRealtimeUntilRef.current = Date.now() + 2000;
+          updateIncomeRecord(supabase, editingId, {
+            ...input,
+            familyId: family?.id ?? null,
+            fallbackReceivedBy: userId,
+          })
+            .catch((err) => {
+              if (isLikelyNetworkError(err)) {
+                setIsOnline(false);
+                queueOfflineChange({
+                  type: "income:update",
+                  incomeId: editingId,
+                  payload: input,
+                });
+                return;
+              }
+              if (previous) {
+                setIncomes((prev) =>
+                  prev.map((item) => (item.id === editingId ? previous : item))
+                );
+              }
+              showSyncError("更新收入失敗，已還原。", "Failed to update income.");
+            })
+            .finally(() => {
+              inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+            });
+        }
+      }
+      return;
+    }
+
+    const tempId = `temp-inc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const optimisticIncome: Income = {
+      id: tempId,
+      ownerId: userId,
+      familyId: input.isShared ? (family?.id ?? null) : null,
+      isShared: input.isShared,
+      incomeType: input.incomeType,
+      title: input.title,
+      payer: input.payer,
+      depositAccount: input.depositAccount,
+      receivedBy: input.receivedBy,
+      receivedById: input.receivedById,
+      incomeDate: input.incomeDate,
+      currency: input.currency,
+      exchangeRate: input.exchangeRate,
+      baseAmountRaw: totals.baseAmountRaw,
+      earnings: input.earnings,
+      deductions: input.deductions,
+      grossAmount: totals.grossAmount,
+      netAmount: totals.netAmount,
+      baseNetAmount: totals.baseNetAmount,
+      recurring: input.recurring ?? null,
+      note: input.note,
+      source,
+    };
+
+    setIncomes((prev) => [optimisticIncome, ...prev]);
+
+    const offlineNow = isBrowserOffline();
+    if (source === "manual") {
+      setSaveToast(
+        liveMode && offlineNow
+          ? t.offline.savedOfflineToast
+          : locale === "zh-TW"
+            ? `已儲存收入「${input.title}」`
+            : `Saved income "${input.title}"`
+      );
+      window.setTimeout(() => setSaveToast(null), 2400);
+    }
+
+    if (liveMode && userId) {
+      if (offlineNow) {
+        queueOfflineChange(
+          { type: "income:create", tempId, payload: { ...input, source } },
+          source !== "manual"
+        );
+        return;
+      }
+      const supabase = createClient();
+      if (supabase) {
+        inFlightWritesRef.current += 1;
+        suppressRealtimeUntilRef.current = Date.now() + 2500;
+        createIncomeRecord(supabase, {
+          ...input,
+          ownerId: userId,
+          familyId: family?.id ?? null,
+          source,
+        })
+          .then((created) => {
+            setIncomes((prev) =>
+              prev.map((item) => (item.id === tempId ? { ...item, id: String(created.id) } : item))
+            );
+          })
+          .catch((err) => {
+            if (isLikelyNetworkError(err)) {
+              setIsOnline(false);
+              queueOfflineChange({
+                type: "income:create",
+                tempId,
+                payload: { ...input, source },
+              });
+              return;
+            }
+            setIncomes((prev) => prev.filter((item) => item.id !== tempId));
+            showSyncError(
+              "儲存收入失敗，請確認已執行 0017_incomes.sql 並重試。",
+              "Failed to save income. Make sure 0017_incomes.sql has been run."
+            );
+          })
+          .finally(() => {
+            inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          });
+      }
+    }
+  };
+
+  const handleConfirmDeleteIncome = () => {
+    if (!pendingDeleteIncome) return;
+    const removed = pendingDeleteIncome;
+    const deletedAt = new Date().toISOString();
+    const trashedItem: Income = { ...removed, deletedAt };
+
+    setPendingDeleteIncome(null);
+    setIncomes((prev) => prev.filter((inc) => inc.id !== removed.id));
+    setTrashedIncomes((prev) => [trashedItem, ...prev.filter((inc) => inc.id !== removed.id)]);
+    setSaveToast(
+      locale === "zh-TW" ? "已移至垃圾桶（保留 30 天）" : "Moved to Trash (kept for 30 days)"
+    );
+    window.setTimeout(() => setSaveToast(null), 2400);
+
+    if (liveMode) {
+      if (isBrowserOffline() || removed.id.startsWith("temp-")) {
+        queueOfflineChange(
+          { type: "income:delete", incomeId: removed.id },
+          !removed.id.startsWith("temp-")
+        );
+        return;
+      }
+      const supabase = createClient();
+      if (supabase) {
+        inFlightWritesRef.current += 1;
+        suppressRealtimeUntilRef.current = Date.now() + 2000;
+        softDeleteIncomeRecord(supabase, removed.id)
+          .catch((err) => {
+            if (isLikelyNetworkError(err)) {
+              setIsOnline(false);
+              queueOfflineChange({ type: "income:delete", incomeId: removed.id });
+              return;
+            }
+            setIncomes((prev) => [removed, ...prev]);
+            setTrashedIncomes((prev) => prev.filter((inc) => inc.id !== removed.id));
+            showSyncError("刪除收入失敗，已還原。", "Failed to delete income. Restored.");
+          })
+          .finally(() => {
+            inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          });
+      }
+    }
+  };
+
+  const handleSaveIncomeTemplate = (input: IncomeTemplateInput) => {
+    const tempId = `temp-inctpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const optimistic: IncomeTemplate = {
+      id: tempId,
+      ownerId: userId,
+      ...input,
+    };
+    setIncomeTemplates((prev) => [...prev, optimistic]);
+
+    if (liveMode && userId) {
+      if (isBrowserOffline()) {
+        queueOfflineChange({ type: "income_template:create", tempId, payload: input }, false);
+        return;
+      }
+      const supabase = createClient();
+      if (supabase) {
+        createIncomeTemplateRecord(supabase, userId, input)
+          .then((created) => {
+            setIncomeTemplates((prev) =>
+              prev.map((tpl) => (tpl.id === tempId ? created : tpl))
+            );
+          })
+          .catch((err) => {
+            if (isLikelyNetworkError(err)) {
+              setIsOnline(false);
+              queueOfflineChange({ type: "income_template:create", tempId, payload: input }, false);
+            }
+          });
+      }
+    }
+  };
+
+  const handleDeleteIncomeTemplate = (templateId: string) => {
+    setIncomeTemplates((prev) => prev.filter((tpl) => tpl.id !== templateId));
+    if (liveMode) {
+      if (isBrowserOffline() || templateId.startsWith("temp-")) {
+        queueOfflineChange({ type: "income_template:delete", templateId }, false);
+        return;
+      }
+      const supabase = createClient();
+      if (supabase) {
+        deleteIncomeTemplateRecord(supabase, templateId).catch((err) => {
+          if (isLikelyNetworkError(err)) {
+            setIsOnline(false);
+            queueOfflineChange({ type: "income_template:delete", templateId }, false);
+          }
+        });
+      }
+    }
+  };
+
+  const handleRestoreIncome = async (income: Income) => {
+    const restored: Income = { ...income, deletedAt: null };
+    setTrashedIncomes((prev) => prev.filter((inc) => inc.id !== income.id));
+    setIncomes((prev) => [restored, ...prev.filter((inc) => inc.id !== income.id)]);
+    setSaveToast(locale === "zh-TW" ? "已還原收入紀錄" : "Income restored");
+    window.setTimeout(() => setSaveToast(null), 2200);
+
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await restoreIncomeRecord(supabase, income.id);
+      } catch {
+        await loadLiveWorkspace();
+        showSyncError("還原失敗，請重試。", "Failed to restore income.");
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    }
+  };
+
+  const handlePermanentDeleteIncome = async (incomeId: string) => {
+    setTrashedIncomes((prev) => prev.filter((inc) => inc.id !== incomeId));
+    if (liveMode) {
+      const supabase = createClient();
+      if (!supabase) return;
+      inFlightWritesRef.current += 1;
+      suppressRealtimeUntilRef.current = Date.now() + 2500;
+      try {
+        await deleteIncomeRecord(supabase, incomeId);
+      } catch {
+        await loadLiveWorkspace();
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    }
+  };
+
   const handleRestoreExpense = async (expense: Expense) => {
     const restored: Expense = { ...expense, deletedAt: null };
     setTrashedExpenses((prev) => prev.filter((e) => e.id !== expense.id));
@@ -2392,9 +2910,11 @@ export function AppShell() {
     const expIds = trashedExpenses.map((e) => e.id);
     const ledgerIds = trashedLedgers.map((l) => l.id);
     const loanIds = trashedLoans.map((l) => l.id);
+    const incIds = trashedIncomes.map((inc) => inc.id);
     setTrashedExpenses([]);
     setTrashedLedgers([]);
     setTrashedLoans([]);
+    setTrashedIncomes([]);
 
     if (liveMode) {
       const supabase = createClient();
@@ -2406,6 +2926,7 @@ export function AppShell() {
           ...expIds.map((id) => deleteExpenseRecord(supabase, id)),
           ...loanIds.map((id) => deleteLoanRecord(supabase, id)),
           ...ledgerIds.map((id) => deleteLedgerRecord(supabase, id)),
+          ...incIds.map((id) => deleteIncomeRecord(supabase, id)),
         ]);
       } catch {
         await loadLiveWorkspace();
@@ -3002,6 +3523,7 @@ export function AppShell() {
   const displayDeleteLoan = useLastNonNull(pendingDeleteLoan);
   const displayDeleteLedger = useLastNonNull(pendingDeleteLedger);
   const displayDeleteExpense = useLastNonNull(pendingDeleteExpense);
+  const displayDeleteIncome = useLastNonNull(pendingDeleteIncome);
 
   if (loading || !activeLedger) {
     return (
@@ -3220,16 +3742,33 @@ export function AppShell() {
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-xs font-medium text-[var(--fl-text-muted)]">
-                    {selectedMonth === "all"
-                      ? t.ledger.totalSpending
-                      : `${selectedMonth} ${t.ledger.totalSpending}`}
+                    {isCentral && includeIncomeInCentral && incomes.length > 0
+                      ? selectedMonth === "all"
+                        ? t.income.netBalance
+                        : `${selectedMonth} ${t.income.netBalance}`
+                      : selectedMonth === "all"
+                        ? t.ledger.totalSpending
+                        : `${selectedMonth} ${t.ledger.totalSpending}`}
                   </p>
-                  <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums">
-                    {formatMoney(
-                      totalBaseAmount > 0 ? -totalBaseAmount : 0,
-                      activeLedger.baseCurrency,
-                      locale
+                  <p
+                    className={cn(
+                      "mt-1 text-3xl font-bold tracking-tight tabular-nums",
+                      isCentral && includeIncomeInCentral && netCashflowBase > 0
+                        ? "text-[var(--fl-success)]"
+                        : ""
                     )}
+                  >
+                    {isCentral && includeIncomeInCentral && incomes.length > 0
+                      ? `${netCashflowBase > 0 ? "+" : ""}${formatMoney(
+                          netCashflowBase,
+                          activeLedger.baseCurrency,
+                          locale
+                        )}`
+                      : formatMoney(
+                          totalBaseAmount > 0 ? -totalBaseAmount : 0,
+                          activeLedger.baseCurrency,
+                          locale
+                        )}
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1.5">
@@ -3244,10 +3783,76 @@ export function AppShell() {
                 </div>
               </div>
 
-              {/* 1-Tap Ledger + Loans Include/Exclude Chips in Central Ledger */}
-              {isCentral && (ledgers.length > 0 || loans.length > 0) && (
+              {/* Income & Spending Cashflow Summary Pills (All Ledgers when Income is active) */}
+              {isCentral && includeIncomeInCentral && incomes.length > 0 && (
+                <div className="mt-3.5 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFeedFilter((prev) => (prev === "income" ? "all" : "income"))
+                    }
+                    className={cn(
+                      "rounded-[var(--fl-radius-sm)] border px-3 py-2 text-left transition active:scale-[0.98]",
+                      feedFilter === "income"
+                        ? "border-[var(--fl-success)] bg-[var(--fl-success-soft)]"
+                        : "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/70"
+                    )}
+                  >
+                    <span className="block text-[10px] font-medium text-[var(--fl-text-muted)]">
+                      {t.income.incomeNet}
+                    </span>
+                    <span className="mt-0.5 block text-sm font-bold text-[var(--fl-success)] tabular-nums">
+                      +{formatMoney(totalIncomeBaseNet, activeLedger.baseCurrency, locale)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFeedFilter((prev) => (prev === "expense" ? "all" : "expense"))
+                    }
+                    className={cn(
+                      "rounded-[var(--fl-radius-sm)] border px-3 py-2 text-left transition active:scale-[0.98]",
+                      feedFilter === "expense"
+                        ? "border-[var(--fl-accent)] bg-[var(--fl-accent-soft)]"
+                        : "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/70"
+                    )}
+                  >
+                    <span className="block text-[10px] font-medium text-[var(--fl-text-muted)]">
+                      {t.income.spendingLabel}
+                    </span>
+                    <span className="mt-0.5 block text-sm font-bold text-[var(--fl-text)] tabular-nums">
+                      {formatMoney(
+                        totalBaseAmount > 0 ? -totalBaseAmount : 0,
+                        activeLedger.baseCurrency,
+                        locale
+                      )}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {/* 1-Tap Income + Ledger + Loans Include/Exclude Chips in Central Ledger */}
+              {isCentral && (ledgers.length > 0 || loans.length > 0 || incomes.length > 0) && (
                 <div className="mt-4 border-t border-[var(--fl-border)] pt-3">
                   <div className="flex flex-wrap gap-1.5">
+                    {incomes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleToggleIncomeInCentral}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-[var(--fl-radius-full)] border px-2.5 py-1 text-xs font-medium transition active:scale-95",
+                          includeIncomeInCentral
+                            ? "border-[var(--fl-success)]/40 bg-[var(--fl-success-soft)] text-[var(--fl-text)]"
+                            : "border-transparent bg-transparent text-[var(--fl-text-subtle)] line-through opacity-55"
+                        )}
+                      >
+                        <span className="h-2 w-2 rounded-full bg-[var(--fl-success)]" />
+                        <span>💰 {t.income.chipLabel}</span>
+                        {includeIncomeInCentral && (
+                          <Check className="h-3 w-3 text-[var(--fl-success)]" />
+                        )}
+                      </button>
+                    )}
                     {ledgers.map((l) => {
                       const included = !excludedLedgerIds.includes(l.id);
                       return (
@@ -3297,24 +3902,106 @@ export function AppShell() {
               )}
             </Card>
 
-            {/* Expense Feed Grouped by Date */}
-            {groupedByDate.length === 0 ? (
+            {/* 3-Way Feed Filter (All | Expenses | Income) */}
+            {isCentral && includeIncomeInCentral && incomes.length > 0 && (
+              <div className="grid grid-cols-3 gap-1 rounded-[var(--fl-radius-md)] bg-[var(--fl-surface-subtle)] p-1 text-xs font-semibold">
+                {(
+                  [
+                    { id: "all", label: t.income.filterAll },
+                    { id: "expense", label: t.income.filterExpenses },
+                    { id: "income", label: t.income.filterIncome },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFeedFilter(tab.id)}
+                    className={cn(
+                      "rounded-[var(--fl-radius-sm)] py-1.5 transition",
+                      feedFilter === tab.id
+                        ? "bg-[var(--fl-surface)] text-[var(--fl-text)] shadow-xs"
+                        : "text-[var(--fl-text-muted)]"
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Unified Expense & Income Feed Grouped by Date */}
+            {groupedFeedByDate.length === 0 ? (
               <Card className="p-8 text-center text-sm text-[var(--fl-text-muted)]">
-                {isCentral && includedLedgerIds.length === 0
+                {isCentral && includedLedgerIds.length === 0 && !includeIncomeInCentral
                   ? t.ledger.noIncludedLedgers
                   : t.expense.empty}
               </Card>
             ) : (
-              groupedByDate.map(([date, rows]) => {
-                const dayTotal = rows.reduce((sum, r) => sum + r.effectiveBaseAmount, 0);
+              groupedFeedByDate.map(([date, entries]) => {
+                const dayNet = entries.reduce(
+                  (sum, e) =>
+                    sum +
+                    (e.kind === "income"
+                      ? e.row.effectiveBaseNet
+                      : -e.row.effectiveBaseAmount),
+                  0
+                );
+                const hasIncomeOnDay = entries.some((e) => e.kind === "income");
                 return (
                   <section key={date} className="space-y-2">
                     <div className="flex items-center justify-between px-1 text-xs font-medium text-[var(--fl-text-muted)]">
                       <span>{date}</span>
-                      <span>{formatMoney(dayTotal, activeLedger.baseCurrency, locale)}</span>
+                      <span
+                        className={cn(
+                          "tabular-nums",
+                          hasIncomeOnDay && dayNet > 0 ? "font-semibold text-[var(--fl-success)]" : ""
+                        )}
+                      >
+                        {hasIncomeOnDay
+                          ? `${dayNet > 0 ? "+" : ""}${formatMoney(dayNet, activeLedger.baseCurrency, locale)}`
+                          : formatMoney(Math.abs(dayNet), activeLedger.baseCurrency, locale)}
+                      </span>
                     </div>
                     <Card className="divide-y divide-[var(--fl-border)] overflow-hidden">
-                      {rows.map((row) => {
+                      {entries.map((entry) => {
+                        if (entry.kind === "income") {
+                          const incRow = entry.row;
+                          return (
+                            <SwipeableIncomeRow
+                              key={incRow.key}
+                              income={incRow.income}
+                              occurrence={incRow.occurrence}
+                              recurringSummary={incRow.recurringSummary}
+                              recipientAvatarUrl={getAvatarForPayer(
+                                incRow.income.receivedById,
+                                incRow.income.receivedBy
+                              )}
+                              baseCurrency={activeLedger.baseCurrency}
+                              locale={locale}
+                              editLabel={t.loan.editRateBtn}
+                              deleteLabel={t.expense.delete}
+                              isOpen={openSwipeId === incRow.key}
+                              onOpenChange={(open) =>
+                                setOpenSwipeId(
+                                  open
+                                    ? incRow.key
+                                    : openSwipeId === incRow.key
+                                      ? null
+                                      : openSwipeId
+                                )
+                              }
+                              onEdit={(inc) => {
+                                setEditingExpense(null);
+                                setEditingIncome(inc);
+                                setAddModalInitialMode("income");
+                                setAddExpenseOpen(true);
+                              }}
+                              onRequestDelete={(inc) => setPendingDeleteIncome(inc)}
+                            />
+                          );
+                        }
+
+                        const row = entry.row;
                         const item = row.expense;
                         const cat =
                           categories.find((c) => c.id === item.categoryId) ??
@@ -3364,7 +4051,9 @@ export function AppShell() {
                               if (row.loan) {
                                 setInspectingLoan(row.loan);
                               } else {
+                                setEditingIncome(null);
                                 setEditingExpense(expense);
+                                setAddModalInitialMode("expense");
                                 setAddExpenseOpen(true);
                               }
                             }}
@@ -3373,7 +4062,9 @@ export function AppShell() {
                                 setEditingLoan(row.loan);
                                 setLoanModalOpen(true);
                               } else {
+                                setEditingIncome(null);
                                 setEditingExpense(expense);
+                                setAddModalInitialMode("expense");
                                 setAddExpenseOpen(true);
                               }
                             }}
@@ -3574,8 +4265,33 @@ export function AppShell() {
                 />
               </div>
 
-              {/* Independent Multi-Select Ledger & Loan Filter directly under Spending Stats title */}
-              {(() => {
+              {/* 3-Way Stats View Switch: Spending | Income | Cashflow */}
+              <div className="grid grid-cols-3 gap-1 rounded-[var(--fl-radius-md)] bg-[var(--fl-surface-subtle)] p-1 text-xs font-semibold">
+                {(
+                  [
+                    { id: "spending", label: t.income.statsTabSpending },
+                    { id: "income", label: t.income.statsTabIncome },
+                    { id: "cashflow", label: t.income.statsTabCashflow },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatsViewMode(tab.id)}
+                    className={cn(
+                      "rounded-[var(--fl-radius-sm)] py-1.5 transition",
+                      statsViewMode === tab.id
+                        ? "bg-[var(--fl-surface)] text-[var(--fl-text)] shadow-xs"
+                        : "text-[var(--fl-text-muted)]"
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Independent Multi-Select Ledger & Loan Filter (for Spending & Cashflow) */}
+              {statsViewMode !== "income" && (() => {
                 const singleLedger =
                   statsIncludedLedgers.length === 1 && statsIncludedLoans.length === 0
                     ? statsIncludedLedgers[0]
@@ -3804,7 +4520,230 @@ export function AppShell() {
               })()}
             </div>
 
-            {statsSelectedSourceCount === 0 ? (
+            {statsViewMode === "income" ? (
+              statsIncomeRows.length === 0 ? (
+                <Card className="p-8 text-center text-sm text-[var(--fl-text-muted)]">
+                  {t.income.statsEmptyIncome}
+                </Card>
+              ) : (
+                <>
+                  {/* Gross -> Deductions -> Net Pay Card */}
+                  <Card className="space-y-3 p-4">
+                    <p className="text-xs font-medium text-[var(--fl-text-muted)]">
+                      {t.income.statsGrossToNet}
+                    </p>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="text-2xl font-bold text-[var(--fl-success)] tabular-nums">
+                        +{formatMoney(statsIncomeTotals.net, "TWD", locale)}
+                      </p>
+                      <span className="text-xs text-[var(--fl-text-muted)] tabular-nums">
+                        {locale === "zh-TW" ? "應發" : "Gross"}{" "}
+                        {formatMoney(statsIncomeTotals.gross, "TWD", locale)}
+                      </span>
+                    </div>
+                    <div className="flex h-3 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
+                      <AnimatedBar
+                        percent={statsIncomeTotals.takeHomePct}
+                        color="var(--fl-success)"
+                      />
+                      <AnimatedBar
+                        percent={Math.max(0, 100 - statsIncomeTotals.takeHomePct)}
+                        delayMs={120}
+                        color="var(--fl-danger)"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-[var(--fl-text-muted)] tabular-nums">
+                      <span>
+                        🟢 {t.income.statsTakeHome} {statsIncomeTotals.takeHomePct}%
+                      </span>
+                      <span className="text-[var(--fl-danger)]">
+                        -{formatMoney(statsIncomeTotals.deductions, "TWD", locale)} (
+                        {Math.max(0, 100 - statsIncomeTotals.takeHomePct)}%)
+                      </span>
+                    </div>
+                  </Card>
+
+                  {/* Income by Source Donut & Bars */}
+                  <Card className="space-y-4 p-4">
+                    <DonutChart
+                      slices={statsIncomeTotals.byType.map(({ meta, amount }) => ({
+                        id: meta.id,
+                        label: locale === "zh-TW" ? meta.labelZh : meta.labelEn,
+                        value: amount,
+                        color: meta.color,
+                      }))}
+                      centerLabel={
+                        selectedMonth === "all" ? t.income.incomeNet : selectedMonth
+                      }
+                      centerValue={`+${formatMoney(statsIncomeTotals.net, "TWD", locale)}`}
+                    />
+                    <h2 className="text-sm font-semibold">{t.income.statsBySource}</h2>
+                    {statsIncomeTotals.byType.map(({ meta, amount, pct }, idx) => (
+                      <div key={meta.id} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium">
+                            {meta.emoji} {locale === "zh-TW" ? meta.labelZh : meta.labelEn}
+                          </span>
+                          <span className="text-[var(--fl-text-muted)] tabular-nums">
+                            +{formatMoney(amount, "TWD", locale)} ({pct}%)
+                          </span>
+                        </div>
+                        <div className="h-2 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
+                          <AnimatedBar
+                            percent={pct}
+                            delayMs={Math.min(idx * 45, 360)}
+                            color={meta.color}
+                            className="rounded-full"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </Card>
+
+                  {/* Deductions Roll-Up */}
+                  {statsIncomeTotals.deductionsBreakdown.length > 0 && (
+                    <Card className="space-y-3 p-4">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-semibold">{t.income.statsDeductions}</h2>
+                        <span className="text-xs font-semibold text-[var(--fl-danger)] tabular-nums">
+                          -{formatMoney(statsIncomeTotals.deductions, "TWD", locale)}
+                        </span>
+                      </div>
+                      {statsIncomeTotals.deductionsBreakdown.map(({ label, amount, pct }, idx) => (
+                        <div key={label} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="truncate font-medium text-[var(--fl-text)]">
+                              {label}
+                            </span>
+                            <span className="shrink-0 text-[var(--fl-danger)] tabular-nums">
+                              -{formatMoney(amount, "TWD", locale)} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="h-1.5 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
+                            <AnimatedBar
+                              percent={pct}
+                              delayMs={Math.min(idx * 45, 360)}
+                              color="var(--fl-danger)"
+                              className="rounded-full"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </Card>
+                  )}
+
+                  {/* Income by Recipient */}
+                  <Card className="space-y-3 p-4">
+                    <h2 className="text-sm font-semibold">{t.income.statsByRecipient}</h2>
+                    {statsIncomeTotals.byRecipient.map(({ recipient, receivedById, amount, pct }) => (
+                      <div key={recipient} className="flex items-center justify-between text-sm">
+                        <span className="flex items-center gap-2 font-medium">
+                          <UserAvatar
+                            name={recipient}
+                            avatarUrl={getAvatarForPayer(receivedById, recipient)}
+                            size="md"
+                          />
+                          <span>{recipient}</span>
+                        </span>
+                        <span className="font-semibold text-[var(--fl-success)] tabular-nums">
+                          +{formatMoney(amount, "TWD", locale)} ({pct}%)
+                        </span>
+                      </div>
+                    ))}
+                  </Card>
+                </>
+              )
+            ) : statsViewMode === "cashflow" ? (
+              (() => {
+                const netSavings = statsIncomeTotals.net - statsTotalBaseAmount;
+                const savingsRate =
+                  statsIncomeTotals.net > 0
+                    ? Math.round((netSavings / statsIncomeTotals.net) * 100)
+                    : 0;
+                const maxBar = Math.max(statsIncomeTotals.net, statsTotalBaseAmount, 1);
+                const incPct = Math.round((statsIncomeTotals.net / maxBar) * 100);
+                const expPct = Math.round((statsTotalBaseAmount / maxBar) * 100);
+                return (
+                  <Card className="space-y-4 p-5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-medium text-[var(--fl-text-muted)]">
+                          {selectedMonth === "all"
+                            ? t.income.statsNetSavings
+                            : `${selectedMonth} ${t.income.statsNetSavings}`}
+                        </p>
+                        <p
+                          className={cn(
+                            "mt-1 text-3xl font-bold tracking-tight tabular-nums",
+                            netSavings >= 0 ? "text-[var(--fl-success)]" : "text-[var(--fl-danger)]"
+                          )}
+                        >
+                          {netSavings > 0 ? "+" : ""}
+                          {formatMoney(netSavings, statsBaseCurrency, locale)}
+                        </p>
+                      </div>
+                      {statsIncomeTotals.net > 0 && (
+                        <Badge variant={savingsRate >= 0 ? "success" : "muted"}>
+                          {t.income.statsSavingsRate} {savingsRate}%
+                        </Badge>
+                      )}
+                    </div>
+
+                    <div className="space-y-3 border-t border-[var(--fl-border)] pt-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-[var(--fl-text)]">
+                            {t.income.incomeNet}
+                          </span>
+                          <span className="font-bold text-[var(--fl-success)] tabular-nums">
+                            +{formatMoney(statsIncomeTotals.net, statsBaseCurrency, locale)}
+                          </span>
+                        </div>
+                        <div className="h-2.5 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
+                          <AnimatedBar
+                            percent={incPct}
+                            color="var(--fl-success)"
+                            className="rounded-full"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-[var(--fl-text)]">
+                            {t.income.spendingLabel}
+                          </span>
+                          <span className="font-bold text-[var(--fl-text)] tabular-nums">
+                            -{formatMoney(statsTotalBaseAmount, statsBaseCurrency, locale)}
+                          </span>
+                        </div>
+                        <div className="h-2.5 overflow-hidden rounded-full bg-[var(--fl-surface-subtle)]">
+                          <AnimatedBar
+                            percent={expPct}
+                            delayMs={100}
+                            color="var(--fl-accent)"
+                            className="rounded-full"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {statsIncomeTotals.deductions > 0 && (
+                      <div className="flex items-center justify-between border-t border-[var(--fl-border)] pt-3 text-[11px] text-[var(--fl-text-muted)] tabular-nums">
+                        <span>
+                          {locale === "zh-TW" ? "應發收入" : "Gross Income"}:{" "}
+                          {formatMoney(statsIncomeTotals.gross, statsBaseCurrency, locale)}
+                        </span>
+                        <span className="text-[var(--fl-danger)]">
+                          {locale === "zh-TW" ? "扣項合計" : "Deductions"}: -
+                          {formatMoney(statsIncomeTotals.deductions, statsBaseCurrency, locale)}
+                        </span>
+                      </div>
+                    )}
+                  </Card>
+                );
+              })()
+            ) : statsSelectedSourceCount === 0 ? (
               <Card className="space-y-3 p-8 text-center">
                 <p className="text-sm text-[var(--fl-text-muted)]">
                   {t.stats.noSourceHint}
@@ -4058,14 +4997,17 @@ export function AppShell() {
               trashedExpenses={trashedExpenses}
               trashedLedgers={trashedLedgers}
               trashedLoans={trashedLoans}
+              trashedIncomes={trashedIncomes}
               categories={categories}
               baseCurrency={activeLedger.baseCurrency}
               onRestoreExpense={handleRestoreExpense}
               onRestoreLedger={handleRestoreLedger}
               onRestoreLoan={handleRestoreLoan}
+              onRestoreIncome={handleRestoreIncome}
               onPermanentDeleteExpense={handlePermanentDeleteExpense}
               onPermanentDeleteLedger={handlePermanentDeleteLedger}
               onPermanentDeleteLoan={handlePermanentDeleteLoan}
+              onPermanentDeleteIncome={handlePermanentDeleteIncome}
               onEmptyTrash={handleEmptyTrash}
             />
 
@@ -4075,6 +5017,7 @@ export function AppShell() {
               categories={categories}
               expenses={expenses}
               loans={loans}
+              incomes={incomes}
             />
 
             {/* Foldable Payment Methods & Credit Cards Panel */}
@@ -4222,8 +5165,11 @@ export function AppShell() {
               expenses={expenses}
               isOnline={isOnline}
               onConfirmExpense={(p) => handleSaveExpense(p, "ai")}
+              onConfirmIncome={(p) => handleSaveIncome(p, "ai")}
               onManualAdd={() => {
                 setEditingExpense(null);
+                setEditingIncome(null);
+                setAddModalInitialMode(feedFilter === "income" ? "income" : "expense");
                 setAddExpenseOpen(true);
               }}
             />
@@ -4245,14 +5191,18 @@ export function AppShell() {
 
       <AddExpenseModal
         open={addExpenseOpen}
+        initialMode={addModalInitialMode}
         activeLedger={activeLedger}
         ledgers={ledgers}
         requireLedgerSelection={isCentral}
+        hasFamily={Boolean(family)}
         categories={categories}
         payers={payers}
         paymentMethods={paymentMethods}
         currentUserId={userId}
         editingExpense={editingExpense}
+        editingIncome={editingIncome}
+        incomeTemplates={incomeTemplates}
         selectedCategoryOverride={quickCreatedCategoryId}
         onQuickAddCategory={() => {
           setEditingCategory(null);
@@ -4261,9 +5211,13 @@ export function AppShell() {
         onClose={() => {
           setAddExpenseOpen(false);
           setEditingExpense(null);
+          setEditingIncome(null);
           setQuickCreatedCategoryId(null);
         }}
         onSave={(p, editingId) => handleSaveExpense(p, "manual", editingId)}
+        onSaveIncome={(inc, editingId) => handleSaveIncome(inc, "manual", editingId)}
+        onSaveIncomeTemplate={handleSaveIncomeTemplate}
+        onDeleteIncomeTemplate={handleDeleteIncomeTemplate}
       />
 
       <NotificationCenterModal
@@ -4403,6 +5357,52 @@ export function AppShell() {
                 className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98]"
               >
                 {t.ledger.deleteConfirmAction}
+              </button>
+            </div>
+          </>
+        )}
+      </AnimatedDialog>
+
+      {/* Delete Income Confirmation Modal */}
+      <AnimatedDialog
+        open={Boolean(pendingDeleteIncome)}
+        onClose={() => setPendingDeleteIncome(null)}
+      >
+        {displayDeleteIncome && (
+          <>
+            <h2 className="text-base font-bold text-[var(--fl-text)]">
+              {t.income.deleteConfirmTitle}
+            </h2>
+            <div className="mt-3 rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface-subtle)] px-3.5 py-2.5 text-sm">
+              <p className="font-medium text-[var(--fl-text)]">
+                {displayDeleteIncome.title}
+              </p>
+              <p className="mt-0.5 text-xs font-semibold text-[var(--fl-success)]">
+                {displayDeleteIncome.incomeDate} · +
+                {formatMoney(
+                  displayDeleteIncome.netAmount,
+                  displayDeleteIncome.currency,
+                  locale
+                )}
+              </p>
+            </div>
+            <p className="mt-2.5 text-xs text-[var(--fl-text-muted)]">
+              {t.income.deleteConfirmDesc}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteIncome(null)}
+                className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] px-4 py-2 text-xs font-medium text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)]"
+              >
+                {t.ai.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteIncome}
+                className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-danger)] px-4 py-2 text-xs font-semibold text-white shadow-sm active:scale-[0.98]"
+              >
+                {t.expense.deleteConfirmAction}
               </button>
             </div>
           </>

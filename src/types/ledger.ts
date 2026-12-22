@@ -186,3 +186,101 @@ export interface LoanFormInput {
   note: string;
   deletedAt?: string | null;
 }
+
+export type IncomeType =
+  | "salary"
+  | "bonus"
+  | "investment"
+  | "side"
+  | "refund"
+  | "gift"
+  | "other";
+
+export interface IncomeLineItem {
+  id: string;
+  label: string;
+  amount: number;
+}
+
+export interface IncomeRecurringPlan {
+  frequency: RecurringFrequency;
+  billingDay: number; // 1..31
+  billingMonth?: number; // 1..12 (for yearly)
+  endDate?: string | null; // optional YYYY-MM-DD inclusive
+}
+
+export interface Income {
+  id: string;
+  ownerId?: string;
+  familyId?: string | null;
+  isShared: boolean;
+  incomeType: IncomeType;
+  title: string;
+  payer: string; // employer / source (e.g. Tech Corp)
+  depositAccount: string; // bank / account (e.g. Richart)
+  receivedBy: string; // display name
+  receivedById?: string; // user UUID
+  incomeDate: string; // YYYY-MM-DD
+  currency: CurrencyCode;
+  exchangeRate: number;
+  baseAmountRaw: number; // nominal base in entry currency
+  earnings: IncomeLineItem[];
+  deductions: IncomeLineItem[];
+  grossAmount: number; // baseAmountRaw + sum(earnings) in entry currency
+  netAmount: number; // grossAmount - sum(deductions) in entry currency
+  baseNetAmount: number; // netAmount converted to base currency (TWD)
+  recurring?: IncomeRecurringPlan | null;
+  note: string;
+  source: "manual" | "ai";
+  deletedAt?: string | null;
+}
+
+export interface IncomeFormInput {
+  isShared: boolean;
+  incomeType: IncomeType;
+  title: string;
+  payer: string;
+  depositAccount: string;
+  receivedBy: string;
+  receivedById?: string;
+  incomeDate: string;
+  currency: CurrencyCode;
+  exchangeRate: number;
+  baseAmountRaw: number;
+  earnings: IncomeLineItem[];
+  deductions: IncomeLineItem[];
+  recurring?: IncomeRecurringPlan | null;
+  note: string;
+}
+
+export interface IncomeTemplate {
+  id: string;
+  ownerId?: string;
+  name: string;
+  incomeType: IncomeType;
+  title: string;
+  payer: string;
+  depositAccount: string;
+  currency: CurrencyCode;
+  baseAmountRaw: number;
+  earnings: IncomeLineItem[];
+  deductions: IncomeLineItem[];
+  isShared: boolean;
+}
+
+export interface IncomeTemplateInput {
+  name: string;
+  incomeType: IncomeType;
+  title: string;
+  payer: string;
+  depositAccount: string;
+  currency: CurrencyCode;
+  baseAmountRaw: number;
+  earnings: IncomeLineItem[];
+  deductions: IncomeLineItem[];
+  isShared: boolean;
+}
+
+export interface ProposedIncome extends IncomeFormInput {
+  source?: "manual" | "ai";
+}

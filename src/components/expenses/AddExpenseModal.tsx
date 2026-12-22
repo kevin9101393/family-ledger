@@ -33,6 +33,10 @@ import { FALLBACK_RATES_TO_TWD } from "@/lib/rates";
 import type {
   Category,
   Expense,
+  Income,
+  IncomeFormInput,
+  IncomeTemplate,
+  IncomeTemplateInput,
   InstallmentFrequency,
   InstallmentPlan,
   Ledger,
@@ -43,6 +47,7 @@ import type {
   RecurringPlan,
   RecurringReminderRule,
 } from "@/types/ledger";
+import { IncomeForm } from "@/components/incomes/IncomeForm";
 import { cn } from "@/lib/utils";
 
 const CURRENCIES: CurrencyCode[] = ["TWD", "RMB", "JPY", "USD", "EUR", "KRW", "GBP"];
@@ -198,36 +203,51 @@ function SwipeableReminderRow({
 
 interface AddExpenseModalProps {
   open: boolean;
+  initialMode?: "expense" | "income";
   activeLedger: Ledger;
   ledgers: Ledger[];
   requireLedgerSelection?: boolean;
+  hasFamily?: boolean;
   categories: Category[];
   payers: MemberProfile[];
   paymentMethods: PaymentMethodItem[];
   currentUserId?: string;
   editingExpense?: Expense | null;
+  editingIncome?: Income | null;
+  incomeTemplates?: IncomeTemplate[];
   selectedCategoryOverride?: string | null;
   onQuickAddCategory?: () => void;
   onClose: () => void;
   onSave: (expense: ProposedExpense, editingId?: string) => Promise<void> | void;
+  onSaveIncome?: (income: IncomeFormInput, editingId?: string) => Promise<void> | void;
+  onSaveIncomeTemplate?: (input: IncomeTemplateInput) => Promise<void> | void;
+  onDeleteIncomeTemplate?: (templateId: string) => Promise<void> | void;
 }
 
 export function AddExpenseModal({
   open,
+  initialMode = "expense",
   activeLedger,
   ledgers,
   requireLedgerSelection = false,
+  hasFamily = false,
   categories,
   payers,
   paymentMethods,
   currentUserId,
   editingExpense,
+  editingIncome,
+  incomeTemplates = [],
   selectedCategoryOverride,
   onQuickAddCategory,
   onClose,
   onSave,
+  onSaveIncome,
+  onSaveIncomeTemplate,
+  onDeleteIncomeTemplate,
 }: AddExpenseModalProps) {
   const { locale, t } = useI18n();
+  const [entryMode, setEntryMode] = useState<"expense" | "income">(initialMode);
   const [ratesMap, setRatesMap] = useState<Record<string, number>>(FALLBACK_RATES_TO_TWD);
   const [ratesSource, setRatesSource] = useState<"live" | "fallback">("fallback");
 
@@ -262,6 +282,17 @@ export function AddExpenseModal({
   const [draftRemDays, setDraftRemDays] = useState("3");
   const [draftRemTime, setDraftRemTime] = useState("09:00");
   const [openRemSwipeId, setOpenRemSwipeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    if (editingIncome) {
+      setEntryMode("income");
+    } else if (editingExpense) {
+      setEntryMode("expense");
+    } else {
+      setEntryMode(initialMode);
+    }
+  }, [open, editingExpense, editingIncome, initialMode]);
 
   useEffect(() => {
     if (open && selectedCategoryOverride) {
@@ -573,13 +604,17 @@ export function AddExpenseModal({
           getSheetMotionClass(visible)
         )}
       >
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-3.5 flex items-center justify-between">
           <h2 className="text-base font-bold">
-            {editingExpense
-              ? locale === "zh-TW"
-                ? "編輯消費"
-                : "Edit Expense"
-              : t.expense.addManual}
+            {editingIncome
+              ? t.income.editIncome
+              : editingExpense
+                ? locale === "zh-TW"
+                  ? "編輯消費"
+                  : "Edit Expense"
+                : entryMode === "income"
+                  ? t.income.addIncome
+                  : t.expense.addManual}
           </h2>
           <button
             type="button"
@@ -590,6 +625,53 @@ export function AddExpenseModal({
           </button>
         </div>
 
+        {/* Expense / Income Segmented Switch (shown when adding a new record) */}
+        {!editingExpense && !editingIncome && Boolean(onSaveIncome) && (
+          <div className="mb-4 grid grid-cols-2 gap-1 rounded-[var(--fl-radius-md)] bg-[var(--fl-surface-subtle)] p-1 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setEntryMode("expense")}
+              className={cn(
+                "rounded-[var(--fl-radius-sm)] py-2 transition",
+                entryMode === "expense"
+                  ? "bg-[var(--fl-accent)] text-[var(--fl-accent-fg)] shadow-xs"
+                  : "text-[var(--fl-text-muted)] hover:text-[var(--fl-text)]"
+              )}
+            >
+              {t.income.modeExpense}
+            </button>
+            <button
+              type="button"
+              onClick={() => setEntryMode("income")}
+              className={cn(
+                "rounded-[var(--fl-radius-sm)] py-2 transition",
+                entryMode === "income"
+                  ? "bg-[var(--fl-success)] text-white shadow-xs"
+                  : "text-[var(--fl-text-muted)] hover:text-[var(--fl-text)]"
+              )}
+            >
+              {t.income.modeIncome}
+            </button>
+          </div>
+        )}
+
+        {entryMode === "income" && onSaveIncome ? (
+          <IncomeForm
+            open={open}
+            hasFamily={hasFamily}
+            baseCurrency={effectiveLedger.baseCurrency}
+            payers={payers}
+            currentUserId={currentUserId}
+            editingIncome={editingIncome}
+            templates={incomeTemplates}
+            ratesMap={ratesMap}
+            ratesSource={ratesSource}
+            onSave={onSaveIncome}
+            onSaveTemplate={onSaveIncomeTemplate ?? (() => {})}
+            onDeleteTemplate={onDeleteIncomeTemplate ?? (() => {})}
+            onClose={onClose}
+          />
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-3.5">
           {/* Required Target Ledger Selector (in Central Ledger or Edit Mode) */}
           {(requireLedgerSelection || Boolean(editingExpense)) && (
@@ -1408,6 +1490,7 @@ export function AddExpenseModal({
             {saving ? "..." : t.expense.save}
           </button>
         </form>
+        )}
       </div>
     </div>,
     document.body

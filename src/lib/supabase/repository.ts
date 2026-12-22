@@ -4,6 +4,10 @@ import type {
   CategoryFormInput,
   Expense,
   FamilyInfo,
+  Income,
+  IncomeFormInput,
+  IncomeTemplate,
+  IncomeTemplateInput,
   InstallmentPlan,
   Ledger,
   LedgerType,
@@ -22,6 +26,12 @@ import { normalizeInstallmentPlan } from "@/lib/installments";
 import { normalizePaymentMethodItem } from "@/lib/payment-methods";
 import { normalizeRecurringPlan } from "@/lib/recurring";
 import { normalizeLoanRateChanges } from "@/lib/loans";
+import {
+  computeIncomeTotals,
+  normalizeIncomeLineItems,
+  normalizeIncomeRecurring,
+  normalizeIncomeType,
+} from "@/lib/incomes";
 
 export interface WorkspaceSnapshot {
   userId: string;
@@ -39,9 +49,12 @@ export interface WorkspaceSnapshot {
   categories: Category[];
   expenses: Expense[];
   loans: Loan[];
+  incomes?: Income[];
+  incomeTemplates?: IncomeTemplate[];
   trashedLedgers: Ledger[];
   trashedExpenses: Expense[];
   trashedLoans: Loan[];
+  trashedIncomes?: Income[];
 }
 
 export const TRASH_RETENTION_DAYS = 30;
@@ -197,8 +210,10 @@ export async function fetchWorkspaceData(
   const allLedgerIds = allLedgers.map((l) => l.id);
   let allExpenses: Expense[] = [];
   let allLoans: Loan[] = [];
+  let allIncomes: Income[] = [];
+  let incomeTemplates: IncomeTemplate[] = [];
 
-  const [expenseResult, loanResult] = await Promise.all([
+  const [expenseResult, loanResult, incomeResult, templateResult] = await Promise.all([
     allLedgerIds.length > 0
       ? supabase
           .from("expenses")
@@ -209,6 +224,16 @@ export async function fetchWorkspaceData(
           .limit(400)
       : Promise.resolve({ data: [] as Record<string, unknown>[] }),
     supabase.from("loans").select("*").order("created_at", { ascending: false }),
+    supabase
+      .from("incomes")
+      .select("*")
+      .order("income_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(300),
+    supabase
+      .from("income_templates")
+      .select("*")
+      .order("created_at", { ascending: true }),
   ]);
 
   const expenseRows = expenseResult.data ?? [];
@@ -288,6 +313,64 @@ export async function fetchWorkspaceData(
     }));
   }
 
+  if (!incomeResult.error && Array.isArray(incomeResult.data)) {
+    allIncomes = incomeResult.data.map((row) => {
+      const r = row as Record<string, unknown>;
+      const incomeDate = String(r.income_date ?? new Date().toISOString().slice(0, 10));
+      const baseAmountRaw = Number(r.base_amount_raw) || 0;
+      const exchangeRate = Number(r.exchange_rate) || 1;
+      const earnings = normalizeIncomeLineItems(r.earnings);
+      const deductions = normalizeIncomeLineItems(r.deductions);
+      const totals = computeIncomeTotals(baseAmountRaw, earnings, deductions, exchangeRate);
+      const receivedById = String(r.received_by ?? r.owner_id ?? user.id);
+      return {
+        id: String(r.id),
+        ownerId: (r.owner_id as string | null) ?? undefined,
+        familyId: (r.family_id as string | null) ?? null,
+        isShared: Boolean(r.is_shared),
+        incomeType: normalizeIncomeType(r.income_type),
+        title: String(r.title || "Income"),
+        payer: typeof r.payer === "string" ? r.payer : "",
+        depositAccount: typeof r.deposit_account === "string" ? r.deposit_account : "",
+        receivedBy: profileNameMap.get(receivedById) ?? "Member",
+        receivedById,
+        incomeDate,
+        currency: (r.currency as CurrencyCode) || "TWD",
+        exchangeRate,
+        baseAmountRaw: totals.baseAmountRaw,
+        earnings,
+        deductions,
+        grossAmount: totals.grossAmount,
+        netAmount: totals.netAmount,
+        baseNetAmount: totals.baseNetAmount,
+        recurring: normalizeIncomeRecurring(r.recurring, incomeDate),
+        note: typeof r.note === "string" ? r.note : "",
+        source: r.source === "ai" ? "ai" : "manual",
+        deletedAt: (r.deleted_at as string | null) ?? null,
+      };
+    });
+  }
+
+  if (!templateResult.error && Array.isArray(templateResult.data)) {
+    incomeTemplates = templateResult.data.map((row) => {
+      const r = row as Record<string, unknown>;
+      return {
+        id: String(r.id),
+        ownerId: (r.owner_id as string | null) ?? undefined,
+        name: String(r.name || "Template"),
+        incomeType: normalizeIncomeType(r.income_type),
+        title: typeof r.title === "string" ? r.title : "",
+        payer: typeof r.payer === "string" ? r.payer : "",
+        depositAccount: typeof r.deposit_account === "string" ? r.deposit_account : "",
+        currency: (r.currency as CurrencyCode) || "TWD",
+        baseAmountRaw: Number(r.base_amount_raw) || 0,
+        earnings: normalizeIncomeLineItems(r.earnings),
+        deductions: normalizeIncomeLineItems(r.deductions),
+        isShared: Boolean(r.is_shared),
+      };
+    });
+  }
+
   const expenses = allExpenses.filter(
     (e) => !e.deletedAt && !trashedLedgerIdSet.has(e.ledgerId)
   );
@@ -300,11 +383,17 @@ export async function fetchWorkspaceData(
     (loan) => Boolean(loan.deletedAt) && !isTrashExpired(loan.deletedAt)
   );
 
+  const incomes = allIncomes.filter((inc) => !inc.deletedAt);
+  const trashedIncomes = allIncomes.filter(
+    (inc) => Boolean(inc.deletedAt) && !isTrashExpired(inc.deletedAt)
+  );
+
   // Fire-and-forget cleanup of any trashed items older than 30 days
   const hasExpiredTrash =
     allLedgers.some((l) => isTrashExpired(l.deletedAt)) ||
     allExpenses.some((e) => isTrashExpired(e.deletedAt)) ||
-    allLoans.some((loan) => isTrashExpired(loan.deletedAt));
+    allLoans.some((loan) => isTrashExpired(loan.deletedAt)) ||
+    allIncomes.some((inc) => isTrashExpired(inc.deletedAt));
   if (hasExpiredTrash) {
     void purgeExpiredTrashRecords(supabase).catch(() => {});
   }
@@ -349,9 +438,12 @@ export async function fetchWorkspaceData(
     categories,
     expenses,
     loans,
+    incomes,
+    incomeTemplates,
     trashedLedgers,
     trashedExpenses,
     trashedLoans,
+    trashedIncomes,
   };
 }
 
@@ -748,6 +840,7 @@ export async function purgeExpiredTrashRecords(
     supabase.from("expenses").delete().not("deleted_at", "is", null).lt("deleted_at", cutoffIso),
     supabase.from("loans").delete().not("deleted_at", "is", null).lt("deleted_at", cutoffIso),
     supabase.from("ledgers").delete().not("deleted_at", "is", null).lt("deleted_at", cutoffIso),
+    supabase.from("incomes").delete().not("deleted_at", "is", null).lt("deleted_at", cutoffIso),
   ]);
 }
 
@@ -872,6 +965,170 @@ export async function updateLoanSharing(
 
 export async function deleteLoanRecord(supabase: SupabaseClient, loanId: string) {
   const { error } = await supabase.from("loans").delete().eq("id", loanId);
+  if (error) throw error;
+}
+
+export async function createIncomeRecord(
+  supabase: SupabaseClient,
+  input: IncomeFormInput & {
+    ownerId: string;
+    familyId: string | null;
+    source: "manual" | "ai";
+  }
+) {
+  const totals = computeIncomeTotals(
+    input.baseAmountRaw,
+    input.earnings,
+    input.deductions,
+    input.exchangeRate
+  );
+  const payload: Record<string, unknown> = {
+    owner_id: input.ownerId,
+    created_by: input.ownerId,
+    family_id: input.isShared ? input.familyId : null,
+    is_shared: input.isShared && Boolean(input.familyId),
+    income_type: input.incomeType,
+    title: input.title,
+    payer: input.payer,
+    deposit_account: input.depositAccount,
+    received_by: input.receivedById ?? input.ownerId,
+    income_date: input.incomeDate,
+    currency: input.currency,
+    exchange_rate: input.exchangeRate,
+    base_amount_raw: totals.baseAmountRaw,
+    earnings: input.earnings,
+    deductions: input.deductions,
+    gross_amount: totals.grossAmount,
+    net_amount: totals.netAmount,
+    base_net_amount: totals.baseNetAmount,
+    recurring: input.recurring ?? null,
+    note: input.note,
+    source: input.source,
+  };
+  const { data, error } = await supabase
+    .from("incomes")
+    .insert(payload)
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function updateIncomeRecord(
+  supabase: SupabaseClient,
+  incomeId: string,
+  input: IncomeFormInput & {
+    familyId: string | null;
+    fallbackReceivedBy: string;
+  }
+) {
+  const totals = computeIncomeTotals(
+    input.baseAmountRaw,
+    input.earnings,
+    input.deductions,
+    input.exchangeRate
+  );
+  const payload: Record<string, unknown> = {
+    family_id: input.isShared ? input.familyId : null,
+    is_shared: input.isShared && Boolean(input.familyId),
+    income_type: input.incomeType,
+    title: input.title,
+    payer: input.payer,
+    deposit_account: input.depositAccount,
+    received_by: input.receivedById ?? input.fallbackReceivedBy,
+    income_date: input.incomeDate,
+    currency: input.currency,
+    exchange_rate: input.exchangeRate,
+    base_amount_raw: totals.baseAmountRaw,
+    earnings: input.earnings,
+    deductions: input.deductions,
+    gross_amount: totals.grossAmount,
+    net_amount: totals.netAmount,
+    base_net_amount: totals.baseNetAmount,
+    recurring: input.recurring ?? null,
+    note: input.note,
+    updated_at: new Date().toISOString(),
+  };
+  const { data, error } = await supabase
+    .from("incomes")
+    .update(payload)
+    .eq("id", incomeId)
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function softDeleteIncomeRecord(
+  supabase: SupabaseClient,
+  incomeId: string
+): Promise<string> {
+  const deletedAt = new Date().toISOString();
+  const { error } = await supabase
+    .from("incomes")
+    .update({ deleted_at: deletedAt })
+    .eq("id", incomeId);
+  if (error) throw error;
+  return deletedAt;
+}
+
+export async function restoreIncomeRecord(supabase: SupabaseClient, incomeId: string) {
+  const { error } = await supabase
+    .from("incomes")
+    .update({ deleted_at: null })
+    .eq("id", incomeId);
+  if (error) throw error;
+}
+
+export async function deleteIncomeRecord(supabase: SupabaseClient, incomeId: string) {
+  const { error } = await supabase.from("incomes").delete().eq("id", incomeId);
+  if (error) throw error;
+}
+
+export async function createIncomeTemplateRecord(
+  supabase: SupabaseClient,
+  ownerId: string,
+  input: IncomeTemplateInput
+): Promise<IncomeTemplate> {
+  const { data, error } = await supabase
+    .from("income_templates")
+    .insert({
+      owner_id: ownerId,
+      name: input.name.trim(),
+      income_type: input.incomeType,
+      title: input.title,
+      payer: input.payer,
+      deposit_account: input.depositAccount,
+      currency: input.currency,
+      base_amount_raw: input.baseAmountRaw,
+      earnings: input.earnings,
+      deductions: input.deductions,
+      is_shared: input.isShared,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return {
+    id: String(data.id),
+    ownerId: data.owner_id ?? undefined,
+    name: String(data.name),
+    incomeType: normalizeIncomeType(data.income_type),
+    title: typeof data.title === "string" ? data.title : "",
+    payer: typeof data.payer === "string" ? data.payer : "",
+    depositAccount: typeof data.deposit_account === "string" ? data.deposit_account : "",
+    currency: (data.currency as CurrencyCode) || "TWD",
+    baseAmountRaw: Number(data.base_amount_raw) || 0,
+    earnings: normalizeIncomeLineItems(data.earnings),
+    deductions: normalizeIncomeLineItems(data.deductions),
+    isShared: Boolean(data.is_shared),
+  };
+}
+
+export async function deleteIncomeTemplateRecord(
+  supabase: SupabaseClient,
+  templateId: string
+) {
+  const { error } = await supabase.from("income_templates").delete().eq("id", templateId);
   if (error) throw error;
 }
 

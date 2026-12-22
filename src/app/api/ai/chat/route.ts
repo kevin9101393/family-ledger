@@ -12,13 +12,24 @@ import {
   normalizeRecurringPlan,
 } from "@/lib/recurring";
 import { generateLoanSchedule, normalizeLoanRateChanges } from "@/lib/loans";
+import {
+  computeIncomeTotals,
+  getIncomeOccurrenceForMonth,
+  getIncomeSummaryToDate,
+  makeLineItemId,
+  normalizeIncomeLineItems,
+  normalizeIncomeRecurring,
+  normalizeIncomeType,
+} from "@/lib/incomes";
 import type {
   Category,
+  Income,
   Ledger,
   Locale,
   MemberProfile,
   PaymentMethodItem,
   ProposedExpense,
+  ProposedIncome,
 } from "@/types/ledger";
 
 interface ChatRequestPayload {
@@ -228,14 +239,112 @@ const functionDeclarations: FunctionDeclaration[] = [
           type: Type.STRING,
           description: "Optional location substring filter (e.g. '全聯', 'Costco').",
         },
-        keyword: {
-          type: Type.STRING,
-          description: "Optional item title/note/merchant keyword filter (e.g. 'Netflix', 'coffee', '拉麵').",
+          keyword: {
+            type: Type.STRING,
+            description: "Optional item title/note/merchant keyword filter (e.g. 'Netflix', 'coffee', '拉麵').",
+          },
         },
       },
     },
-  },
-];
+    {
+      name: "propose_income",
+      description:
+        "Use this when the user wants to record or log ANY income such as salary, bonus, dividend, freelance/side hustle, refund, or red envelope (e.g. '記錄這個月薪水 65000 扣健保 1050 勞保 1100', '領到年終獎金 120000 扣所得稅 6000', 'log salary 60000 with meal allowance 2400 and tax 1200').",
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          income_type: {
+            type: Type.STRING,
+            description:
+              "One of: salary, bonus, investment, side, refund, gift, other.",
+          },
+          title: {
+            type: Type.STRING,
+            description: "Clean title, e.g. '12月薪資', '年終獎金', 'December Salary', 'Q4 Bonus'.",
+          },
+          base_amount: {
+            type: Type.NUMBER,
+            description: "Nominal / base income amount before custom earnings & deductions.",
+          },
+          currency: {
+            type: Type.STRING,
+            description: "Currency code (TWD, USD, RMB, JPY, EUR, KRW, GBP). Defaults to TWD.",
+          },
+          earnings: {
+            type: Type.ARRAY,
+            description: "Optional additional earnings/allowances (e.g. Meal Allowance, Overtime).",
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                label: { type: Type.STRING },
+                amount: { type: Type.NUMBER },
+              },
+              required: ["label", "amount"],
+            },
+          },
+          deductions: {
+            type: Type.ARRAY,
+            description: "Optional deductions/withholdings (e.g. Labor Insurance, Health Insurance, Income Tax, 2nd-Gen NHI, Voluntary Pension).",
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                label: { type: Type.STRING },
+                amount: { type: Type.NUMBER },
+              },
+              required: ["label", "amount"],
+            },
+          },
+          income_date: {
+            type: Type.STRING,
+            description: "Date in YYYY-MM-DD format.",
+          },
+          payer: {
+            type: Type.STRING,
+            description: "Optional employer / payer name.",
+          },
+          deposit_account: {
+            type: Type.STRING,
+            description: "Optional bank or deposit account name.",
+          },
+          received_by_name: {
+            type: Type.STRING,
+            description: "Optional family member who received the income.",
+          },
+          note: {
+            type: Type.STRING,
+            description: "Optional note.",
+          },
+        },
+        required: ["income_type", "title", "base_amount", "income_date"],
+      },
+    },
+    {
+      name: "query_incomes",
+      description:
+        "Use this whenever the user asks about their income, salary, bonuses, deductions, taxes withheld, or net earnings (e.g. '這個月賺多少？', '今年獎金總共領了多少？', 'how much income did I earn this month?').",
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          date_from: {
+            type: Type.STRING,
+            description: "Optional inclusive start date in YYYY-MM-DD.",
+          },
+          date_to: {
+            type: Type.STRING,
+            description: "Optional inclusive end date in YYYY-MM-DD.",
+          },
+          income_type: {
+            type: Type.STRING,
+            description: "Optional income type filter: salary, bonus, investment, side, refund, gift, other.",
+          },
+          keyword: {
+            type: Type.STRING,
+            description: "Optional substring filter on title/payer/note.",
+          },
+        },
+      },
+    },
+  ];
 
 function matchLedgerByName(name: string | undefined, ledgers: Ledger[]): Ledger | undefined {
   if (!name || ledgers.length === 0) return undefined;
@@ -517,15 +626,16 @@ ${payerListText}
 
 Rules:
 1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Put the item name in "title", store/place in "location" if mentioned, matched card/method in "payment_method" (default "cash"), and ONLY extra remarks in "note". If the user mentions installments (e.g. 分6期, 分12期每月15號, 3 yearly installments), set "amount" to the TOTAL purchase amount and populate installment_count, installment_frequency, installment_billing_day, installment_billing_month (if yearly), and installment_start_offset (1 if next month/year, else 0). If the user mentions an ongoing recurring subscription/bill (e.g. 中華電信月租費 599 每月10號, Netflix 390 每月15號定期扣款, 保險年費 12000 每年3月), set "amount" to the PER-PERIOD charge and populate recurring_frequency ("monthly" or "yearly"), recurring_billing_day, recurring_billing_month (if yearly), and optional recurring_end_date. Never set both installment and recurring on the same item, and never merge separate items into one total.
-2. If the user asks ANY question about their spending — such as summarizing a month/week, finding top or biggest expenses, searching specific items/subscriptions/merchants, comparing ledgers/categories/payers, or checking totals — ALWAYS call the query_expenses tool.
-3. If an audio clip is silent, unclear, or contains no expense/question, politely ask the user to repeat it.
-4. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep simple answers to 1-3 sentences; for spending summaries, use a short overview line followed by 3-5 clean bullet points (no markdown tables).`;
+2. If the user speaks or writes about logging/recording income (salary, bonus, dividend, freelance, refund, red envelope, 薪水, 獎金, 股息, 收入), ALWAYS call propose_income, separating base_amount, any earnings/allowances (加項/津貼/加班費), and any deductions (扣項/勞保/健保/所得稅/勞退/二代健保).
+3. If the user asks about their spending, call query_expenses. If they ask about their income, salary, bonuses, or deductions, call query_incomes.
+4. If an audio clip is silent, unclear, or contains no record/question, politely ask the user to repeat it.
+5. Reply in ${locale === "zh-TW" ? "Traditional Chinese (繁體中文)" : "English"} matching the user's tone. Keep simple answers to 1-3 sentences; for summaries, use a short overview line followed by 3-5 clean bullet points (no markdown tables).`;
 
   const userParts: Part[] = audioPart
     ? [
         audioPart,
         {
-          text: "Listen carefully to this voice message. Call propose_expenses if the user is recording expenses, or query_expenses if they are asking about spending.",
+          text: "Listen carefully to this voice message. Call propose_expenses for expenses, propose_income for salary/bonus/income, query_expenses for spending questions, or query_incomes for income questions.",
         },
       ]
     : [{ text: message }];
@@ -594,6 +704,236 @@ Rules:
           proposal: proposals[0],
         });
       }
+    }
+
+    // Branch A2: Income Proposal (Confirm-Before-Save)
+    const incomeProposalCall = fnCalls.find((c) => c.name === "propose_income");
+    if (incomeProposalCall) {
+      const args = (incomeProposalCall.args ?? {}) as Record<string, unknown>;
+      const ratesData = await getRatesToBase(activeLedger.baseCurrency);
+      const currency = normalizeCurrency(
+        typeof args.currency === "string" ? args.currency : undefined,
+        "TWD"
+      );
+      const exchangeRate =
+        currency === activeLedger.baseCurrency ? 1 : (ratesData.ratesToBase[currency] ?? 1);
+      const defaultRecipient =
+        payers.find((p) => p.id === authUserId) ??
+        payers[0] ?? { id: authUserId ?? "me", displayName: "Me" };
+      const rawRec = typeof args.received_by_name === "string" ? args.received_by_name.trim() : "";
+      const chosenRecipient =
+        (rawRec
+          ? payers.find((p) => p.displayName.toLowerCase() === rawRec.toLowerCase())
+          : undefined) ?? defaultRecipient;
+
+      const earnings = normalizeIncomeLineItems(args.earnings).map((e) => ({
+        ...e,
+        id: makeLineItemId(),
+      }));
+      const deductions = normalizeIncomeLineItems(args.deductions).map((d) => ({
+        ...d,
+        id: makeLineItemId(),
+      }));
+      const incomeDate =
+        typeof args.income_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.income_date)
+          ? args.income_date
+          : today;
+
+      const incomeProposal: ProposedIncome = {
+        isShared: false,
+        incomeType: normalizeIncomeType(args.income_type),
+        title:
+          (typeof args.title === "string" && args.title.trim()) ||
+          (locale === "zh-TW" ? "收入紀錄" : "Income"),
+        payer: typeof args.payer === "string" ? args.payer.trim() : "",
+        depositAccount:
+          typeof args.deposit_account === "string" ? args.deposit_account.trim() : "",
+        receivedBy: chosenRecipient.displayName,
+        receivedById: chosenRecipient.id,
+        incomeDate,
+        currency,
+        exchangeRate,
+        baseAmountRaw: Math.max(0, Number(args.base_amount) || 0),
+        earnings,
+        deductions,
+        recurring: null,
+        note: typeof args.note === "string" ? args.note.trim() : "",
+        source: "ai",
+      };
+
+      return NextResponse.json({
+        configured: true,
+        provider: "gemini",
+        type: "income_proposal",
+        incomeProposal,
+      });
+    }
+
+    // Branch B2: Income Q&A against RLS-scoped Supabase incomes
+    const queryIncomeCall = fnCalls.find((c) => c.name === "query_incomes");
+    if (queryIncomeCall) {
+      if (!supabase) {
+        return NextResponse.json({ configured: true, fallback: true });
+      }
+      const args = (queryIncomeCall.args ?? {}) as Record<string, unknown>;
+      const dateFrom = typeof args.date_from === "string" ? args.date_from : undefined;
+      const dateTo = typeof args.date_to === "string" ? args.date_to : undefined;
+      const typeFilter =
+        typeof args.income_type === "string" ? args.income_type.toLowerCase() : undefined;
+      const kwFilter =
+        typeof args.keyword === "string" ? args.keyword.trim().toLowerCase() : undefined;
+
+      const incRes = await supabase
+        .from("incomes")
+        .select("*")
+        .order("income_date", { ascending: false })
+        .limit(400);
+
+      const rawRows = (!incRes.error && Array.isArray(incRes.data) ? incRes.data : []) as Record<
+        string,
+        unknown
+      >[];
+
+      let totalBaseGross = 0;
+      let totalBaseDeductions = 0;
+      let totalBaseNet = 0;
+      const byType: Record<string, number> = {};
+      const dedBreakdown: Record<string, number> = {};
+      const itemsSummary: {
+        date: string;
+        title: string;
+        type: string;
+        gross: number;
+        deductions: number;
+        net: number;
+      }[] = [];
+
+      const fromMonth = dateFrom ? dateFrom.slice(0, 7) : undefined;
+      const toMonth = (dateTo || today).slice(0, 7);
+
+      for (const r of rawRows) {
+        if (r.deleted_at) continue;
+        const incType = normalizeIncomeType(r.income_type);
+        if (typeFilter && incType !== typeFilter) continue;
+        const incTitle = String(r.title || "Income");
+        const incPayer = typeof r.payer === "string" ? r.payer : "";
+        const incNote = typeof r.note === "string" ? r.note : "";
+        if (kwFilter && !`${incTitle} ${incPayer} ${incNote}`.toLowerCase().includes(kwFilter)) {
+          continue;
+        }
+        const incDate = String(r.income_date || today);
+        const earnings = normalizeIncomeLineItems(r.earnings);
+        const deductions = normalizeIncomeLineItems(r.deductions);
+        const exRate = Number(r.exchange_rate) || 1;
+        const baseRaw = Number(r.base_amount_raw) || 0;
+        const rec = normalizeIncomeRecurring(r.recurring, incDate);
+        const totals = computeIncomeTotals(baseRaw, earnings, deductions, exRate);
+
+        const pseudoIncome: Income = {
+          id: String(r.id),
+          isShared: Boolean(r.is_shared),
+          incomeType: incType,
+          title: incTitle,
+          payer: incPayer,
+          depositAccount: typeof r.deposit_account === "string" ? r.deposit_account : "",
+          receivedBy: "Member",
+          incomeDate: incDate,
+          currency: (r.currency as CurrencyCode) || "TWD",
+          exchangeRate: exRate,
+          baseAmountRaw: totals.baseAmountRaw,
+          earnings,
+          deductions,
+          grossAmount: totals.grossAmount,
+          netAmount: totals.netAmount,
+          baseNetAmount: totals.baseNetAmount,
+          recurring: rec,
+          note: incNote,
+          source: "manual",
+        };
+
+        let factor = 0;
+        if (!rec) {
+          if (dateFrom && incDate < dateFrom) continue;
+          if (dateTo && incDate > dateTo) continue;
+          factor = 1;
+        } else if (fromMonth && fromMonth === toMonth) {
+          const occ = getIncomeOccurrenceForMonth(pseudoIncome, fromMonth);
+          if (!occ) continue;
+          factor = 1;
+        } else {
+          const sum = getIncomeSummaryToDate(pseudoIncome, dateTo || today);
+          factor = sum.billedCount;
+          if (factor <= 0) continue;
+        }
+
+        const bGross = totals.baseGrossAmount * factor;
+        const bDed = totals.baseDeductionsTotal * factor;
+        const bNet = totals.baseNetAmount * factor;
+        totalBaseGross += bGross;
+        totalBaseDeductions += bDed;
+        totalBaseNet += bNet;
+        byType[incType] = (byType[incType] ?? 0) + bNet;
+        for (const d of deductions) {
+          dedBreakdown[d.label] = (dedBreakdown[d.label] ?? 0) + d.amount * exRate * factor;
+        }
+        itemsSummary.push({
+          date: incDate,
+          title: incTitle,
+          type: incType,
+          gross: Math.round(bGross),
+          deductions: Math.round(bDed),
+          net: Math.round(bNet),
+        });
+      }
+
+      const toolResult = {
+        base_currency: activeLedger.baseCurrency,
+        count: itemsSummary.length,
+        total_gross: Math.round(totalBaseGross),
+        total_deductions: Math.round(totalBaseDeductions),
+        total_net: Math.round(totalBaseNet),
+        formatted_net: formatMoney(totalBaseNet, activeLedger.baseCurrency, locale),
+        by_type: byType,
+        deductions_breakdown: dedBreakdown,
+        items: itemsSummary.slice(0, 20),
+      };
+
+      const modelContent =
+        firstTurn.candidates?.[0]?.content ?? {
+          role: "model",
+          parts: [{ functionCall: queryIncomeCall }],
+        };
+
+      const secondTurn = await ai.models.generateContent({
+        model,
+        contents: [
+          { role: "user", parts: userParts },
+          modelContent,
+          {
+            role: "user",
+            parts: [
+              {
+                functionResponse: {
+                  ...(queryIncomeCall.id ? { id: queryIncomeCall.id } : {}),
+                  name: queryIncomeCall.name || "query_incomes",
+                  response: toolResult,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          systemInstruction,
+          temperature: 0.2,
+        },
+      });
+
+      return NextResponse.json({
+        configured: true,
+        provider: "gemini",
+        type: "answer",
+        text: secondTurn.text || toolResult.formatted_net,
+      });
     }
 
     // Branch B: Spending Q&A against real RLS-scoped Supabase data

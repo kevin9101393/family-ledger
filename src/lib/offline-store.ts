@@ -2,18 +2,25 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CurrencyCode } from "@/lib/currency";
 import {
   createExpenseRecord,
+  createIncomeRecord,
+  createIncomeTemplateRecord,
   createLedgerRecord,
   createLoanRecord,
+  deleteIncomeTemplateRecord,
   softDeleteExpenseRecord,
+  softDeleteIncomeRecord,
   softDeleteLedgerRecord,
   softDeleteLoanRecord,
   updateExpenseRecord,
   updateExpenseRecurring,
+  updateIncomeRecord,
   updateLedgerRecord,
   updateLoanRecord,
   type WorkspaceSnapshot,
 } from "@/lib/supabase/repository";
 import type {
+  IncomeFormInput,
+  IncomeTemplateInput,
   InstallmentPlan,
   LoanFormInput,
   RecurringPlan,
@@ -143,6 +150,39 @@ export type OfflineMutation =
       createdAt: number;
       type: "loan:delete";
       loanId: string;
+    }
+  | {
+      id: string;
+      createdAt: number;
+      type: "income:create";
+      tempId: string;
+      payload: IncomeFormInput & { source: "manual" | "ai" };
+    }
+  | {
+      id: string;
+      createdAt: number;
+      type: "income:update";
+      incomeId: string;
+      payload: IncomeFormInput;
+    }
+  | {
+      id: string;
+      createdAt: number;
+      type: "income:delete";
+      incomeId: string;
+    }
+  | {
+      id: string;
+      createdAt: number;
+      type: "income_template:create";
+      tempId: string;
+      payload: IncomeTemplateInput;
+    }
+  | {
+      id: string;
+      createdAt: number;
+      type: "income_template:delete";
+      templateId: string;
     };
 
 export type NewOfflineMutation =
@@ -155,7 +195,12 @@ export type NewOfflineMutation =
   | Omit<Extract<OfflineMutation, { type: "expense:delete" }>, "id" | "createdAt">
   | Omit<Extract<OfflineMutation, { type: "loan:create" }>, "id" | "createdAt">
   | Omit<Extract<OfflineMutation, { type: "loan:update" }>, "id" | "createdAt">
-  | Omit<Extract<OfflineMutation, { type: "loan:delete" }>, "id" | "createdAt">;
+  | Omit<Extract<OfflineMutation, { type: "loan:delete" }>, "id" | "createdAt">
+  | Omit<Extract<OfflineMutation, { type: "income:create" }>, "id" | "createdAt">
+  | Omit<Extract<OfflineMutation, { type: "income:update" }>, "id" | "createdAt">
+  | Omit<Extract<OfflineMutation, { type: "income:delete" }>, "id" | "createdAt">
+  | Omit<Extract<OfflineMutation, { type: "income_template:create" }>, "id" | "createdAt">
+  | Omit<Extract<OfflineMutation, { type: "income_template:delete" }>, "id" | "createdAt">;
 
 export function isLikelyNetworkError(err: unknown): boolean {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -449,6 +494,54 @@ export function enqueueOfflineMutation(input: NewOfflineMutation): OfflineMutati
       saveOfflineQueue(filtered);
       return filtered;
     }
+  } else if (input.type === "income:update") {
+    if (input.incomeId.startsWith("temp-")) {
+      const idx = next.findIndex(
+        (m) => m.type === "income:create" && m.tempId === input.incomeId
+      );
+      if (idx !== -1) {
+        const existing = next[idx] as Extract<OfflineMutation, { type: "income:create" }>;
+        next[idx] = {
+          ...existing,
+          payload: { ...input.payload, source: existing.payload.source },
+        };
+        saveOfflineQueue(next);
+        return next;
+      }
+    } else {
+      const idx = next.findIndex(
+        (m) => m.type === "income:update" && m.incomeId === input.incomeId
+      );
+      if (idx !== -1) {
+        next[idx] = {
+          ...(next[idx] as Extract<OfflineMutation, { type: "income:update" }>),
+          payload: input.payload,
+          createdAt: Date.now(),
+        };
+        saveOfflineQueue(next);
+        return next;
+      }
+    }
+  } else if (input.type === "income:delete") {
+    if (input.incomeId.startsWith("temp-")) {
+      const filtered = next.filter(
+        (m) =>
+          !(
+            (m.type === "income:create" && m.tempId === input.incomeId) ||
+            (m.type === "income:update" && m.incomeId === input.incomeId)
+          )
+      );
+      saveOfflineQueue(filtered);
+      return filtered;
+    }
+  } else if (input.type === "income_template:delete") {
+    if (input.templateId.startsWith("temp-")) {
+      const filtered = next.filter(
+        (m) => !(m.type === "income_template:create" && m.tempId === input.templateId)
+      );
+      saveOfflineQueue(filtered);
+      return filtered;
+    }
   }
 
   const record = {
@@ -502,6 +595,15 @@ function remapMutationIds(
       return { ...mutation, loanId: resolve(mutation.loanId) };
     case "loan:delete":
       return { ...mutation, loanId: resolve(mutation.loanId) };
+    case "income:create":
+    case "income_template:create":
+      return mutation;
+    case "income:update":
+      return { ...mutation, incomeId: resolve(mutation.incomeId) };
+    case "income:delete":
+      return { ...mutation, incomeId: resolve(mutation.incomeId) };
+    case "income_template:delete":
+      return { ...mutation, templateId: resolve(mutation.templateId) };
   }
 }
 
@@ -607,6 +709,43 @@ export async function flushOfflineQueue(
         case "loan:delete": {
           if (m.loanId.startsWith("temp-")) break;
           await softDeleteLoanRecord(supabase, m.loanId);
+          break;
+        }
+        case "income:create": {
+          const created = await createIncomeRecord(supabase, {
+            ...m.payload,
+            ownerId: ctx.userId,
+            familyId: ctx.familyId,
+          });
+          if (created?.id) {
+            idMap.set(m.tempId, String(created.id));
+          }
+          break;
+        }
+        case "income:update": {
+          if (m.incomeId.startsWith("temp-")) break;
+          await updateIncomeRecord(supabase, m.incomeId, {
+            ...m.payload,
+            familyId: ctx.familyId,
+            fallbackReceivedBy: ctx.userId,
+          });
+          break;
+        }
+        case "income:delete": {
+          if (m.incomeId.startsWith("temp-")) break;
+          await softDeleteIncomeRecord(supabase, m.incomeId);
+          break;
+        }
+        case "income_template:create": {
+          const created = await createIncomeTemplateRecord(supabase, ctx.userId, m.payload);
+          if (created?.id) {
+            idMap.set(m.tempId, created.id);
+          }
+          break;
+        }
+        case "income_template:delete": {
+          if (m.templateId.startsWith("temp-")) break;
+          await deleteIncomeTemplateRecord(supabase, m.templateId);
           break;
         }
       }

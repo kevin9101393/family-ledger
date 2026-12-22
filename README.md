@@ -45,6 +45,12 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 - **Recurring Expenses / Subscriptions:** Track ongoing monthly or yearly subscriptions with optional end dates and cumulative billed totals.
 - **Unified Gesture UX:** Consistent slide-left `[ Edit ][ Delete ]` actions across expenses, ledgers, loans, payment methods, categories, rate changes, and reminders.
 
+### Income Tracking & Payslip Breakdown
+- **Salary, Bonus & Multi-Source Income:** Track monthly salary, bonuses, investments/dividends, side hustles, refunds, and gifts as standalone records with per-entry `Sync with Family` / `Private Only` controls, `Received by` member, employer/payer, deposit account, multi-currency conversion, and optional monthly/yearly recurrence.
+- **Customizable Gross-to-Net Payslips:** Enter a nominal base amount plus unlimited custom `+` earnings/allowances (meal allowance, overtime, transport, full attendance, etc.) and `-` deductions (labor insurance, health insurance, income tax, voluntary pension 6%, 2nd-gen NHI, welfare fee, etc.) with live **Gross → Deductions → Net Pay** calculation and tap-to-expand payslip drawers in the Feed.
+- **1-Tap Reusable Payslip Templates:** Save any salary or bonus layout as a personal template and prefill future paychecks in a single tap.
+- **Unified Cashflow Feed & Stats:** Keep the 5-tab navigation clean — Feed shows signed **Net Balance (`Income − Spending`)** with clickable Income/Spending pills and an `All | Expenses | Income` filter, while Stats adds dedicated **Income** (Gross/Deductions/Net stacked bar, source Donut chart, deductions roll-up) and **Cashflow** (Net Savings & Savings Rate %) tabs.
+
 ### Standalone Loan Tracking
 - **Full Amortization Engine:** Track mortgages, renovation loans, and auto loans with principal, annual rate, loan term, grace period, origination fee, and **Equal Payment (本息平均攤還)** or **Equal Principal (本金平均攤還)** schedules.
 - **Interest Rate History:** Add, edit, or remove mid-term rate changes that re-amortize remaining principal over remaining periods without altering past payments, with a dedicated `Rate` column in the Amortization Schedule.
@@ -125,6 +131,7 @@ Apply SQL migrations in order via the Supabase SQL Editor (`supabase/migrations/
 14. `0014_push_subscriptions.sql` — Web Push subscription storage
 15. `0015_trash_bin.sql` — 30-day soft-delete `deleted_at` columns & indexes on `expenses`, `ledgers`, and `loans`
 16. `0016_single_device_session.sql` — Single active device `active_session_id` column on `profiles` + Realtime publication
+17. `0017_incomes.sql` — Standalone `incomes` (payslip earnings/deductions JSONB + Family Sync RLS + 30-day Trash) and `income_templates` tables + Realtime publication
 
 ---
 

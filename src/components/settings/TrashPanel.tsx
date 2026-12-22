@@ -6,7 +6,8 @@ import { useI18n } from "@/i18n/context";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { LedgerIcon } from "@/lib/ledger-icons";
 import { TRASH_RETENTION_DAYS } from "@/lib/supabase/repository";
-import type { Category, Expense, Ledger, Loan } from "@/types/ledger";
+import { getIncomeTypeMeta } from "@/lib/incomes";
+import type { Category, Expense, Income, Ledger, Loan } from "@/types/ledger";
 import { AnimatedDialog } from "@/components/ui/animated-dialog";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +44,16 @@ type UnifiedTrashItem =
       title: string;
       subtitle: string;
       loan: Loan;
+    }
+  | {
+      kind: "income";
+      id: string;
+      deletedAt: string;
+      title: string;
+      subtitle: string;
+      emoji: string;
+      color: string;
+      income: Income;
     };
 
 function daysLeftForTrash(deletedAt: string): number {
@@ -193,6 +204,14 @@ function SwipeableTrashRow({
               <Landmark className="h-4 w-4" />
             </span>
           )}
+          {item.kind === "income" && (
+            <span
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm"
+              style={{ backgroundColor: `${item.color}22` }}
+            >
+              {item.emoji}
+            </span>
+          )}
           <div className="min-w-0">
             <p className="truncate text-xs font-semibold text-[var(--fl-text)]">
               {item.title}
@@ -224,14 +243,17 @@ interface TrashPanelProps {
   trashedExpenses: Expense[];
   trashedLedgers: Ledger[];
   trashedLoans: Loan[];
+  trashedIncomes?: Income[];
   categories: Category[];
   baseCurrency: CurrencyCode;
   onRestoreExpense: (expense: Expense) => Promise<void> | void;
   onRestoreLedger: (ledger: Ledger) => Promise<void> | void;
   onRestoreLoan: (loan: Loan) => Promise<void> | void;
+  onRestoreIncome?: (income: Income) => Promise<void> | void;
   onPermanentDeleteExpense: (expenseId: string) => Promise<void> | void;
   onPermanentDeleteLedger: (ledgerId: string) => Promise<void> | void;
   onPermanentDeleteLoan: (loanId: string) => Promise<void> | void;
+  onPermanentDeleteIncome?: (incomeId: string) => Promise<void> | void;
   onEmptyTrash: () => Promise<void> | void;
 }
 
@@ -239,14 +261,17 @@ export function TrashPanel({
   trashedExpenses,
   trashedLedgers,
   trashedLoans,
+  trashedIncomes = [],
   categories,
   baseCurrency,
   onRestoreExpense,
   onRestoreLedger,
   onRestoreLoan,
+  onRestoreIncome,
   onPermanentDeleteExpense,
   onPermanentDeleteLedger,
   onPermanentDeleteLoan,
+  onPermanentDeleteIncome,
   onEmptyTrash,
 }: TrashPanelProps) {
   const { locale, t } = useI18n();
@@ -294,8 +319,21 @@ export function TrashPanel({
         loan,
       });
     }
+    for (const inc of trashedIncomes) {
+      const meta = getIncomeTypeMeta(inc.incomeType);
+      list.push({
+        kind: "income",
+        id: inc.id,
+        deletedAt: inc.deletedAt || new Date().toISOString(),
+        title: inc.title,
+        subtitle: `+${formatMoney(inc.netAmount, inc.currency || baseCurrency, locale)} (${inc.incomeDate})`,
+        emoji: meta.emoji,
+        color: meta.color,
+        income: inc,
+      });
+    }
     return list.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
-  }, [trashedExpenses, trashedLedgers, trashedLoans, categories, baseCurrency, locale]);
+  }, [trashedExpenses, trashedLedgers, trashedLoans, trashedIncomes, categories, baseCurrency, locale]);
 
   return (
     <>
@@ -342,7 +380,9 @@ export function TrashPanel({
                     ? t.settings.trashTypeExpense
                     : item.kind === "ledger"
                       ? t.settings.trashTypeLedger
-                      : t.settings.trashTypeLoan;
+                      : item.kind === "loan"
+                        ? t.settings.trashTypeLoan
+                        : t.settings.trashTypeIncome;
 
                 return (
                   <SwipeableTrashRow
@@ -364,7 +404,8 @@ export function TrashPanel({
                       try {
                         if (item.kind === "expense") await onRestoreExpense(item.expense);
                         else if (item.kind === "ledger") await onRestoreLedger(item.ledger);
-                        else await onRestoreLoan(item.loan);
+                        else if (item.kind === "loan") await onRestoreLoan(item.loan);
+                        else if (onRestoreIncome) await onRestoreIncome(item.income);
                       } finally {
                         setBusyKey(null);
                       }
@@ -376,7 +417,10 @@ export function TrashPanel({
                           await onPermanentDeleteExpense(item.id);
                         else if (item.kind === "ledger")
                           await onPermanentDeleteLedger(item.id);
-                        else await onPermanentDeleteLoan(item.id);
+                        else if (item.kind === "loan")
+                          await onPermanentDeleteLoan(item.id);
+                        else if (onPermanentDeleteIncome)
+                          await onPermanentDeleteIncome(item.id);
                       } finally {
                         setBusyKey(null);
                       }
