@@ -1,16 +1,20 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CurrencyCode } from "@/lib/currency";
 import {
+  createCommentRecord,
   createExpenseRecord,
   createIncomeRecord,
   createIncomeTemplateRecord,
   createLedgerRecord,
   createLoanRecord,
+  deleteCommentRecord,
   deleteIncomeTemplateRecord,
   softDeleteExpenseRecord,
   softDeleteIncomeRecord,
   softDeleteLedgerRecord,
   softDeleteLoanRecord,
+  toggleCommentReactionRecord,
+  updateCommentRecord,
   updateExpenseRecord,
   updateExpenseRecurring,
   updateIncomeRecord,
@@ -19,6 +23,8 @@ import {
   type WorkspaceSnapshot,
 } from "@/lib/supabase/repository";
 import type {
+  CommentReactionEmoji,
+  CommentTargetType,
   IncomeFormInput,
   IncomeTemplateInput,
   InstallmentPlan,
@@ -183,6 +189,37 @@ export type OfflineMutation =
       createdAt: number;
       type: "income_template:delete";
       templateId: string;
+    }
+  | {
+      id: string;
+      createdAt: number;
+      type: "comment:create";
+      tempId: string;
+      payload: {
+        targetType: CommentTargetType;
+        targetId: string;
+        body: string;
+      };
+    }
+  | {
+      id: string;
+      createdAt: number;
+      type: "comment:update";
+      commentId: string;
+      body: string;
+    }
+  | {
+      id: string;
+      createdAt: number;
+      type: "comment:delete";
+      commentId: string;
+    }
+  | {
+      id: string;
+      createdAt: number;
+      type: "comment:react";
+      commentId: string;
+      emoji: CommentReactionEmoji;
     };
 
 export type NewOfflineMutation =
@@ -200,7 +237,11 @@ export type NewOfflineMutation =
   | Omit<Extract<OfflineMutation, { type: "income:update" }>, "id" | "createdAt">
   | Omit<Extract<OfflineMutation, { type: "income:delete" }>, "id" | "createdAt">
   | Omit<Extract<OfflineMutation, { type: "income_template:create" }>, "id" | "createdAt">
-  | Omit<Extract<OfflineMutation, { type: "income_template:delete" }>, "id" | "createdAt">;
+  | Omit<Extract<OfflineMutation, { type: "income_template:delete" }>, "id" | "createdAt">
+  | Omit<Extract<OfflineMutation, { type: "comment:create" }>, "id" | "createdAt">
+  | Omit<Extract<OfflineMutation, { type: "comment:update" }>, "id" | "createdAt">
+  | Omit<Extract<OfflineMutation, { type: "comment:delete" }>, "id" | "createdAt">
+  | Omit<Extract<OfflineMutation, { type: "comment:react" }>, "id" | "createdAt">;
 
 export function isLikelyNetworkError(err: unknown): boolean {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -542,6 +583,47 @@ export function enqueueOfflineMutation(input: NewOfflineMutation): OfflineMutati
       saveOfflineQueue(filtered);
       return filtered;
     }
+  } else if (input.type === "comment:update") {
+    if (input.commentId.startsWith("temp-")) {
+      const idx = next.findIndex(
+        (m) => m.type === "comment:create" && m.tempId === input.commentId
+      );
+      if (idx !== -1) {
+        const existing = next[idx] as Extract<OfflineMutation, { type: "comment:create" }>;
+        next[idx] = {
+          ...existing,
+          payload: { ...existing.payload, body: input.body },
+        };
+        saveOfflineQueue(next);
+        return next;
+      }
+    } else {
+      const idx = next.findIndex(
+        (m) => m.type === "comment:update" && m.commentId === input.commentId
+      );
+      if (idx !== -1) {
+        next[idx] = {
+          ...(next[idx] as Extract<OfflineMutation, { type: "comment:update" }>),
+          body: input.body,
+          createdAt: Date.now(),
+        };
+        saveOfflineQueue(next);
+        return next;
+      }
+    }
+  } else if (input.type === "comment:delete") {
+    if (input.commentId.startsWith("temp-")) {
+      const filtered = next.filter(
+        (m) =>
+          !(
+            (m.type === "comment:create" && m.tempId === input.commentId) ||
+            (m.type === "comment:update" && m.commentId === input.commentId) ||
+            (m.type === "comment:react" && m.commentId === input.commentId)
+          )
+      );
+      saveOfflineQueue(filtered);
+      return filtered;
+    }
   }
 
   const record = {
@@ -604,6 +686,20 @@ function remapMutationIds(
       return { ...mutation, incomeId: resolve(mutation.incomeId) };
     case "income_template:delete":
       return { ...mutation, templateId: resolve(mutation.templateId) };
+    case "comment:create":
+      return {
+        ...mutation,
+        payload: {
+          ...mutation.payload,
+          targetId: resolve(mutation.payload.targetId),
+        },
+      };
+    case "comment:update":
+      return { ...mutation, commentId: resolve(mutation.commentId) };
+    case "comment:delete":
+      return { ...mutation, commentId: resolve(mutation.commentId) };
+    case "comment:react":
+      return { ...mutation, commentId: resolve(mutation.commentId) };
   }
 }
 
@@ -746,6 +842,37 @@ export async function flushOfflineQueue(
         case "income_template:delete": {
           if (m.templateId.startsWith("temp-")) break;
           await deleteIncomeTemplateRecord(supabase, m.templateId);
+          break;
+        }
+        case "comment:create": {
+          if (m.payload.targetId.startsWith("temp-")) {
+            failed += 1;
+            continue;
+          }
+          const created = await createCommentRecord(supabase, {
+            targetType: m.payload.targetType,
+            targetId: m.payload.targetId,
+            authorId: ctx.userId,
+            body: m.payload.body,
+          });
+          if (created?.id) {
+            idMap.set(m.tempId, String(created.id));
+          }
+          break;
+        }
+        case "comment:update": {
+          if (m.commentId.startsWith("temp-")) break;
+          await updateCommentRecord(supabase, m.commentId, m.body);
+          break;
+        }
+        case "comment:delete": {
+          if (m.commentId.startsWith("temp-")) break;
+          await deleteCommentRecord(supabase, m.commentId);
+          break;
+        }
+        case "comment:react": {
+          if (m.commentId.startsWith("temp-")) break;
+          await toggleCommentReactionRecord(supabase, m.commentId, m.emoji);
           break;
         }
       }

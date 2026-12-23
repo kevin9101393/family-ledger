@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Landmark, MapPin, Pencil, Repeat, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Landmark, MapPin, MessageCircle, Pencil, Repeat, Trash2 } from "lucide-react";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
   formatInstallmentPillLabel,
@@ -58,6 +58,9 @@ interface SwipeableExpenseRowProps {
   onInspect?: (item: Expense) => void;
   onEdit: (item: Expense) => void;
   onRequestDelete: (item: Expense) => void;
+  commentCount?: number;
+  unreadCommentCount?: number;
+  onOpenComments?: (item: Expense) => void;
 }
 
 export function SwipeableExpenseRow({
@@ -80,6 +83,9 @@ export function SwipeableExpenseRow({
   onInspect,
   onEdit,
   onRequestDelete,
+  commentCount = 0,
+  unreadCommentCount = 0,
+  onOpenComments,
 }: SwipeableExpenseRowProps) {
   const [offsetX, setOffsetX] = useState(isOpen ? -ACTION_WIDTH : 0);
   const [dragging, setDragging] = useState(false);
@@ -350,6 +356,30 @@ export function SwipeableExpenseRow({
                   <UserAvatar name={item.paidBy} avatarUrl={payerAvatarUrl} size="xs" />
                   <span>{item.paidBy}</span>
                 </span>
+                {onOpenComments && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenComments(item);
+                    }}
+                    aria-label={locale === "zh-TW" ? "留言" : "Comments"}
+                    className={cn(
+                      "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold transition active:scale-95",
+                      unreadCommentCount > 0
+                        ? "bg-[var(--fl-accent-soft)] text-[var(--fl-accent)] ring-1 ring-[var(--fl-accent)]/35"
+                        : commentCount > 0
+                          ? "bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)] hover:text-[var(--fl-text)]"
+                          : "text-[var(--fl-text-subtle)] opacity-70 hover:bg-[var(--fl-surface-subtle)] hover:opacity-100"
+                    )}
+                  >
+                    <MessageCircle className="h-3 w-3" />
+                    {commentCount > 0 && <span className="tabular-nums">{commentCount}</span>}
+                    {unreadCommentCount > 0 && (
+                      <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-[var(--fl-accent)]" />
+                    )}
+                  </button>
+                )}
               </div>
               {item.note && (
                 <p className="mt-0.5 truncate text-[11px] text-[var(--fl-text-subtle)]">

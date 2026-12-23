@@ -21,6 +21,7 @@ import {
   WifiOff,
   RefreshCw,
   Wallet,
+  MessageCircle,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { useTheme, type ThemePreference } from "@/components/theme/ThemeProvider";
@@ -83,6 +84,7 @@ import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   createCategoryRecord,
+  createCommentRecord,
   createExpenseRecord,
   createFamilyGroup,
   createIncomeRecord,
@@ -90,6 +92,7 @@ import {
   createLedgerRecord,
   createLoanRecord,
   deleteCategoryRecord,
+  deleteCommentRecord,
   deleteExpenseRecord,
   deleteFamilyGroup,
   deleteIncomeRecord,
@@ -111,7 +114,9 @@ import {
   softDeleteIncomeRecord,
   softDeleteLedgerRecord,
   softDeleteLoanRecord,
+  toggleCommentReactionRecord,
   updateCategoryRecord,
+  updateCommentRecord,
   updateExpenseRecord,
   updateExpenseRecurring,
   updateIncomeRecord,
@@ -140,6 +145,8 @@ import {
 import type {
   Category,
   CategoryFormInput,
+  CommentReactionEmoji,
+  CommentTargetType,
   Expense,
   FamilyInfo,
   Income,
@@ -147,6 +154,7 @@ import type {
   IncomeTemplate,
   IncomeTemplateInput,
   IncomeType,
+  ItemComment,
   Ledger,
   Loan,
   LoanFormInput,
@@ -175,9 +183,21 @@ import {
   NotificationCenterModal,
   type ActiveAlertItem,
   type ActiveCardAlertItem,
+  type CommentNotificationItem,
   type UpcomingCardReminderItem,
   type UpcomingReminderItem,
 } from "@/components/expenses/NotificationCenterModal";
+import {
+  CommentsModal,
+  type CommentSheetTarget,
+} from "@/components/comments/CommentsModal";
+import {
+  applyLocalReactionToggle,
+  getCommentTargetKey,
+  isCommentUnread,
+  loadCommentReadMap,
+  saveCommentReadMap,
+} from "@/lib/comments";
 import { LoanModal } from "@/components/loans/LoanModal";
 import { LoanDetailModal } from "@/components/loans/LoanDetailModal";
 import { SwipeableLoanCard } from "@/components/loans/SwipeableLoanCard";
@@ -422,6 +442,9 @@ export function AppShell() {
   const [loans, setLoans] = useState<Loan[]>([]);
   const [incomes, setIncomes] = useState<Income[]>([]);
   const [incomeTemplates, setIncomeTemplates] = useState<IncomeTemplate[]>([]);
+  const [comments, setComments] = useState<ItemComment[]>([]);
+  const [commentReadMap, setCommentReadMap] = useState<Record<string, string>>({});
+  const [activeCommentTarget, setActiveCommentTarget] = useState<CommentSheetTarget | null>(null);
   const [trashedLedgers, setTrashedLedgers] = useState<Ledger[]>([]);
   const [trashedExpenses, setTrashedExpenses] = useState<Expense[]>([]);
   const [trashedLoans, setTrashedLoans] = useState<Loan[]>([]);
@@ -581,6 +604,7 @@ export function AppShell() {
     setLoans(snapshot.loans);
     setIncomes(snapshot.incomes ?? []);
     setIncomeTemplates(snapshot.incomeTemplates ?? []);
+    setComments(snapshot.comments ?? []);
     setTrashedLedgers(snapshot.trashedLedgers);
     setTrashedExpenses(snapshot.trashedExpenses);
     setTrashedLoans(snapshot.trashedLoans);
@@ -888,6 +912,7 @@ export function AppShell() {
         loans,
         incomes,
         incomeTemplates,
+        comments,
         trashedLedgers,
         trashedExpenses,
         trashedLoans,
@@ -912,6 +937,7 @@ export function AppShell() {
     loans,
     incomes,
     incomeTemplates,
+    comments,
     trashedLedgers,
     trashedExpenses,
     trashedLoans,
@@ -972,6 +998,11 @@ export function AppShell() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "income_templates" },
+        scheduleRealtimeRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "item_comments" },
         scheduleRealtimeRefresh
       )
       .subscribe();
@@ -1718,11 +1749,364 @@ export function AppShell() {
     );
   }, [paymentMethods, expenses, activeLedger.baseCurrency, reminderClockTick]);
 
+  // Hydrate per-item comment read timestamps from localStorage
+  useEffect(() => {
+    setCommentReadMap(loadCommentReadMap());
+  }, []);
+
+  const commentsByTarget = useMemo(() => {
+    const map = new Map<string, ItemComment[]>();
+    for (const c of comments) {
+      const key = getCommentTargetKey(c.targetType, c.targetId);
+      const list = map.get(key);
+      if (list) {
+        list.push(c);
+      } else {
+        map.set(key, [c]);
+      }
+    }
+    return map;
+  }, [comments]);
+
+  const effectiveCommentUserId = userId ?? "local-user";
+
+  const getCommentStats = useCallback(
+    (targetType: CommentTargetType, targetId: string) => {
+      const list = commentsByTarget.get(getCommentTargetKey(targetType, targetId)) ?? [];
+      let unread = 0;
+      for (const c of list) {
+        if (isCommentUnread(c, effectiveCommentUserId, commentReadMap)) {
+          unread += 1;
+        }
+      }
+      return { count: list.length, unread };
+    },
+    [commentsByTarget, effectiveCommentUserId, commentReadMap]
+  );
+
+  const markCommentTargetRead = useCallback(
+    (targetType: CommentTargetType, targetId: string) => {
+      const key = getCommentTargetKey(targetType, targetId);
+      const nowIso = new Date().toISOString();
+      setCommentReadMap((prev) => {
+        const next = { ...prev, [key]: nowIso };
+        saveCommentReadMap(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const buildCommentTarget = useCallback(
+    (targetType: CommentTargetType, targetId: string): CommentSheetTarget | null => {
+      if (targetType === "expense") {
+        const exp = expenses.find((e) => e.id === targetId);
+        if (!exp) return null;
+        const cat = categories.find((c) => c.id === exp.categoryId);
+        const led = ledgers.find((l) => l.id === exp.ledgerId);
+        return {
+          targetType: "expense",
+          targetId: exp.id,
+          title: exp.title || (locale === "zh-TW" ? cat?.nameZh : cat?.nameEn) || "Expense",
+          subtitle: `${formatMoney(exp.amount, exp.currency, locale)} · ${exp.expenseDate}`,
+          emoji: cat?.emoji ?? "💸",
+          isShared: led?.isShared,
+        };
+      }
+      if (targetType === "income") {
+        const inc = incomes.find((i) => i.id === targetId);
+        if (!inc) return null;
+        const meta = getIncomeTypeMeta(inc.incomeType);
+        return {
+          targetType: "income",
+          targetId: inc.id,
+          title: inc.title,
+          subtitle: `+${formatMoney(inc.netAmount, inc.currency, locale)} · ${inc.incomeDate}`,
+          emoji: meta.emoji,
+          isShared: inc.isShared,
+        };
+      }
+      if (targetType === "loan") {
+        const loan = loans.find((l) => l.id === targetId);
+        if (!loan) return null;
+        return {
+          targetType: "loan",
+          targetId: loan.id,
+          title: loan.name,
+          subtitle: `${formatMoney(loan.principal, loan.currency, locale)} · ${loan.annualRate}%`,
+          emoji: "🏦",
+          isShared: loan.isShared,
+        };
+      }
+      if (targetType === "ledger") {
+        const led = ledgers.find((l) => l.id === targetId);
+        if (!led) return null;
+        return {
+          targetType: "ledger",
+          targetId: led.id,
+          title: locale === "zh-TW" ? led.nameZh : led.nameEn,
+          subtitle: led.dateRange || led.defaultEntryCurrency,
+          emoji: "📒",
+          isShared: led.isShared,
+        };
+      }
+      return null;
+    },
+    [expenses, categories, ledgers, incomes, loans, locale]
+  );
+
+  const openCommentsFor = useCallback(
+    (target: CommentSheetTarget) => {
+      setActiveCommentTarget(target);
+      markCommentTargetRead(target.targetType, target.targetId);
+    },
+    [markCommentTargetRead]
+  );
+
+  // Keep open comment target marked read when new realtime comments arrive while viewing
+  useEffect(() => {
+    if (!activeCommentTarget) return;
+    const list =
+      commentsByTarget.get(
+        getCommentTargetKey(activeCommentTarget.targetType, activeCommentTarget.targetId)
+      ) ?? [];
+    if (list.some((c) => isCommentUnread(c, effectiveCommentUserId, commentReadMap))) {
+      markCommentTargetRead(activeCommentTarget.targetType, activeCommentTarget.targetId);
+    }
+  }, [activeCommentTarget, commentsByTarget, effectiveCommentUserId, commentReadMap, markCommentTargetRead]);
+
+  const commentAlerts: CommentNotificationItem[] = useMemo(() => {
+    const recentOthers = comments
+      .filter((c) => c.authorId !== effectiveCommentUserId)
+      .slice()
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const items: CommentNotificationItem[] = [];
+    for (const c of recentOthers) {
+      const targetInfo = buildCommentTarget(c.targetType, c.targetId);
+      if (!targetInfo) continue;
+      items.push({
+        comment: c,
+        targetTitle: targetInfo.title,
+        targetEmoji: targetInfo.emoji,
+        isUnread: isCommentUnread(c, effectiveCommentUserId, commentReadMap),
+      });
+      if (items.length >= 25) break;
+    }
+    return items;
+  }, [comments, effectiveCommentUserId, commentReadMap, buildCommentTarget]);
+
+  const handleAddComment = useCallback(
+    async (targetType: CommentTargetType, targetId: string, body: string) => {
+      const trimmed = body.trim();
+      if (!trimmed) return;
+      const nowIso = new Date().toISOString();
+      const tempId = `temp-comment-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const optimistic: ItemComment = {
+        id: tempId,
+        targetType,
+        targetId,
+        authorId: effectiveCommentUserId,
+        authorName: displayName || (locale === "zh-TW" ? "我" : "Me"),
+        authorAvatarUrl: avatarUrl,
+        body: trimmed,
+        reactions: {},
+        editedAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      setComments((prev) => [...prev, optimistic]);
+      markCommentTargetRead(targetType, targetId);
+
+      if (!liveMode || !userId) return;
+
+      if (isBrowserOffline() || targetId.startsWith("temp-")) {
+        queueOfflineChange({
+          type: "comment:create",
+          tempId,
+          payload: { targetType, targetId, body: trimmed },
+        });
+        return;
+      }
+
+      const supabase = createClient();
+      if (!supabase) return;
+
+      inFlightWritesRef.current += 1;
+      try {
+        const created = await createCommentRecord(supabase, {
+          targetType,
+          targetId,
+          authorId: userId,
+          body: trimmed,
+        });
+        suppressRealtimeUntilRef.current = Date.now() + 1200;
+        if (created?.id) {
+          setComments((prev) =>
+            prev.map((c) =>
+              c.id === tempId
+                ? {
+                    ...c,
+                    id: String(created.id),
+                    createdAt: String(created.created_at ?? nowIso),
+                    updatedAt: String(created.updated_at ?? nowIso),
+                  }
+                : c
+            )
+          );
+          // Fire-and-forget lock-screen Web Push to other shared family members
+          void fetch("/api/comments/notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ targetType, targetId, body: trimmed }),
+          }).catch(() => {});
+        }
+      } catch (err) {
+        if (isLikelyNetworkError(err)) {
+          queueOfflineChange({
+            type: "comment:create",
+            tempId,
+            payload: { targetType, targetId, body: trimmed },
+          });
+          return;
+        }
+        setComments((prev) => prev.filter((c) => c.id !== tempId));
+        throw err;
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    },
+    [effectiveCommentUserId, userId, displayName, avatarUrl, locale, liveMode, markCommentTargetRead, queueOfflineChange]
+  );
+
+  const handleEditComment = useCallback(
+    async (commentId: string, body: string) => {
+      const trimmed = body.trim();
+      if (!trimmed) return;
+      const prevComment = comments.find((c) => c.id === commentId);
+      const nowIso = new Date().toISOString();
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === commentId
+            ? { ...c, body: trimmed, editedAt: nowIso, updatedAt: nowIso }
+            : c
+        )
+      );
+
+      if (!liveMode) return;
+
+      if (isBrowserOffline() || commentId.startsWith("temp-")) {
+        queueOfflineChange({ type: "comment:update", commentId, body: trimmed });
+        return;
+      }
+
+      const supabase = createClient();
+      if (!supabase) return;
+
+      inFlightWritesRef.current += 1;
+      try {
+        await updateCommentRecord(supabase, commentId, trimmed);
+        suppressRealtimeUntilRef.current = Date.now() + 1200;
+      } catch (err) {
+        if (isLikelyNetworkError(err)) {
+          queueOfflineChange({ type: "comment:update", commentId, body: trimmed });
+          return;
+        }
+        if (prevComment) {
+          setComments((prev) => prev.map((c) => (c.id === commentId ? prevComment : c)));
+        }
+        throw err;
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    },
+    [comments, liveMode, queueOfflineChange]
+  );
+
+  const handleDeleteComment = useCallback(
+    async (commentId: string) => {
+      const prevComment = comments.find((c) => c.id === commentId);
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+
+      if (!liveMode) return;
+
+      if (isBrowserOffline() || commentId.startsWith("temp-")) {
+        queueOfflineChange({ type: "comment:delete", commentId });
+        return;
+      }
+
+      const supabase = createClient();
+      if (!supabase) return;
+
+      inFlightWritesRef.current += 1;
+      try {
+        await deleteCommentRecord(supabase, commentId);
+        suppressRealtimeUntilRef.current = Date.now() + 1200;
+      } catch (err) {
+        if (isLikelyNetworkError(err)) {
+          queueOfflineChange({ type: "comment:delete", commentId });
+          return;
+        }
+        if (prevComment) {
+          setComments((prev) => [...prev, prevComment]);
+        }
+        throw err;
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    },
+    [comments, liveMode, queueOfflineChange]
+  );
+
+  const handleToggleCommentReaction = useCallback(
+    async (commentId: string, emoji: CommentReactionEmoji) => {
+      const prevComment = comments.find((c) => c.id === commentId);
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === commentId
+            ? { ...c, reactions: applyLocalReactionToggle(c.reactions, emoji, effectiveCommentUserId) }
+            : c
+        )
+      );
+
+      if (!liveMode || !userId) return;
+
+      if (isBrowserOffline() || commentId.startsWith("temp-")) {
+        queueOfflineChange({ type: "comment:react", commentId, emoji }, false);
+        return;
+      }
+
+      const supabase = createClient();
+      if (!supabase) return;
+
+      inFlightWritesRef.current += 1;
+      try {
+        const updatedReactions = await toggleCommentReactionRecord(supabase, commentId, emoji);
+        suppressRealtimeUntilRef.current = Date.now() + 1200;
+        setComments((prev) =>
+          prev.map((c) => (c.id === commentId ? { ...c, reactions: updatedReactions } : c))
+        );
+      } catch (err) {
+        if (isLikelyNetworkError(err)) {
+          queueOfflineChange({ type: "comment:react", commentId, emoji }, false);
+          return;
+        }
+        if (prevComment) {
+          setComments((prev) => prev.map((c) => (c.id === commentId ? prevComment : c)));
+        }
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    },
+    [comments, effectiveCommentUserId, userId, liveMode, queueOfflineChange]
+  );
+
   const unreadNotificationCount = useMemo(
     () =>
       activeRenewalAlerts.filter((item) => item.isUnread).length +
-      activeCardAlerts.filter((item) => item.isUnread).length,
-    [activeRenewalAlerts, activeCardAlerts]
+      activeCardAlerts.filter((item) => item.isUnread).length +
+      commentAlerts.filter((item) => item.isUnread).length,
+    [activeRenewalAlerts, activeCardAlerts, commentAlerts]
   );
 
   const handleMarkReminderRead = useCallback(
@@ -1742,7 +2126,18 @@ export function AppShell() {
       merged.add(item.alert.readKey);
     }
     persistReadReminderKeys(Array.from(merged));
-  }, [readReminderKeys, activeRenewalAlerts, activeCardAlerts, persistReadReminderKeys]);
+    if (commentAlerts.some((c) => c.isUnread)) {
+      const nowIso = new Date().toISOString();
+      setCommentReadMap((prev) => {
+        const next = { ...prev };
+        for (const item of commentAlerts) {
+          next[getCommentTargetKey(item.comment.targetType, item.comment.targetId)] = nowIso;
+        }
+        saveCommentReadMap(next);
+        return next;
+      });
+    }
+  }, [readReminderKeys, activeRenewalAlerts, activeCardAlerts, commentAlerts, persistReadReminderKeys]);
 
   const handleKeepRenewSubscription = async (
     expense: Expense,
@@ -3612,31 +4007,61 @@ export function AppShell() {
             />
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setBellAnimKey((k) => k + 1);
-              setSwitcherOpen(false);
-              setNotificationsOpen(true);
-            }}
-            aria-label={t.notifications.bellLabel}
-            className={cn(
-              "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-90",
-              unreadNotificationCount > 0
-                ? "bg-[var(--fl-warning-soft)] text-[var(--fl-warning)]"
-                : "bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)] hover:text-[var(--fl-text)]"
-            )}
-          >
-            <Bell
-              key={bellAnimKey}
-              className={cn("h-4.5 w-4.5", bellAnimKey > 0 && "fl-bell-ring")}
-            />
-            {unreadNotificationCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-[var(--fl-danger)] px-1 text-[10px] leading-none font-bold text-white ring-2 ring-[var(--fl-surface)]">
-                {unreadNotificationCount > 9 ? "9+" : unreadNotificationCount}
-              </span>
-            )}
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {!isCentral && !isIncomeView && (() => {
+              const ledStats = getCommentStats("ledger", activeLedger.id);
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSwitcherOpen(false);
+                    const target = buildCommentTarget("ledger", activeLedger.id);
+                    if (target) openCommentsFor(target);
+                  }}
+                  aria-label={t.comments.title}
+                  className={cn(
+                    "relative flex h-9 items-center justify-center gap-1 rounded-full px-2.5 text-xs font-semibold transition active:scale-90",
+                    ledStats.unread > 0
+                      ? "bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
+                      : "bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)] hover:text-[var(--fl-text)]"
+                  )}
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  {ledStats.count > 0 && (
+                    <span className="tabular-nums">{ledStats.count}</span>
+                  )}
+                  {ledStats.unread > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[var(--fl-accent)] ring-2 ring-[var(--fl-surface)]" />
+                  )}
+                </button>
+              );
+            })()}
+            <button
+              type="button"
+              onClick={() => {
+                setBellAnimKey((k) => k + 1);
+                setSwitcherOpen(false);
+                setNotificationsOpen(true);
+              }}
+              aria-label={t.notifications.bellLabel}
+              className={cn(
+                "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-90",
+                unreadNotificationCount > 0
+                  ? "bg-[var(--fl-warning-soft)] text-[var(--fl-warning)]"
+                  : "bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)] hover:text-[var(--fl-text)]"
+              )}
+            >
+              <Bell
+                key={bellAnimKey}
+                className={cn("h-4.5 w-4.5", bellAnimKey > 0 && "fl-bell-ring")}
+              />
+              {unreadNotificationCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-[var(--fl-danger)] px-1 text-[10px] leading-none font-bold text-white ring-2 ring-[var(--fl-surface)]">
+                  {unreadNotificationCount > 9 ? "9+" : unreadNotificationCount}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Ledger Switcher Dropdown */}
@@ -4097,6 +4522,12 @@ export function AppShell() {
                                 setAddExpenseOpen(true);
                               }}
                               onRequestDelete={(inc) => setPendingDeleteIncome(inc)}
+                              commentCount={getCommentStats("income", incRow.income.id).count}
+                              unreadCommentCount={getCommentStats("income", incRow.income.id).unread}
+                              onOpenComments={(inc) => {
+                                const target = buildCommentTarget("income", inc.id);
+                                if (target) openCommentsFor(target);
+                              }}
                             />
                           );
                         }
@@ -4174,6 +4605,22 @@ export function AppShell() {
                               } else {
                                 setPendingDeleteExpense(expense);
                               }
+                            }}
+                            commentCount={
+                              row.loan
+                                ? getCommentStats("loan", row.loan.id).count
+                                : getCommentStats("expense", item.id).count
+                            }
+                            unreadCommentCount={
+                              row.loan
+                                ? getCommentStats("loan", row.loan.id).unread
+                                : getCommentStats("expense", item.id).unread
+                            }
+                            onOpenComments={(expense) => {
+                              const target = row.loan
+                                ? buildCommentTarget("loan", row.loan.id)
+                                : buildCommentTarget("expense", expense.id);
+                              if (target) openCommentsFor(target);
                             }}
                           />
                         );
@@ -4297,6 +4744,12 @@ export function AppShell() {
                   }}
                   onToggleSync={() => handleToggleLedgerSync(l)}
                   onRequestDelete={() => setPendingDeleteLedger(l)}
+                  commentCount={getCommentStats("ledger", l.id).count}
+                  unreadCommentCount={getCommentStats("ledger", l.id).unread}
+                  onOpenComments={() => {
+                    const target = buildCommentTarget("ledger", l.id);
+                    if (target) openCommentsFor(target);
+                  }}
                 />
               );
             })}
@@ -4381,6 +4834,12 @@ export function AppShell() {
                     }}
                     onToggleSync={handleToggleLoanSync}
                     onRequestDelete={(target) => setPendingDeleteLoan(target)}
+                    commentCount={getCommentStats("loan", loan.id).count}
+                    unreadCommentCount={getCommentStats("loan", loan.id).unread}
+                    onOpenComments={(targetLoan) => {
+                      const target = buildCommentTarget("loan", targetLoan.id);
+                      if (target) openCommentsFor(target);
+                    }}
                   />
                 );
               })
@@ -5181,7 +5640,7 @@ export function AppShell() {
             {/* Foldable Family Group Pairing & Management Panel */}
             <FamilyPanel
               family={family}
-              currentUserId={userId}
+              currentUserId={effectiveCommentUserId}
               onCreateFamily={handleCreateFamily}
               onJoinFamily={handleJoinFamily}
               onRenameFamily={handleRenameFamily}
@@ -5296,7 +5755,7 @@ export function AppShell() {
               paymentMethods={paymentMethods}
               categories={categories}
               payers={payers}
-              currentUserId={userId}
+              currentUserId={effectiveCommentUserId}
               expenses={expenses}
               isOnline={isOnline}
               onConfirmExpense={(p) => handleSaveExpense(p, "ai")}
@@ -5336,7 +5795,7 @@ export function AppShell() {
         categories={categories}
         payers={payers}
         paymentMethods={paymentMethods}
-        currentUserId={userId}
+        currentUserId={effectiveCommentUserId}
         editingExpense={editingExpense}
         editingIncome={editingIncome}
         incomeTemplates={incomeTemplates}
@@ -5364,6 +5823,7 @@ export function AppShell() {
         upcomingReminders={upcomingScheduledReminders}
         activeCardAlerts={activeCardAlerts}
         upcomingCardReminders={upcomingCardReminders}
+        commentAlerts={commentAlerts}
         baseCurrency={activeLedger.baseCurrency}
         onKeepRenew={handleKeepRenewSubscription}
         onCancelSubscription={handleCancelSubscription}
@@ -5378,6 +5838,14 @@ export function AppShell() {
         onOpenCardSettings={() => {
           setNotificationsOpen(false);
           setActiveTab("settings");
+        }}
+        onOpenCommentAlert={(entry) => {
+          setNotificationsOpen(false);
+          const target = buildCommentTarget(
+            entry.comment.targetType,
+            entry.comment.targetId
+          );
+          if (target) openCommentsFor(target);
         }}
       />
 
@@ -5398,7 +5866,7 @@ export function AppShell() {
         categories={categories}
         payers={payers}
         paymentMethods={paymentMethods}
-        currentUserId={userId}
+        currentUserId={effectiveCommentUserId}
         editingLoan={editingLoan}
         onClose={() => {
           setLoanModalOpen(false);
@@ -5415,6 +5883,38 @@ export function AppShell() {
           setEditingLoan(loan);
           setLoanModalOpen(true);
         }}
+        commentCount={
+          inspectingLoan ? getCommentStats("loan", inspectingLoan.id).count : 0
+        }
+        unreadCommentCount={
+          inspectingLoan ? getCommentStats("loan", inspectingLoan.id).unread : 0
+        }
+        onOpenComments={(loan) => {
+          const target = buildCommentTarget("loan", loan.id);
+          if (target) openCommentsFor(target);
+        }}
+      />
+
+      <CommentsModal
+        open={Boolean(activeCommentTarget)}
+        target={activeCommentTarget}
+        comments={
+          activeCommentTarget
+            ? (commentsByTarget.get(
+                getCommentTargetKey(
+                  activeCommentTarget.targetType,
+                  activeCommentTarget.targetId
+                )
+              ) ?? [])
+            : []
+        }
+        currentUserId={effectiveCommentUserId}
+        members={payers}
+        onClose={() => setActiveCommentTarget(null)}
+        onAddComment={handleAddComment}
+        onEditComment={handleEditComment}
+        onDeleteComment={handleDeleteComment}
+        onToggleReaction={handleToggleCommentReaction}
       />
 
       {/* Delete Loan Confirmation Modal */}

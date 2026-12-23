@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Pencil, Trash2 } from "lucide-react";
+import { MessageCircle, Pencil, Trash2 } from "lucide-react";
 import { LedgerIcon } from "@/lib/ledger-icons";
 import type { Ledger } from "@/types/ledger";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +25,9 @@ interface SwipeableLedgerCardProps {
   onEdit: () => void;
   onToggleSync: () => void;
   onRequestDelete: () => void;
+  commentCount?: number;
+  unreadCommentCount?: number;
+  onOpenComments?: () => void;
 }
 
 export function SwipeableLedgerCard({
@@ -42,6 +45,9 @@ export function SwipeableLedgerCard({
   onEdit,
   onToggleSync,
   onRequestDelete,
+  commentCount = 0,
+  unreadCommentCount = 0,
+  onOpenComments,
 }: SwipeableLedgerCardProps) {
   const [offsetX, setOffsetX] = useState(isOpen ? -ACTION_WIDTH : 0);
   const [dragging, setDragging] = useState(false);
@@ -192,7 +198,31 @@ export function SwipeableLedgerCard({
             </div>
           </button>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onOpenComments && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenComments();
+                }}
+                aria-label="Comments"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold transition active:scale-95",
+                  unreadCommentCount > 0
+                    ? "border-[var(--fl-accent)]/40 bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
+                    : commentCount > 0
+                      ? "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)]"
+                      : "border-transparent bg-[var(--fl-surface-subtle)]/70 text-[var(--fl-text-subtle)] hover:text-[var(--fl-text)]"
+                )}
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                {commentCount > 0 && <span className="tabular-nums">{commentCount}</span>}
+                {unreadCommentCount > 0 && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--fl-accent)]" />
+                )}
+              </button>
+            )}
             <Badge variant={ledger.isShared ? "success" : "muted"}>
               {ledger.isShared ? sharedLabel : privateLabel}
             </Badge>

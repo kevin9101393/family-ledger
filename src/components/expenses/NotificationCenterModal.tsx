@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Clock,
   CreditCard,
+  MessageCircle,
   X,
   XCircle,
 } from "lucide-react";
@@ -34,7 +35,9 @@ import {
   getSheetMotionClass,
   useAnimatedPresence,
 } from "@/lib/use-animated-presence";
-import type { Category, Expense, PaymentMethodItem, RecurringReminderRule } from "@/types/ledger";
+import { formatCommentTime } from "@/lib/comments";
+import { UserAvatar } from "@/components/ui/user-avatar";
+import type { Category, Expense, ItemComment, PaymentMethodItem, RecurringReminderRule } from "@/types/ledger";
 
 export interface ActiveAlertItem {
   expense: Expense;
@@ -65,6 +68,13 @@ export interface UpcomingCardReminderItem {
   recordedSpendBase: number;
 }
 
+export interface CommentNotificationItem {
+  comment: ItemComment;
+  targetTitle: string;
+  targetEmoji?: string;
+  isUnread: boolean;
+}
+
 interface NotificationCenterModalProps {
   open: boolean;
   onClose: () => void;
@@ -72,6 +82,7 @@ interface NotificationCenterModalProps {
   upcomingReminders: UpcomingReminderItem[];
   activeCardAlerts?: ActiveCardAlertItem[];
   upcomingCardReminders?: UpcomingCardReminderItem[];
+  commentAlerts?: CommentNotificationItem[];
   baseCurrency: CurrencyCode;
   onKeepRenew: (expense: Expense, nextBillingDate: string) => Promise<void> | void;
   onCancelSubscription: (expense: Expense, nextBillingDate: string) => Promise<void> | void;
@@ -80,6 +91,7 @@ interface NotificationCenterModalProps {
   onMarkAllRead: () => void;
   onEditExpense: (expense: Expense) => void;
   onOpenCardSettings?: () => void;
+  onOpenCommentAlert?: (item: CommentNotificationItem) => void;
 }
 
 export function NotificationCenterModal({
@@ -89,6 +101,7 @@ export function NotificationCenterModal({
   upcomingReminders,
   activeCardAlerts = [],
   upcomingCardReminders = [],
+  commentAlerts = [],
   baseCurrency,
   onKeepRenew,
   onCancelSubscription,
@@ -97,6 +110,7 @@ export function NotificationCenterModal({
   onMarkAllRead,
   onEditExpense,
   onOpenCardSettings,
+  onOpenCommentAlert,
 }: NotificationCenterModalProps) {
   const { locale, t } = useI18n();
   const [mounted, setMounted] = useState(false);
@@ -179,7 +193,9 @@ export function NotificationCenterModal({
     })),
   ].sort((a, b) => a.dateTimeKey.localeCompare(b.dateTimeKey));
 
-  const unreadCount = combinedActive.filter((a) => a.isUnread).length;
+  const unreadCount =
+    combinedActive.filter((a) => a.isUnread).length +
+    commentAlerts.filter((c) => c.isUnread).length;
   const todayYmd = getTodayLocalYmd();
   const tomorrowYmd = subtractDaysYmd(todayYmd, -1);
 
@@ -276,6 +292,68 @@ export function NotificationCenterModal({
 
           {/* Scrollable Body */}
           <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4">
+            {/* Section 0: Shared Family Comments */}
+            {commentAlerts.length > 0 && (
+              <section className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold tracking-wide text-[var(--fl-text-muted)] uppercase">
+                    {t.comments.notificationsSection}
+                  </h3>
+                  <span className="text-[11px] font-semibold text-[var(--fl-text-muted)]">
+                    {commentAlerts.length}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {commentAlerts.map((entry) => (
+                    <button
+                      key={entry.comment.id}
+                      type="button"
+                      onClick={() => onOpenCommentAlert?.(entry)}
+                      className={cn(
+                        "flex w-full items-start gap-2.5 rounded-[var(--fl-radius-md)] border p-3 text-left transition active:scale-[0.99]",
+                        entry.isUnread
+                          ? "border-[var(--fl-accent)]/40 bg-[var(--fl-accent-soft)]/70"
+                          : "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/70 hover:bg-[var(--fl-surface-subtle)]"
+                      )}
+                    >
+                      <UserAvatar
+                        name={entry.comment.authorName}
+                        avatarUrl={entry.comment.authorAvatarUrl}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            {entry.isUnread && (
+                              <span
+                                aria-hidden="true"
+                                className="h-2 w-2 shrink-0 rounded-full bg-[var(--fl-accent)]"
+                              />
+                            )}
+                            <span className="truncate text-xs font-bold text-[var(--fl-text)]">
+                              {entry.comment.authorName}
+                            </span>
+                            <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-[var(--fl-text-muted)]">
+                              <MessageCircle className="h-3 w-3" />
+                              {formatCommentTime(entry.comment.createdAt, locale)}
+                            </span>
+                          </div>
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fl-text-subtle)]" />
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] font-semibold text-[var(--fl-text-muted)]">
+                          {entry.targetEmoji ? `${entry.targetEmoji} ` : ""}
+                          {entry.targetTitle}
+                        </p>
+                        <p className="mt-1 line-clamp-2 text-xs text-[var(--fl-text)]">
+                          {entry.comment.body}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {/* Section A: Active Alerts */}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">

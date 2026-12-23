@@ -420,5 +420,28 @@
     "ledgerBadge": "收入",
     "ledgerEmptySub": "追蹤薪資、獎金與各項收入明細",
     "ledgerRecords": "筆紀錄"
+  },
+  "comments": {
+    "title": "留言討論",
+    "targetExpense": "支出",
+    "targetIncome": "收入",
+    "targetLoan": "貸款",
+    "targetLedger": "帳本",
+    "emptyTitle": "尚無留言",
+    "emptySharedHint": "與共享此項目的家庭成員留言討論吧！",
+    "emptyPrivateHint": "可在此為自己記錄附時間戳記的後續備忘。",
+    "placeholder": "輸入留言內容…",
+    "send": "送出留言",
+    "edit": "編輯",
+    "delete": "刪除",
+    "save": "儲存",
+    "cancel": "取消",
+    "close": "關閉",
+    "edited": "已編輯",
+    "addReaction": "新增表情符號回應",
+    "notificationsSection": "家庭留言",
+    "failedToPost": "留言送出失敗，請確認已執行資料庫遷移 0018。",
+    "failedToEdit": "更新留言失敗。",
+    "failedToDelete": "刪除留言失敗。"
   }
 }

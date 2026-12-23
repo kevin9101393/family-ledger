@@ -420,5 +420,28 @@
     "ledgerBadge": "Income",
     "ledgerEmptySub": "Track salaries, bonuses & payslips",
     "ledgerRecords": "records"
+  },
+  "comments": {
+    "title": "Comments",
+    "targetExpense": "Expense",
+    "targetIncome": "Income",
+    "targetLoan": "Loan",
+    "targetLedger": "Ledger",
+    "emptyTitle": "No comments yet",
+    "emptySharedHint": "Start a conversation with family members who share this item.",
+    "emptyPrivateHint": "Jot down timestamped follow-up notes for yourself.",
+    "placeholder": "Write a comment...",
+    "send": "Send comment",
+    "edit": "Edit",
+    "delete": "Delete",
+    "save": "Save",
+    "cancel": "Cancel",
+    "close": "Close",
+    "edited": "edited",
+    "addReaction": "Add reaction",
+    "notificationsSection": "Family Comments",
+    "failedToPost": "Couldn't post comment. Make sure SQL migration 0018 is applied.",
+    "failedToEdit": "Couldn't update comment.",
+    "failedToDelete": "Couldn't delete comment."
   }
 }

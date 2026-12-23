@@ -284,3 +284,21 @@ export interface IncomeTemplateInput {
 export interface ProposedIncome extends IncomeFormInput {
   source?: "manual" | "ai";
 }
+
+export type CommentTargetType = "expense" | "income" | "loan" | "ledger";
+export type CommentReactionEmoji = "👍" | "❤️" | "😂" | "✅";
+
+export interface ItemComment {
+  id: string;
+  targetType: CommentTargetType;
+  targetId: string;
+  authorId: string;
+  authorName: string;
+  authorAvatarUrl?: string | null;
+  body: string;
+  /** Map of emoji -> array of user IDs who reacted */
+  reactions: Partial<Record<CommentReactionEmoji, string[]>>;
+  editedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

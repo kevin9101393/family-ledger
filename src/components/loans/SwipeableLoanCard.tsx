@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Landmark, Lock, Pencil, Trash2, Users } from "lucide-react";
+import { Landmark, Lock, MessageCircle, Pencil, Trash2, Users } from "lucide-react";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { summarizeLoan } from "@/lib/loans";
 import { AnimatedBar } from "@/components/ui/animated-bar";
@@ -28,6 +28,9 @@ interface SwipeableLoanCardProps {
   onEdit: (loan: Loan) => void;
   onToggleSync: (loan: Loan) => void;
   onRequestDelete: (loan: Loan) => void;
+  commentCount?: number;
+  unreadCommentCount?: number;
+  onOpenComments?: (loan: Loan) => void;
 }
 
 export function SwipeableLoanCard({
@@ -46,6 +49,9 @@ export function SwipeableLoanCard({
   onEdit,
   onToggleSync,
   onRequestDelete,
+  commentCount = 0,
+  unreadCommentCount = 0,
+  onOpenComments,
 }: SwipeableLoanCardProps) {
   const actionWidth = isOwner ? DUAL_ACTION_WIDTH : SINGLE_ACTION_WIDTH;
   const openThreshold = isOwner ? 44 : 36;
@@ -222,7 +228,31 @@ export function SwipeableLoanCard({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onOpenComments && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenComments(loan);
+                }}
+                aria-label={locale === "zh-TW" ? "留言" : "Comments"}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition active:scale-95",
+                  unreadCommentCount > 0
+                    ? "border-[var(--fl-accent)]/40 bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
+                    : commentCount > 0
+                      ? "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)]"
+                      : "border-transparent bg-[var(--fl-surface-subtle)]/70 text-[var(--fl-text-subtle)] hover:text-[var(--fl-text)]"
+                )}
+              >
+                <MessageCircle className="h-3 w-3" />
+                {commentCount > 0 && <span className="tabular-nums">{commentCount}</span>}
+                {unreadCommentCount > 0 && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--fl-accent)]" />
+                )}
+              </button>
+            )}
             <Badge variant={loan.isShared ? "success" : "muted"} className="text-[10px]">
               {loan.isShared ? (
                 <>

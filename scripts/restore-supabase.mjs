@@ -27,6 +27,7 @@ const RESTORE_ORDER = [
   "loans",
   "incomes",
   "income_templates",
+  "item_comments",
   "push_subscriptions",
 ];
 

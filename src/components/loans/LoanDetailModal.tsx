@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Landmark, Lock, Pencil, TrendingUp, Users, X } from "lucide-react";
+import { Landmark, Lock, MessageCircle, Pencil, TrendingUp, Users, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { normalizeLoanRateChanges, summarizeLoan } from "@/lib/loans";
@@ -21,6 +21,9 @@ interface LoanDetailModalProps {
   baseCurrency: CurrencyCode;
   onClose: () => void;
   onEdit: (loan: Loan) => void;
+  commentCount?: number;
+  unreadCommentCount?: number;
+  onOpenComments?: (loan: Loan) => void;
 }
 
 export function LoanDetailModal({
@@ -28,6 +31,9 @@ export function LoanDetailModal({
   baseCurrency,
   onClose,
   onEdit,
+  commentCount = 0,
+  unreadCommentCount = 0,
+  onOpenComments,
 }: LoanDetailModalProps) {
   const { locale, t } = useI18n();
   const [mounted, setMounted] = useState(false);
@@ -143,6 +149,25 @@ export function LoanDetailModal({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {onOpenComments && (
+              <button
+                type="button"
+                onClick={() => onOpenComments(loan)}
+                aria-label={t.comments.title}
+                className={cn(
+                  "relative inline-flex items-center gap-1 rounded-full px-2 py-1.5 text-xs font-semibold transition-colors",
+                  unreadCommentCount > 0
+                    ? "bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
+                    : "text-[var(--fl-text-muted)] hover:bg-[var(--fl-surface-subtle)] hover:text-[var(--fl-accent)]"
+                )}
+              >
+                <MessageCircle className="h-4 w-4" />
+                {commentCount > 0 && <span className="tabular-nums">{commentCount}</span>}
+                {unreadCommentCount > 0 && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--fl-accent)]" />
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

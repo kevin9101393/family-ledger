@@ -36,7 +36,8 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 ### Ledgers & Family Sync
 - **Centralized All Ledgers Overview:** Aggregate spending across all selected ledgers and loans with 1-tap include/exclude chips.
 - **Daily & Travel Ledgers:** Separate ledgers with custom icons, accent colors, date ranges, and per-ledger default currencies.
-- **Per-Ledger Family Sync:** Create or join a Family Group with a 6-character invite code, toggle `Sync with Family` per ledger or loan (enforced by PostgreSQL RLS), manage members, and upload circular profile photos with tap-to-zoom preview.
+- **Per-Ledger Family Sync:** Create or join a Family Group with a 6-character invite code, toggle `Sync with Family` per ledger, income, or loan (enforced by PostgreSQL RLS), manage members, and upload circular profile photos with tap-to-zoom preview.
+- **Shared Item Comments & Emoji Reactions:** Leave timestamped comments and quick emoji reactions (`👍`, `❤️`, `😂`, `✅`) on any **Expense**, **Income**, **Loan**, or **Ledger**. Any family member who shares the item can participate in live threads (synced via Supabase Realtime), edit or delete their own comments, receive unread badges on items and in the Notification Center, and trigger instant lock-screen Web Push alerts (`/api/comments/notify`) to other shared members.
 
 ### Expenses, Installments & Recurring Subscriptions
 - **Multi-Currency Bookkeeping:** Supports `TWD`, `RMB`, `JPY`, `USD`, `EUR`, `KRW`, and `GBP` with live exchange rates (`/api/rates`) and automatic base-currency conversion.
@@ -62,15 +63,15 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 ### Notifications, Subscription & Credit Card Bill Reminders
 - **Multi-Reminder Exact-Time Scheduling:** Configure multiple reminders per subscription or credit card down to exact `days before` + `HH:MM`.
 - **Credit Card Due Dates:** Set a monthly payment due day (`1–31`) on any credit card in Settings; alerts also show your current month's recorded spend on that card with a 1-tap **Mark Paid** action.
-- **In-App Notification Center:** Circular Feed header Bell icon with red unread count badge, cross-tab red dot on the bottom nav, **Active Alerts** (`Keep / Renew`, `Cancel Sub`, `Mark Paid`, `Mark as Read`), and **Upcoming Scheduled** list.
-- **OS Lock-Screen Web Push:** Real mobile/desktop push notifications via Service Worker (`public/sw.js`), Web Push (`web-push`), and `/api/cron/reminders`.
+- **In-App Notification Center:** Circular Feed header Bell icon with red unread count badge, cross-tab red dot on the bottom nav, **Family Comments** alerts (tap to jump straight into the thread), **Active Alerts** (`Keep / Renew`, `Cancel Sub`, `Mark Paid`, `Mark as Read`), and **Upcoming Scheduled** list.
+- **OS Lock-Screen Web Push:** Real mobile/desktop push notifications via Service Worker (`public/sw.js`), Web Push (`web-push`), `/api/cron/reminders` (subscription & credit card reminders), and `/api/comments/notify` (instant shared comment alerts).
 
 ### Spending Stats & Custom Categories
 - **Multi-Source Stats Filter:** Independently pick any combination of individual ledgers and loans in Stats (`Select All`, `Clear`, per-row `Only`), with an interactive SVG Donut chart and category/payer breakdowns.
 - **Built-in & Custom Categories:** Create family-shared custom categories with 84 curated icons (or any custom emoji) and custom colors.
 
 ### Security, Theme & Native-Like PWA Polish
-- **Offline Mode & Auto-Sync:** Service Worker app-shell and static asset caching (`public/sw.js`) paired with a local workspace snapshot and persistent offline mutation queue (`src/lib/offline-store.ts`) — browse all expenses, incomes, ledgers, loans, and stats completely offline, add/edit/delete expenses (including quick offline text entry in the AI bar), incomes, payslip templates, ledgers, and loans while offline, and automatically sync in FIFO order with temp-ID remapping as soon as connectivity returns.
+- **Offline Mode & Auto-Sync:** Service Worker app-shell and static asset caching (`public/sw.js`) paired with a local workspace snapshot and persistent offline mutation queue (`src/lib/offline-store.ts`) — browse all expenses, incomes, ledgers, loans, comments, and stats completely offline, add/edit/delete expenses (including quick offline text entry in the AI bar), incomes, payslip templates, ledgers, loans, and comments/reactions while offline, and automatically sync in FIFO order with temp-ID remapping as soon as connectivity returns.
 - **Single Active Device Enforcement:** Restricts each account to one active device at a time — signing in on a new device (via password or biometrics) revokes previous Supabase sessions and immediately signs out the earlier device via Supabase Realtime.
 - **Flexible Sign-In Security:** Choose per device between **Stay Signed In** (no timeout — opens straight to your ledger) or **10-Minute Auto-Lock** on both the Login page and Settings.
 - **Biometric Quick Sign-In:** WebAuthn passkey support (Face ID / Touch ID / Fingerprint) via `@simplewebauthn`.
@@ -132,6 +133,7 @@ Apply SQL migrations in order via the Supabase SQL Editor (`supabase/migrations/
 15. `0015_trash_bin.sql` — 30-day soft-delete `deleted_at` columns & indexes on `expenses`, `ledgers`, and `loans`
 16. `0016_single_device_session.sql` — Single active device `active_session_id` column on `profiles` + Realtime publication
 17. `0017_incomes.sql` — Standalone `incomes` (payslip earnings/deductions JSONB + Family Sync RLS + 30-day Trash) and `income_templates` tables + Realtime publication
+18. `0018_comments.sql` — Shared polymorphic `item_comments` table (expenses, incomes, loans, ledgers) with Family Sync RLS, atomic `toggle_comment_reaction` emoji RPC, orphan cleanup triggers, and Realtime publication
 
 ---
 

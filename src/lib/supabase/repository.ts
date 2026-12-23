@@ -2,6 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   Category,
   CategoryFormInput,
+  CommentReactionEmoji,
+  CommentTargetType,
   Expense,
   FamilyInfo,
   Income,
@@ -9,6 +11,7 @@ import type {
   IncomeTemplate,
   IncomeTemplateInput,
   InstallmentPlan,
+  ItemComment,
   Ledger,
   LedgerType,
   Loan,
@@ -32,6 +35,7 @@ import {
   normalizeIncomeRecurring,
   normalizeIncomeType,
 } from "@/lib/incomes";
+import { normalizeCommentReactions } from "@/lib/comments";
 
 export interface WorkspaceSnapshot {
   userId: string;
@@ -51,6 +55,7 @@ export interface WorkspaceSnapshot {
   loans: Loan[];
   incomes?: Income[];
   incomeTemplates?: IncomeTemplate[];
+  comments?: ItemComment[];
   trashedLedgers: Ledger[];
   trashedExpenses: Expense[];
   trashedLoans: Loan[];
@@ -212,8 +217,9 @@ export async function fetchWorkspaceData(
   let allLoans: Loan[] = [];
   let allIncomes: Income[] = [];
   let incomeTemplates: IncomeTemplate[] = [];
+  let comments: ItemComment[] = [];
 
-  const [expenseResult, loanResult, incomeResult, templateResult] = await Promise.all([
+  const [expenseResult, loanResult, incomeResult, templateResult, commentResult] = await Promise.all([
     allLedgerIds.length > 0
       ? supabase
           .from("expenses")
@@ -234,6 +240,11 @@ export async function fetchWorkspaceData(
       .from("income_templates")
       .select("*")
       .order("created_at", { ascending: true }),
+    supabase
+      .from("item_comments")
+      .select("*")
+      .order("created_at", { ascending: true })
+      .limit(1000),
   ]);
 
   const expenseRows = expenseResult.data ?? [];
@@ -371,6 +382,43 @@ export async function fetchWorkspaceData(
     });
   }
 
+  const profileAvatarMap = new Map<string, string | null>();
+  profileAvatarMap.set(user.id, profileRow?.avatar_url ?? null);
+  for (const member of family?.members ?? []) {
+    profileAvatarMap.set(member.id, member.avatarUrl ?? null);
+  }
+
+  if (!commentResult.error && Array.isArray(commentResult.data)) {
+    comments = commentResult.data
+      .map((row): ItemComment | null => {
+        const r = row as Record<string, unknown>;
+        const targetType = r.target_type;
+        if (
+          targetType !== "expense" &&
+          targetType !== "income" &&
+          targetType !== "loan" &&
+          targetType !== "ledger"
+        ) {
+          return null;
+        }
+        const authorId = String(r.author_id ?? "");
+        return {
+          id: String(r.id),
+          targetType,
+          targetId: String(r.target_id ?? ""),
+          authorId,
+          authorName: profileNameMap.get(authorId) ?? "Member",
+          authorAvatarUrl: profileAvatarMap.get(authorId) ?? null,
+          body: typeof r.body === "string" ? r.body : "",
+          reactions: normalizeCommentReactions(r.reactions),
+          editedAt: typeof r.edited_at === "string" ? r.edited_at : null,
+          createdAt: String(r.created_at ?? new Date().toISOString()),
+          updatedAt: String(r.updated_at ?? r.created_at ?? new Date().toISOString()),
+        };
+      })
+      .filter((c): c is ItemComment => c !== null);
+  }
+
   const expenses = allExpenses.filter(
     (e) => !e.deletedAt && !trashedLedgerIdSet.has(e.ledgerId)
   );
@@ -440,6 +488,7 @@ export async function fetchWorkspaceData(
     loans,
     incomes,
     incomeTemplates,
+    comments,
     trashedLedgers,
     trashedExpenses,
     trashedLoans,
@@ -1306,4 +1355,70 @@ export async function updateProfileLocale(
     .from("profiles")
     .update({ preferred_locale: locale })
     .eq("id", userId);
+}
+
+export async function createCommentRecord(
+  supabase: SupabaseClient,
+  input: {
+    targetType: CommentTargetType;
+    targetId: string;
+    authorId: string;
+    body: string;
+  }
+) {
+  const trimmed = input.body.trim();
+  const { data, error } = await supabase
+    .from("item_comments")
+    .insert({
+      target_type: input.targetType,
+      target_id: input.targetId,
+      author_id: input.authorId,
+      body: trimmed,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function updateCommentRecord(
+  supabase: SupabaseClient,
+  commentId: string,
+  body: string
+) {
+  const trimmed = body.trim();
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabase
+    .from("item_comments")
+    .update({
+      body: trimmed,
+      edited_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq("id", commentId)
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteCommentRecord(
+  supabase: SupabaseClient,
+  commentId: string
+) {
+  const { error } = await supabase.from("item_comments").delete().eq("id", commentId);
+  if (error) throw error;
+}
+
+export async function toggleCommentReactionRecord(
+  supabase: SupabaseClient,
+  commentId: string,
+  emoji: CommentReactionEmoji
+): Promise<Partial<Record<CommentReactionEmoji, string[]>>> {
+  const { data, error } = await supabase.rpc("toggle_comment_reaction", {
+    p_comment_id: commentId,
+    p_emoji: emoji,
+  });
+  if (error) throw error;
+  return normalizeCommentReactions(data);
 }
