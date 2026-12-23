@@ -14,7 +14,8 @@ import { UserAvatar } from "@/components/ui/user-avatar";
 import { cn } from "@/lib/utils";
 import type { Income, Locale } from "@/types/ledger";
 
-const ACTION_WIDTH = 152;
+const DUAL_ACTION_WIDTH = 152;
+const TRIPLE_ACTION_WIDTH = 216;
 const OPEN_THRESHOLD = 44;
 
 interface SwipeableIncomeRowProps {
@@ -26,6 +27,7 @@ interface SwipeableIncomeRowProps {
   locale: Locale;
   editLabel: string;
   deleteLabel: string;
+  commentLabel?: string;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   onEdit: (income: Income) => void;
@@ -44,6 +46,7 @@ export function SwipeableIncomeRow({
   locale,
   editLabel,
   deleteLabel,
+  commentLabel,
   isOpen,
   onOpenChange,
   onEdit,
@@ -52,7 +55,9 @@ export function SwipeableIncomeRow({
   unreadCommentCount = 0,
   onOpenComments,
 }: SwipeableIncomeRowProps) {
-  const [offsetX, setOffsetX] = useState(isOpen ? -ACTION_WIDTH : 0);
+  const actionWidth = onOpenComments ? TRIPLE_ACTION_WIDTH : DUAL_ACTION_WIDTH;
+  const resolvedCommentLabel = commentLabel ?? (locale === "zh-TW" ? "留言" : "Comment");
+  const [offsetX, setOffsetX] = useState(isOpen ? -actionWidth : 0);
   const [dragging, setDragging] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
@@ -65,14 +70,14 @@ export function SwipeableIncomeRow({
 
   useEffect(() => {
     if (!dragging) {
-      setOffsetX(isOpen ? -ACTION_WIDTH : 0);
+      setOffsetX(isOpen ? -actionWidth : 0);
     }
-  }, [isOpen, dragging]);
+  }, [isOpen, dragging, actionWidth]);
 
   const handleStart = (clientX: number, clientY: number) => {
     startXRef.current = clientX;
     startYRef.current = clientY;
-    startOffsetRef.current = isOpen ? -ACTION_WIDTH : 0;
+    startOffsetRef.current = isOpen ? -actionWidth : 0;
     lockRef.current = null;
     didSwipeRef.current = false;
     pointerActiveRef.current = true;
@@ -95,7 +100,7 @@ export function SwipeableIncomeRow({
     if (lockRef.current !== "horizontal") return;
 
     const raw = startOffsetRef.current + dx;
-    const clamped = Math.min(0, Math.max(-ACTION_WIDTH - 16, raw));
+    const clamped = Math.min(0, Math.max(-actionWidth - 16, raw));
     setOffsetX(clamped);
   };
 
@@ -106,7 +111,7 @@ export function SwipeableIncomeRow({
     if (lockRef.current === "horizontal") {
       const shouldOpen = offsetX < -OPEN_THRESHOLD;
       setDragging(false);
-      setOffsetX(shouldOpen ? -ACTION_WIDTH : 0);
+      setOffsetX(shouldOpen ? -actionWidth : 0);
       onOpenChange(shouldOpen);
     }
     lockRef.current = null;
@@ -138,15 +143,32 @@ export function SwipeableIncomeRow({
 
   return (
     <div className="relative overflow-hidden select-none">
-      {/* Revealed Left-Swipe Actions: Edit (amber) + Delete (red) */}
+      {/* Revealed Left-Swipe Actions: Comment (sky) + Edit (amber) + Delete (red) */}
       <div
         aria-hidden={!showActions}
         className={cn(
           "absolute inset-y-0 right-0 flex items-stretch transition-opacity duration-150",
           showActions ? "opacity-100" : "pointer-events-none opacity-0"
         )}
-        style={{ width: ACTION_WIDTH }}
+        style={{ width: actionWidth }}
       >
+        {onOpenComments && (
+          <button
+            type="button"
+            onClick={() => {
+              setOffsetX(0);
+              onOpenChange(false);
+              onOpenComments(income);
+            }}
+            className="relative flex h-full flex-1 flex-col items-center justify-center gap-0.5 bg-sky-500 text-xs font-semibold text-white active:brightness-90"
+          >
+            <MessageCircle className="h-4 w-4" />
+            <span>{resolvedCommentLabel}</span>
+            {unreadCommentCount > 0 && (
+              <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-white ring-2 ring-sky-500" />
+            )}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -248,27 +270,25 @@ export function SwipeableIncomeRow({
                   <span className="truncate">· {income.depositAccount}</span>
                 )}
                 <span>· {income.isShared ? "👥" : "🔒"}</span>
-                {onOpenComments && (
+                {onOpenComments && commentCount > 0 && (
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       onOpenComments(income);
                     }}
-                    aria-label={locale === "zh-TW" ? "留言" : "Comments"}
+                    aria-label={resolvedCommentLabel}
                     className={cn(
-                      "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold transition active:scale-95",
+                      "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition active:scale-95",
                       unreadCommentCount > 0
                         ? "bg-[var(--fl-accent-soft)] text-[var(--fl-accent)] ring-1 ring-[var(--fl-accent)]/35"
-                        : commentCount > 0
-                          ? "bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)] hover:text-[var(--fl-text)]"
-                          : "text-[var(--fl-text-subtle)] opacity-70 hover:bg-[var(--fl-surface-subtle)] hover:opacity-100"
+                        : "bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)] hover:text-[var(--fl-text)]"
                     )}
                   >
                     <MessageCircle className="h-3 w-3" />
-                    {commentCount > 0 && <span className="tabular-nums">{commentCount}</span>}
+                    <span className="tabular-nums">{commentCount}</span>
                     {unreadCommentCount > 0 && (
-                      <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-[var(--fl-accent)]" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--fl-accent)]" />
                     )}
                   </button>
                 )}

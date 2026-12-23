@@ -7,7 +7,9 @@ import type { Ledger } from "@/types/ledger";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-const ACTION_WIDTH = 152;
+const SINGLE_ACTION_WIDTH = 80;
+const DUAL_ACTION_WIDTH = 152;
+const TRIPLE_ACTION_WIDTH = 216;
 const OPEN_THRESHOLD = 44;
 
 interface SwipeableLedgerCardProps {
@@ -19,6 +21,7 @@ interface SwipeableLedgerCardProps {
   syncToggleLabel: string;
   editLabel: string;
   deleteLabel: string;
+  commentLabel?: string;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   onSelect: () => void;
@@ -39,6 +42,7 @@ export function SwipeableLedgerCard({
   syncToggleLabel,
   editLabel,
   deleteLabel,
+  commentLabel = "Comment",
   isOpen,
   onOpenChange,
   onSelect,
@@ -49,7 +53,14 @@ export function SwipeableLedgerCard({
   unreadCommentCount = 0,
   onOpenComments,
 }: SwipeableLedgerCardProps) {
-  const [offsetX, setOffsetX] = useState(isOpen ? -ACTION_WIDTH : 0);
+  const canSwipe = isOwner || Boolean(onOpenComments);
+  const actionWidth = isOwner
+    ? onOpenComments
+      ? TRIPLE_ACTION_WIDTH
+      : DUAL_ACTION_WIDTH
+    : SINGLE_ACTION_WIDTH;
+  const openThreshold = isOwner ? OPEN_THRESHOLD : 36;
+  const [offsetX, setOffsetX] = useState(isOpen ? -actionWidth : 0);
   const [dragging, setDragging] = useState(false);
 
   const startXRef = useRef(0);
@@ -61,22 +72,22 @@ export function SwipeableLedgerCard({
 
   useEffect(() => {
     if (!dragging) {
-      setOffsetX(isOpen ? -ACTION_WIDTH : 0);
+      setOffsetX(isOpen ? -actionWidth : 0);
     }
-  }, [isOpen, dragging]);
+  }, [isOpen, dragging, actionWidth]);
 
   const handleStart = (clientX: number, clientY: number) => {
-    if (!isOwner) return;
+    if (!canSwipe) return;
     startXRef.current = clientX;
     startYRef.current = clientY;
-    startOffsetRef.current = isOpen ? -ACTION_WIDTH : 0;
+    startOffsetRef.current = isOpen ? -actionWidth : 0;
     lockRef.current = null;
     didSwipeRef.current = false;
     pointerActiveRef.current = true;
   };
 
   const handleMove = (clientX: number, clientY: number) => {
-    if (!isOwner || !pointerActiveRef.current) return;
+    if (!canSwipe || !pointerActiveRef.current) return;
     const dx = clientX - startXRef.current;
     const dy = clientY - startYRef.current;
 
@@ -91,17 +102,17 @@ export function SwipeableLedgerCard({
 
     if (lockRef.current !== "horizontal") return;
     const raw = startOffsetRef.current + dx;
-    setOffsetX(Math.min(0, Math.max(-ACTION_WIDTH - 16, raw)));
+    setOffsetX(Math.min(0, Math.max(-actionWidth - 16, raw)));
   };
 
   const handleEnd = () => {
-    if (!isOwner || !pointerActiveRef.current) return;
+    if (!canSwipe || !pointerActiveRef.current) return;
     pointerActiveRef.current = false;
 
     if (lockRef.current === "horizontal") {
-      const shouldOpen = offsetX < -OPEN_THRESHOLD;
+      const shouldOpen = offsetX < -openThreshold;
       setDragging(false);
-      setOffsetX(shouldOpen ? -ACTION_WIDTH : 0);
+      setOffsetX(shouldOpen ? -actionWidth : 0);
       onOpenChange(shouldOpen);
     }
     lockRef.current = null;
@@ -111,40 +122,61 @@ export function SwipeableLedgerCard({
 
   return (
     <div className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] shadow-[var(--fl-shadow-card)] select-none">
-      {/* Revealed Amber Edit + Red Delete Actions Behind Card (owners only) */}
-      {isOwner && (
+      {/* Revealed Sky Comment + Amber Edit + Red Delete Actions Behind Card */}
+      {canSwipe && (
         <div
           aria-hidden={!showActions}
           className={cn(
             "absolute inset-y-0 right-0 flex items-stretch transition-opacity duration-150",
             showActions ? "opacity-100" : "pointer-events-none opacity-0"
           )}
-          style={{ width: ACTION_WIDTH }}
+          style={{ width: actionWidth }}
         >
-          <button
-            type="button"
-            onClick={() => {
-              setOffsetX(0);
-              onOpenChange(false);
-              onEdit();
-            }}
-            className="flex h-full flex-1 flex-col items-center justify-center gap-1 bg-amber-500 text-xs font-semibold text-white transition active:brightness-90"
-          >
-            <Pencil className="h-4 w-4" />
-            <span>{editLabel}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setOffsetX(0);
-              onOpenChange(false);
-              onRequestDelete();
-            }}
-            className="flex h-full flex-1 flex-col items-center justify-center gap-1 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
-          >
-            <Trash2 className="h-4 w-4" />
-            <span>{deleteLabel}</span>
-          </button>
+          {onOpenComments && (
+            <button
+              type="button"
+              onClick={() => {
+                setOffsetX(0);
+                onOpenChange(false);
+                onOpenComments();
+              }}
+              className="relative flex h-full flex-1 flex-col items-center justify-center gap-1 bg-sky-500 text-xs font-semibold text-white transition active:brightness-90"
+            >
+              <MessageCircle className="h-4 w-4" />
+              <span>{commentLabel}</span>
+              {unreadCommentCount > 0 && (
+                <span className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-white ring-2 ring-sky-500" />
+              )}
+            </button>
+          )}
+          {isOwner && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setOffsetX(0);
+                  onOpenChange(false);
+                  onEdit();
+                }}
+                className="flex h-full flex-1 flex-col items-center justify-center gap-1 bg-amber-500 text-xs font-semibold text-white transition active:brightness-90"
+              >
+                <Pencil className="h-4 w-4" />
+                <span>{editLabel}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOffsetX(0);
+                  onOpenChange(false);
+                  onRequestDelete();
+                }}
+                className="flex h-full flex-1 flex-col items-center justify-center gap-1 bg-[var(--fl-danger)] text-xs font-semibold text-white transition active:brightness-90"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>{deleteLabel}</span>
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -199,25 +231,23 @@ export function SwipeableLedgerCard({
           </button>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {onOpenComments && (
+            {onOpenComments && commentCount > 0 && (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onOpenComments();
                 }}
-                aria-label="Comments"
+                aria-label={commentLabel}
                 className={cn(
                   "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold transition active:scale-95",
                   unreadCommentCount > 0
                     ? "border-[var(--fl-accent)]/40 bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
-                    : commentCount > 0
-                      ? "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)]"
-                      : "border-transparent bg-[var(--fl-surface-subtle)]/70 text-[var(--fl-text-subtle)] hover:text-[var(--fl-text)]"
+                    : "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)]"
                 )}
               >
                 <MessageCircle className="h-3.5 w-3.5" />
-                {commentCount > 0 && <span className="tabular-nums">{commentCount}</span>}
+                <span className="tabular-nums">{commentCount}</span>
                 {unreadCommentCount > 0 && (
                   <span className="h-1.5 w-1.5 rounded-full bg-[var(--fl-accent)]" />
                 )}

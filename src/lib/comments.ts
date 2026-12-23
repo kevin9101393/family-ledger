@@ -5,14 +5,34 @@ import type {
   Locale,
 } from "@/types/ledger";
 
-export const COMMENT_REACTION_EMOJIS: readonly CommentReactionEmoji[] = [
+export const COMMENT_REACTION_EMOJIS: readonly string[] = [
   "👍",
   "❤️",
   "😂",
   "✅",
 ] as const;
 
-const VALID_EMOJI_SET = new Set<string>(COMMENT_REACTION_EMOJIS);
+export const EXTRA_REACTION_EMOJIS: readonly string[] = [
+  "👍", "❤️", "😂", "✅", "🔥", "🎉", "👏", "🙌",
+  "😍", "🤯", "😅", "😭", "🙏", "💯", "👀", "🤔",
+  "😮", "😢", "😡", "🥳", "🫶", "👌", "🤝", "💪",
+  "💰", "💸", "💳", "🧾", "🏠", "✈️", "🍜", "☕",
+  "🛒", "🎁", "🚗", "🐶", "⭐", "✨", "📌", "⚠️",
+] as const;
+
+/** Extracts the first grapheme cluster (so multi-codepoint emojis stay intact) */
+export function extractFirstEmojiToken(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
+    const seg = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    for (const part of seg.segment(trimmed)) {
+      const token = part.segment.trim();
+      if (token && token.length <= 16) return token;
+    }
+  }
+  return Array.from(trimmed)[0] ?? "";
+}
 
 export function getCommentTargetKey(
   targetType: CommentTargetType,
@@ -23,38 +43,41 @@ export function getCommentTargetKey(
 
 export function normalizeCommentReactions(
   raw: unknown
-): Partial<Record<CommentReactionEmoji, string[]>> {
-  const result: Partial<Record<CommentReactionEmoji, string[]>> = {};
+): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return result;
 
   for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
-    if (!VALID_EMOJI_SET.has(key) || !Array.isArray(val)) continue;
+    const emoji = key.trim();
+    if (!emoji || emoji.length > 16 || !Array.isArray(val)) continue;
     const cleaned = Array.from(
       new Set(val.filter((id): id is string => typeof id === "string" && id.trim().length > 0))
     );
     if (cleaned.length > 0) {
-      result[key as CommentReactionEmoji] = cleaned;
+      result[emoji] = cleaned;
     }
   }
   return result;
 }
 
 export function applyLocalReactionToggle(
-  reactions: Partial<Record<CommentReactionEmoji, string[]>>,
+  reactions: Record<string, string[]>,
   emoji: CommentReactionEmoji,
   userId: string
-): Partial<Record<CommentReactionEmoji, string[]>> {
-  const next: Partial<Record<CommentReactionEmoji, string[]>> = { ...reactions };
-  const existing = next[emoji] ?? [];
+): Record<string, string[]> {
+  const key = emoji.trim();
+  if (!key || key.length > 16) return reactions;
+  const next: Record<string, string[]> = { ...reactions };
+  const existing = next[key] ?? [];
   if (existing.includes(userId)) {
     const filtered = existing.filter((id) => id !== userId);
     if (filtered.length === 0) {
-      delete next[emoji];
+      delete next[key];
     } else {
-      next[emoji] = filtered;
+      next[key] = filtered;
     }
   } else {
-    next[emoji] = [...existing, userId];
+    next[key] = [...existing, userId];
   }
   return next;
 }

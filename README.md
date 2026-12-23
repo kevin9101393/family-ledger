@@ -37,14 +37,14 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 - **Centralized All Ledgers Overview:** Aggregate spending across all selected ledgers and loans with 1-tap include/exclude chips.
 - **Daily & Travel Ledgers:** Separate ledgers with custom icons, accent colors, date ranges, and per-ledger default currencies.
 - **Per-Ledger Family Sync:** Create or join a Family Group with a 6-character invite code, toggle `Sync with Family` per ledger, income, or loan (enforced by PostgreSQL RLS), manage members, and upload circular profile photos with tap-to-zoom preview.
-- **Shared Item Comments & Emoji Reactions:** Leave timestamped comments and quick emoji reactions (`👍`, `❤️`, `😂`, `✅`) on any **Expense**, **Income**, **Loan**, or **Ledger**. Any family member who shares the item can participate in live threads (synced via Supabase Realtime), edit or delete their own comments, receive unread badges on items and in the Notification Center, and trigger instant lock-screen Web Push alerts (`/api/comments/notify`) to other shared members.
+- **Shared Item Comments & Emoji Reactions:** Swipe left (`[ Comment ][ Edit ][ Delete ]`) on any **Expense**, **Income**, **Loan**, or **Ledger** (or tap its `💬 N` badge) to open its live comment thread. Any family member who shares the item can post comments, swipe left on their own comments to edit or delete, react with quick emojis (`👍`, `❤️`, `😂`, `✅`) or tap `+` to pick any Unicode emoji, receive unread badges on items and in the Notification Center, and trigger instant lock-screen Web Push alerts (`/api/comments/notify`) to other shared members.
 
 ### Expenses, Installments & Recurring Subscriptions
 - **Multi-Currency Bookkeeping:** Supports `TWD`, `RMB`, `JPY`, `USD`, `EUR`, `KRW`, and `GBP` with live exchange rates (`/api/rates`) and automatic base-currency conversion.
 - **Feed & Period Picker:** Defaults to the current month (`This Month`), displays signed net spending at the top, and provides a smooth spin-wheel Year & Month picker (`All Time`, `This Month`, or any month).
 - **Installment Plans:** Record monthly or yearly installment purchases with a collapsed single-item view and an expandable per-period schedule.
 - **Recurring Expenses / Subscriptions:** Track ongoing monthly or yearly subscriptions with optional end dates and cumulative billed totals.
-- **Unified Gesture UX:** Consistent slide-left `[ Edit ][ Delete ]` actions across expenses, ledgers, loans, payment methods, categories, rate changes, and reminders.
+- **Unified Gesture UX:** Consistent slide-left `[ Comment ][ Edit ][ Delete ]` actions across expenses, incomes, ledgers, and loans, and slide-left `[ Edit ][ Delete ]` actions on your own comments, payment methods, categories, rate changes, and reminders.
 
 ### Income Tracking & Payslip Breakdown
 - **Salary, Bonus & Multi-Source Income:** Track monthly salary, bonuses, investments/dividends, side hustles, refunds, and gifts as standalone records with per-entry `Sync with Family` / `Private Only` controls, `Received by` member, employer/payer, deposit account, multi-currency conversion, and optional monthly/yearly recurrence.
@@ -134,6 +134,7 @@ Apply SQL migrations in order via the Supabase SQL Editor (`supabase/migrations/
 16. `0016_single_device_session.sql` — Single active device `active_session_id` column on `profiles` + Realtime publication
 17. `0017_incomes.sql` — Standalone `incomes` (payslip earnings/deductions JSONB + Family Sync RLS + 30-day Trash) and `income_templates` tables + Realtime publication
 18. `0018_comments.sql` — Shared polymorphic `item_comments` table (expenses, incomes, loans, ledgers) with Family Sync RLS, atomic `toggle_comment_reaction` emoji RPC, orphan cleanup triggers, and Realtime publication
+19. `0019_any_emoji_reactions.sql` — Expands `toggle_comment_reaction` to accept any Unicode emoji (1–16 chars) instead of only 4 preset emojis
 
 ---
 

@@ -286,7 +286,7 @@ export interface ProposedIncome extends IncomeFormInput {
 }
 
 export type CommentTargetType = "expense" | "income" | "loan" | "ledger";
-export type CommentReactionEmoji = "👍" | "❤️" | "😂" | "✅";
+export type CommentReactionEmoji = string;
 
 export interface ItemComment {
   id: string;
@@ -297,7 +297,7 @@ export interface ItemComment {
   authorAvatarUrl?: string | null;
   body: string;
   /** Map of emoji -> array of user IDs who reacted */
-  reactions: Partial<Record<CommentReactionEmoji, string[]>>;
+  reactions: Record<string, string[]>;
   editedAt?: string | null;
   createdAt: string;
   updatedAt: string;

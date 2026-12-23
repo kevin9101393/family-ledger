@@ -4505,6 +4505,7 @@ export function AppShell() {
                               locale={locale}
                               editLabel={t.loan.editRateBtn}
                               deleteLabel={t.expense.delete}
+                              commentLabel={t.comments.commentAction}
                               isOpen={openSwipeId === incRow.key}
                               onOpenChange={(open) =>
                                 setOpenSwipeId(
@@ -4572,6 +4573,7 @@ export function AppShell() {
                             locale={locale}
                             editLabel={t.loan.editRateBtn}
                             deleteLabel={t.expense.delete}
+                            commentLabel={t.comments.commentAction}
                             isOpen={openSwipeId === row.key}
                             onOpenChange={(open) =>
                               setOpenSwipeId(
@@ -4727,6 +4729,7 @@ export function AppShell() {
                   syncToggleLabel={t.ledger.syncToggle}
                   editLabel={t.loan.editRateBtn}
                   deleteLabel={t.expense.delete}
+                  commentLabel={t.comments.commentAction}
                   isOpen={openLedgerSwipeId === l.id}
                   onOpenChange={(open) =>
                     setOpenLedgerSwipeId(
@@ -4821,6 +4824,7 @@ export function AppShell() {
                     syncToggleLabel={t.ledger.syncToggle}
                     deleteLabel={t.expense.delete}
                     editLabel={t.loan.editRateBtn}
+                    commentLabel={t.comments.commentAction}
                     isOpen={openLoanSwipeId === loan.id}
                     onOpenChange={(open) =>
                       setOpenLoanSwipeId(

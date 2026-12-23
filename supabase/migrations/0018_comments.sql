@@ -114,6 +114,7 @@ set search_path = public
 as $$
 declare
   v_uid text := auth.uid()::text;
+  v_emoji text := btrim(coalesce(p_emoji, ''));
   v_target_type text;
   v_target_id uuid;
   v_reactions jsonb;
@@ -124,8 +125,8 @@ begin
     raise exception 'Not authenticated';
   end if;
 
-  if p_emoji not in ('👍', '❤️', '😂', '✅') then
-    raise exception 'Unsupported reaction emoji';
+  if char_length(v_emoji) < 1 or char_length(v_emoji) > 16 then
+    raise exception 'Invalid reaction emoji';
   end if;
 
   select target_type, target_id, coalesce(reactions, '{}'::jsonb)
@@ -142,7 +143,7 @@ begin
     raise exception 'Access denied';
   end if;
 
-  v_current := coalesce(v_reactions -> p_emoji, '[]'::jsonb);
+  v_current := coalesce(v_reactions -> v_emoji, '[]'::jsonb);
 
   if exists (
     select 1
@@ -158,9 +159,9 @@ begin
   end if;
 
   if jsonb_array_length(v_next) = 0 then
-    v_reactions := v_reactions - p_emoji;
+    v_reactions := v_reactions - v_emoji;
   else
-    v_reactions := jsonb_set(v_reactions, array[p_emoji], v_next, true);
+    v_reactions := jsonb_set(v_reactions, array[v_emoji], v_next, true);
   end if;
 
   update public.item_comments

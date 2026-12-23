@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 
 const SINGLE_ACTION_WIDTH = 80;
 const DUAL_ACTION_WIDTH = 152;
+const TRIPLE_ACTION_WIDTH = 216;
 
 interface SwipeableLoanCardProps {
   loan: Loan;
@@ -22,6 +23,7 @@ interface SwipeableLoanCardProps {
   syncToggleLabel: string;
   deleteLabel: string;
   editLabel: string;
+  commentLabel?: string;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   onInspect: (loan: Loan) => void;
@@ -43,6 +45,7 @@ export function SwipeableLoanCard({
   syncToggleLabel,
   deleteLabel,
   editLabel,
+  commentLabel,
   isOpen,
   onOpenChange,
   onInspect,
@@ -53,8 +56,15 @@ export function SwipeableLoanCard({
   unreadCommentCount = 0,
   onOpenComments,
 }: SwipeableLoanCardProps) {
-  const actionWidth = isOwner ? DUAL_ACTION_WIDTH : SINGLE_ACTION_WIDTH;
-  const openThreshold = isOwner ? 44 : 36;
+  const actionCount = (onOpenComments ? 1 : 0) + 1 + (isOwner ? 1 : 0);
+  const actionWidth =
+    actionCount >= 3
+      ? TRIPLE_ACTION_WIDTH
+      : actionCount === 2
+        ? DUAL_ACTION_WIDTH
+        : SINGLE_ACTION_WIDTH;
+  const openThreshold = actionCount >= 2 ? 44 : 36;
+  const resolvedCommentLabel = commentLabel ?? (locale === "zh-TW" ? "留言" : "Comment");
 
   const [offsetX, setOffsetX] = useState(isOpen ? -actionWidth : 0);
   const [dragging, setDragging] = useState(false);
@@ -136,7 +146,7 @@ export function SwipeableLoanCard({
 
   return (
     <div className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] shadow-[var(--fl-shadow-card)] select-none">
-      {/* Revealed Amber Edit + Red Delete Actions */}
+      {/* Revealed Sky Comment + Amber Edit + Red Delete Actions */}
       <div
         aria-hidden={!showActions}
         className={cn(
@@ -145,6 +155,23 @@ export function SwipeableLoanCard({
         )}
         style={{ width: actionWidth }}
       >
+        {onOpenComments && (
+          <button
+            type="button"
+            onClick={() => {
+              setOffsetX(0);
+              onOpenChange(false);
+              onOpenComments(loan);
+            }}
+            className="relative flex h-full flex-1 flex-col items-center justify-center gap-1 bg-sky-500 text-xs font-semibold text-white transition active:brightness-90"
+          >
+            <MessageCircle className="h-4 w-4" />
+            <span>{resolvedCommentLabel}</span>
+            {unreadCommentCount > 0 && (
+              <span className="absolute top-3 right-2.5 h-2 w-2 rounded-full bg-white ring-2 ring-sky-500" />
+            )}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -229,25 +256,23 @@ export function SwipeableLoanCard({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {onOpenComments && (
+            {onOpenComments && commentCount > 0 && (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onOpenComments(loan);
                 }}
-                aria-label={locale === "zh-TW" ? "留言" : "Comments"}
+                aria-label={resolvedCommentLabel}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition active:scale-95",
+                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold transition active:scale-95",
                   unreadCommentCount > 0
                     ? "border-[var(--fl-accent)]/40 bg-[var(--fl-accent-soft)] text-[var(--fl-accent)]"
-                    : commentCount > 0
-                      ? "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)]"
-                      : "border-transparent bg-[var(--fl-surface-subtle)]/70 text-[var(--fl-text-subtle)] hover:text-[var(--fl-text)]"
+                    : "border-[var(--fl-border)] bg-[var(--fl-surface-subtle)] text-[var(--fl-text-muted)]"
                 )}
               >
                 <MessageCircle className="h-3 w-3" />
-                {commentCount > 0 && <span className="tabular-nums">{commentCount}</span>}
+                <span className="tabular-nums">{commentCount}</span>
                 {unreadCommentCount > 0 && (
                   <span className="h-1.5 w-1.5 rounded-full bg-[var(--fl-accent)]" />
                 )}

@@ -1414,7 +1414,7 @@ export async function toggleCommentReactionRecord(
   supabase: SupabaseClient,
   commentId: string,
   emoji: CommentReactionEmoji
-): Promise<Partial<Record<CommentReactionEmoji, string[]>>> {
+): Promise<Record<string, string[]>> {
   const { data, error } = await supabase.rpc("toggle_comment_reaction", {
     p_comment_id: commentId,
     p_emoji: emoji,
