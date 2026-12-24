@@ -7,8 +7,8 @@ interface StartupSplashProps {
   ready: boolean;
 }
 
-const MIN_ASSEMBLY_MS = 1320;
-const EXIT_FADE_MS = 340;
+const MIN_ASSEMBLY_MS = 3750;
+const EXIT_FADE_MS = 820;
 
 export function StartupSplash({ ready }: StartupSplashProps) {
   const [minElapsed, setMinElapsed] = useState(false);
@@ -44,8 +44,8 @@ export function StartupSplash({ ready }: StartupSplashProps) {
       aria-label="Loading Ledger"
       role="status"
       className={cn(
-        "fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#0b1120] select-none transition-all duration-300 ease-out",
-        exiting ? "pointer-events-none scale-[1.04] opacity-0" : "scale-100 opacity-100"
+        "fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#0b1120] select-none transition-all duration-[800ms] ease-in-out",
+        exiting ? "pointer-events-none scale-[1.03] opacity-0" : "scale-100 opacity-100"
       )}
     >
       <div className="relative flex items-center justify-center">
