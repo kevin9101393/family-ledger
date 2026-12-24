@@ -76,7 +76,7 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 - **Flexible Sign-In Security:** Choose per device between **Stay Signed In** (no timeout — opens straight to your ledger) or **10-Minute Auto-Lock** on both the Login page and Settings.
 - **Biometric Quick Sign-In:** WebAuthn passkey support (Face ID / Touch ID / Fingerprint) via `@simplewebauthn`.
 - **System / Light / Dark Theme:** Zero-flash theme switching persisted per device.
-- **Dynamic UI Motion:** Dynamic bottom navigation bar (smooth sliding active pill + bespoke SVG micro-animations for all 5 tabs), spring-animated pop-out sheets/dialogs/dropdowns, smooth collapsible Settings cards, animated Donut chart slice drawing and growing status/progress bars across Stats and Loans, pull-down-to-reload with automatic PWA update checks (`/api/version`), and elastic rubber-band scrolling.
+- **Dynamic UI Motion:** Animated startup splash screen (the Hearth Ledger SVG parts — circular plate, blue & emerald ledger pages, chevron roof, and golden hearth dot — assemble dynamically before dissolving into the Feed), dynamic bottom navigation bar (smooth sliding active pill + bespoke SVG micro-animations for all 5 tabs), spring-animated pop-out sheets/dialogs/dropdowns, smooth collapsible Settings cards, animated Donut chart slice drawing and growing status/progress bars across Stats and Loans, pull-down-to-reload with automatic PWA update checks (`/api/version`), and elastic rubber-band scrolling.
 
 ### Data Safety, Trash Bin & Backups
 - **30-Day Trash Bin:** Deleted expenses, incomes, ledgers, and loans move to Settings → Trash for 30 days with 1-tap Restore, permanent delete, Empty Trash, and automatic hourly purge.

@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { useTheme, type ThemePreference } from "@/components/theme/ThemeProvider";
+import { StartupSplash } from "@/components/ui/StartupSplash";
 import {
   DEFAULT_CATEGORIES,
   INITIAL_EXPENSES,
@@ -3963,16 +3964,13 @@ export function AppShell() {
   const displayDeleteExpense = useLastNonNull(pendingDeleteExpense);
   const displayDeleteIncome = useLastNonNull(pendingDeleteIncome);
 
-  if (loading || !activeLedger) {
-    return (
-      <div className="mx-auto flex min-h-dvh w-full max-w-[460px] items-center justify-center bg-[var(--fl-bg)] text-sm text-[var(--fl-text-muted)]">
-        Loading...
-      </div>
-    );
-  }
+  const isAppReady = !loading && Boolean(activeLedger);
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-[460px] flex-col bg-[var(--fl-bg)] sm:border-x sm:border-[var(--fl-border)]">
+    <>
+      <StartupSplash ready={isAppReady} />
+      {isAppReady && activeLedger && (
+        <div className="mx-auto flex min-h-dvh w-full max-w-[460px] flex-col bg-[var(--fl-bg)] sm:border-x sm:border-[var(--fl-border)]">
       {/* Top Bar with 1-Tap Ledger Switcher (Feed tab only) */}
       {activeTab === "expenses" && (
         <header className="sticky top-0 z-30 border-b border-[var(--fl-border)] bg-[var(--fl-surface)]/90 px-4 py-3 backdrop-blur-md">
@@ -6042,6 +6040,8 @@ export function AppShell() {
           setActiveTab(id);
         }}
       />
-    </div>
+        </div>
+      )}
+    </>
   );
 }
