@@ -6,6 +6,7 @@ import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import {
   computeIncomeTotals,
   formatIncomeRecurringLabel,
+  getIncomeTypeCopy,
   getIncomeTypeMeta,
   type IncomeOccurrence,
   type IncomeRecurringSummary,
@@ -120,6 +121,11 @@ export function SwipeableIncomeRow({
   };
 
   const meta = getIncomeTypeMeta(income.incomeType);
+  const typeCopy = getIncomeTypeCopy(income.incomeType, locale);
+  const hasPayslipBreakdown =
+    income.incomeType === "salary" ||
+    income.earnings.length > 0 ||
+    income.deductions.length > 0;
   const totals = computeIncomeTotals(
     income.baseAmountRaw,
     income.earnings,
@@ -318,9 +324,9 @@ export function SwipeableIncomeRow({
                   {locale === "zh-TW" ? "應發" : "Gross"}{" "}
                   {formatMoney(totals.grossAmount, income.currency, locale)}
                 </span>
-              ) : (
+              ) : income.incomeType === "salary" ? (
                 <span>{locale === "zh-TW" ? "實領" : "Net"}</span>
-              )}
+              ) : null}
               {hasBreakdown &&
                 (expanded ? (
                   <ChevronUp className="h-3 w-3" />
@@ -331,80 +337,91 @@ export function SwipeableIncomeRow({
           </div>
         </div>
 
-        {/* Expandable Itemized Payslip Drawer */}
+        {/* Expandable Details / Itemized Payslip Drawer */}
         {expanded && hasBreakdown && (
           <div
             onClick={(e) => e.stopPropagation()}
             className="fl-pop-card mt-2.5 space-y-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] p-3 text-xs"
           >
-            <div className="space-y-1">
-              <p className="text-[10px] font-bold tracking-wide text-[var(--fl-text-subtle)] uppercase">
-                {locale === "zh-TW" ? "本薪與加項 (+)" : "Base & Earnings (+)"}
-              </p>
-              <div className="flex items-center justify-between tabular-nums">
-                <span className="text-[var(--fl-text-muted)]">
-                  {locale === "zh-TW" ? "名目 / 本薪" : "Base / Nominal"}
-                </span>
-                <span className="font-semibold text-[var(--fl-text)]">
-                  {formatMoney(totals.baseAmountRaw, income.currency, locale)}
-                </span>
-              </div>
-              {income.earnings.map((row) => (
-                <div key={row.id} className="flex items-center justify-between tabular-nums">
-                  <span className="text-[var(--fl-text-muted)]">+ {row.label}</span>
-                  <span className="font-semibold text-[var(--fl-success)]">
-                    +{formatMoney(row.amount, income.currency, locale)}
-                  </span>
-                </div>
-              ))}
-              <div className="flex items-center justify-between border-t border-dashed border-[var(--fl-border)] pt-1 font-semibold tabular-nums">
-                <span>{locale === "zh-TW" ? "應發總額" : "Gross Pay"}</span>
-                <span>{formatMoney(totals.grossAmount, income.currency, locale)}</span>
-              </div>
-            </div>
-
-            {income.deductions.length > 0 && (
-              <div className="space-y-1 pt-0.5">
-                <p className="text-[10px] font-bold tracking-wide text-[var(--fl-text-subtle)] uppercase">
-                  {locale === "zh-TW" ? "扣項 (-)" : "Deductions (-)"}
-                </p>
-                {income.deductions.map((row) => (
-                  <div key={row.id} className="flex items-center justify-between tabular-nums">
-                    <span className="text-[var(--fl-text-muted)]">- {row.label}</span>
-                    <span className="font-semibold text-[var(--fl-danger)]">
-                      -{formatMoney(row.amount, income.currency, locale)}
+            {hasPayslipBreakdown && (
+              <>
+                <div className="space-y-1">
+                  <p className="text-[10px] font-bold tracking-wide text-[var(--fl-text-subtle)] uppercase">
+                    {locale === "zh-TW" ? "本薪與加項 (+)" : "Base & Earnings (+)"}
+                  </p>
+                  <div className="flex items-center justify-between tabular-nums">
+                    <span className="text-[var(--fl-text-muted)]">
+                      {locale === "zh-TW" ? "名目 / 本薪" : "Base / Nominal"}
+                    </span>
+                    <span className="font-semibold text-[var(--fl-text)]">
+                      {formatMoney(totals.baseAmountRaw, income.currency, locale)}
                     </span>
                   </div>
-                ))}
-                <div className="flex items-center justify-between border-t border-dashed border-[var(--fl-border)] pt-1 font-semibold tabular-nums">
-                  <span>{locale === "zh-TW" ? "扣項合計" : "Total Deductions"}</span>
-                  <span className="text-[var(--fl-danger)]">
-                    -{formatMoney(totals.deductionsTotal, income.currency, locale)}
+                  {income.earnings.map((row) => (
+                    <div key={row.id} className="flex items-center justify-between tabular-nums">
+                      <span className="text-[var(--fl-text-muted)]">+ {row.label}</span>
+                      <span className="font-semibold text-[var(--fl-success)]">
+                        +{formatMoney(row.amount, income.currency, locale)}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between border-t border-dashed border-[var(--fl-border)] pt-1 font-semibold tabular-nums">
+                    <span>{locale === "zh-TW" ? "應發總額" : "Gross Pay"}</span>
+                    <span>{formatMoney(totals.grossAmount, income.currency, locale)}</span>
+                  </div>
+                </div>
+
+                {income.deductions.length > 0 && (
+                  <div className="space-y-1 pt-0.5">
+                    <p className="text-[10px] font-bold tracking-wide text-[var(--fl-text-subtle)] uppercase">
+                      {locale === "zh-TW" ? "扣項 (-)" : "Deductions (-)"}
+                    </p>
+                    {income.deductions.map((row) => (
+                      <div key={row.id} className="flex items-center justify-between tabular-nums">
+                        <span className="text-[var(--fl-text-muted)]">- {row.label}</span>
+                        <span className="font-semibold text-[var(--fl-danger)]">
+                          -{formatMoney(row.amount, income.currency, locale)}
+                        </span>
+                      </div>
+                    ))}
+                    <div className="flex items-center justify-between border-t border-dashed border-[var(--fl-border)] pt-1 font-semibold tabular-nums">
+                      <span>{locale === "zh-TW" ? "扣項合計" : "Total Deductions"}</span>
+                      <span className="text-[var(--fl-danger)]">
+                        -{formatMoney(totals.deductionsTotal, income.currency, locale)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between border-t border-[var(--fl-border)] pt-1.5 text-xs font-bold tabular-nums">
+                  <span className="text-[var(--fl-success)]">
+                    {locale === "zh-TW" ? "實領淨額" : "Net Pay (Take-Home)"}
+                  </span>
+                  <span className="text-[var(--fl-success)]">
+                    +{formatMoney(totals.netAmount, income.currency, locale)}
                   </span>
                 </div>
-              </div>
+              </>
             )}
 
-            <div className="flex items-center justify-between border-t border-[var(--fl-border)] pt-1.5 text-xs font-bold tabular-nums">
-              <span className="text-[var(--fl-success)]">
-                {locale === "zh-TW" ? "實領淨額" : "Net Pay (Take-Home)"}
-              </span>
-              <span className="text-[var(--fl-success)]">
-                +{formatMoney(totals.netAmount, income.currency, locale)}
-              </span>
-            </div>
-
             {(income.payer || income.depositAccount || income.recurring || income.note) && (
-              <div className="space-y-0.5 border-t border-[var(--fl-border)] pt-1.5 text-[11px] text-[var(--fl-text-muted)]">
+              <div
+                className={cn(
+                  "space-y-0.5 text-[11px] text-[var(--fl-text-muted)]",
+                  hasPayslipBreakdown && "border-t border-[var(--fl-border)] pt-1.5"
+                )}
+              >
                 {income.payer && (
                   <p>
-                    {locale === "zh-TW" ? "發放單位：" : "Payer: "}
+                    {typeCopy.payerLabelShort}
+                    {locale === "zh-TW" ? "：" : ": "}
                     <span className="text-[var(--fl-text)]">{income.payer}</span>
                   </p>
                 )}
                 {income.depositAccount && (
                   <p>
-                    {locale === "zh-TW" ? "入帳帳戶：" : "Account: "}
+                    {typeCopy.depositAccountLabelShort}
+                    {locale === "zh-TW" ? "：" : ": "}
                     <span className="text-[var(--fl-text)]">{income.depositAccount}</span>
                   </p>
                 )}

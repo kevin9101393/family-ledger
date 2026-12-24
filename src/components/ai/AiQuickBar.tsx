@@ -21,6 +21,7 @@ import { FALLBACK_RATES_TO_TWD } from "@/lib/rates";
 import { cn } from "@/lib/utils";
 import {
   computeIncomeTotals,
+  getIncomeTypeCopy,
   INCOME_TYPES,
   makeLineItemId,
 } from "@/lib/incomes";
@@ -699,7 +700,11 @@ export function AiQuickBar({
     if (!incomeProposal || !onConfirmIncome) return;
     setSaving(true);
     try {
-      await onConfirmIncome(incomeProposal);
+      const sanitized =
+        incomeProposal.incomeType === "salary"
+          ? incomeProposal
+          : { ...incomeProposal, earnings: [], deductions: [] };
+      await onConfirmIncome(sanitized);
       setIncomeProposal(null);
       setToast(locale === "zh-TW" ? "已儲存收入紀錄" : "Income saved");
       window.setTimeout(() => setToast(null), 2400);
@@ -722,12 +727,14 @@ export function AiQuickBar({
         </Card>
       )}
 
-      {/* Income Confirmation Card (AI Voice/Text Payslip Proposal) */}
+      {/* Income Confirmation Card (AI Voice/Text Income Proposal) */}
       {incomeProposal && onConfirmIncome && (() => {
+        const isSalaryProposal = incomeProposal.incomeType === "salary";
+        const incCopy = getIncomeTypeCopy(incomeProposal.incomeType, locale);
         const incTotals = computeIncomeTotals(
           incomeProposal.baseAmountRaw,
-          incomeProposal.earnings,
-          incomeProposal.deductions,
+          isSalaryProposal ? incomeProposal.earnings : [],
+          isSalaryProposal ? incomeProposal.deductions : [],
           incomeProposal.exchangeRate
         );
         return (
@@ -786,7 +793,7 @@ export function AiQuickBar({
 
                 <label className="col-span-2 flex flex-col gap-1">
                   <span className="text-xs text-[var(--fl-text-muted)]">
-                    {t.income.titleLabel}
+                    {incCopy.titleLabel}
                   </span>
                   <input
                     type="text"
@@ -794,13 +801,14 @@ export function AiQuickBar({
                     onChange={(e) =>
                       setIncomeProposal({ ...incomeProposal, title: e.target.value })
                     }
+                    placeholder={incCopy.titlePlaceholder}
                     className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-1.5 text-sm outline-none focus:border-[var(--fl-success)]"
                   />
                 </label>
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs text-[var(--fl-text-muted)]">
-                    {t.income.baseNominal} ({incomeProposal.currency})
+                    {incCopy.amountLabel} ({incomeProposal.currency})
                   </span>
                   <input
                     type="number"
@@ -839,7 +847,9 @@ export function AiQuickBar({
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs text-[var(--fl-text-muted)]">{t.expense.date}</span>
+                  <span className="text-xs text-[var(--fl-text-muted)]">
+                    {incCopy.dateLabel}
+                  </span>
                   <input
                     type="date"
                     value={incomeProposal.incomeDate}
@@ -852,7 +862,7 @@ export function AiQuickBar({
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs text-[var(--fl-text-muted)]">
-                    {t.income.depositAccount}
+                    {incCopy.depositAccountLabel}
                   </span>
                   <input
                     type="text"
@@ -860,154 +870,158 @@ export function AiQuickBar({
                     onChange={(e) =>
                       setIncomeProposal({ ...incomeProposal, depositAccount: e.target.value })
                     }
-                    placeholder={t.income.depositAccountPlaceholder}
+                    placeholder={incCopy.depositAccountPlaceholder}
                     className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs outline-none"
                   />
                 </label>
               </div>
 
-              {/* Earnings lines */}
-              <div className="space-y-1.5 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] p-2.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[var(--fl-success)]">
-                    + {t.income.earningsSection}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setIncomeProposal({
-                        ...incomeProposal,
-                        earnings: [
-                          ...incomeProposal.earnings,
-                          { id: makeLineItemId(), label: "", amount: 0 },
-                        ],
-                      })
-                    }
-                    className="text-[11px] font-semibold text-[var(--fl-success)]"
-                  >
-                    + {t.income.addItem}
-                  </button>
-                </div>
-                {incomeProposal.earnings.map((row, idx) => (
-                  <div key={row.id} className="grid grid-cols-[1fr_80px_22px] items-center gap-1">
-                    <input
-                      type="text"
-                      value={row.label}
-                      onChange={(e) =>
-                        setIncomeProposal({
-                          ...incomeProposal,
-                          earnings: incomeProposal.earnings.map((it, i) =>
-                            i === idx ? { ...it, label: e.target.value } : it
-                          ),
-                        })
-                      }
-                      placeholder={t.income.itemLabelPlaceholder}
-                      className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1 text-xs outline-none"
-                    />
-                    <input
-                      type="number"
-                      value={row.amount || ""}
-                      onChange={(e) =>
-                        setIncomeProposal({
-                          ...incomeProposal,
-                          earnings: incomeProposal.earnings.map((it, i) =>
-                            i === idx ? { ...it, amount: Number(e.target.value) || 0 } : it
-                          ),
-                        })
-                      }
-                      className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-right text-xs font-semibold outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setIncomeProposal({
-                          ...incomeProposal,
-                          earnings: incomeProposal.earnings.filter((_, i) => i !== idx),
-                        })
-                      }
-                      className="text-center font-bold text-[var(--fl-danger)]"
-                    >
-                      ×
-                    </button>
+              {isSalaryProposal && (
+                <>
+                  {/* Earnings lines */}
+                  <div className="space-y-1.5 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] p-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-[var(--fl-success)]">
+                        + {t.income.earningsSection}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setIncomeProposal({
+                            ...incomeProposal,
+                            earnings: [
+                              ...incomeProposal.earnings,
+                              { id: makeLineItemId(), label: "", amount: 0 },
+                            ],
+                          })
+                        }
+                        className="text-[11px] font-semibold text-[var(--fl-success)]"
+                      >
+                        + {t.income.addItem}
+                      </button>
+                    </div>
+                    {incomeProposal.earnings.map((row, idx) => (
+                      <div key={row.id} className="grid grid-cols-[1fr_80px_22px] items-center gap-1">
+                        <input
+                          type="text"
+                          value={row.label}
+                          onChange={(e) =>
+                            setIncomeProposal({
+                              ...incomeProposal,
+                              earnings: incomeProposal.earnings.map((it, i) =>
+                                i === idx ? { ...it, label: e.target.value } : it
+                              ),
+                            })
+                          }
+                          placeholder={t.income.itemLabelPlaceholder}
+                          className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1 text-xs outline-none"
+                        />
+                        <input
+                          type="number"
+                          value={row.amount || ""}
+                          onChange={(e) =>
+                            setIncomeProposal({
+                              ...incomeProposal,
+                              earnings: incomeProposal.earnings.map((it, i) =>
+                                i === idx ? { ...it, amount: Number(e.target.value) || 0 } : it
+                              ),
+                            })
+                          }
+                          className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-right text-xs font-semibold outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setIncomeProposal({
+                              ...incomeProposal,
+                              earnings: incomeProposal.earnings.filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="text-center font-bold text-[var(--fl-danger)]"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
 
-              {/* Deductions lines */}
-              <div className="space-y-1.5 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] p-2.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[var(--fl-danger)]">
-                    - {t.income.deductionsSection}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setIncomeProposal({
-                        ...incomeProposal,
-                        deductions: [
-                          ...incomeProposal.deductions,
-                          { id: makeLineItemId(), label: "", amount: 0 },
-                        ],
-                      })
-                    }
-                    className="text-[11px] font-semibold text-[var(--fl-danger)]"
-                  >
-                    + {t.income.addItem}
-                  </button>
-                </div>
-                {incomeProposal.deductions.map((row, idx) => (
-                  <div key={row.id} className="grid grid-cols-[1fr_80px_22px] items-center gap-1">
-                    <input
-                      type="text"
-                      value={row.label}
-                      onChange={(e) =>
-                        setIncomeProposal({
-                          ...incomeProposal,
-                          deductions: incomeProposal.deductions.map((it, i) =>
-                            i === idx ? { ...it, label: e.target.value } : it
-                          ),
-                        })
-                      }
-                      placeholder={t.income.itemLabelPlaceholder}
-                      className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1 text-xs outline-none"
-                    />
-                    <input
-                      type="number"
-                      value={row.amount || ""}
-                      onChange={(e) =>
-                        setIncomeProposal({
-                          ...incomeProposal,
-                          deductions: incomeProposal.deductions.map((it, i) =>
-                            i === idx ? { ...it, amount: Number(e.target.value) || 0 } : it
-                          ),
-                        })
-                      }
-                      className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-right text-xs font-semibold outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setIncomeProposal({
-                          ...incomeProposal,
-                          deductions: incomeProposal.deductions.filter((_, i) => i !== idx),
-                        })
-                      }
-                      className="text-center font-bold text-[var(--fl-danger)]"
-                    >
-                      ×
-                    </button>
+                  {/* Deductions lines */}
+                  <div className="space-y-1.5 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] p-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-[var(--fl-danger)]">
+                        - {t.income.deductionsSection}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setIncomeProposal({
+                            ...incomeProposal,
+                            deductions: [
+                              ...incomeProposal.deductions,
+                              { id: makeLineItemId(), label: "", amount: 0 },
+                            ],
+                          })
+                        }
+                        className="text-[11px] font-semibold text-[var(--fl-danger)]"
+                      >
+                        + {t.income.addItem}
+                      </button>
+                    </div>
+                    {incomeProposal.deductions.map((row, idx) => (
+                      <div key={row.id} className="grid grid-cols-[1fr_80px_22px] items-center gap-1">
+                        <input
+                          type="text"
+                          value={row.label}
+                          onChange={(e) =>
+                            setIncomeProposal({
+                              ...incomeProposal,
+                              deductions: incomeProposal.deductions.map((it, i) =>
+                                i === idx ? { ...it, label: e.target.value } : it
+                              ),
+                            })
+                          }
+                          placeholder={t.income.itemLabelPlaceholder}
+                          className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1 text-xs outline-none"
+                        />
+                        <input
+                          type="number"
+                          value={row.amount || ""}
+                          onChange={(e) =>
+                            setIncomeProposal({
+                              ...incomeProposal,
+                              deductions: incomeProposal.deductions.map((it, i) =>
+                                i === idx ? { ...it, amount: Number(e.target.value) || 0 } : it
+                              ),
+                            })
+                          }
+                          className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-right text-xs font-semibold outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setIncomeProposal({
+                              ...incomeProposal,
+                              deductions: incomeProposal.deductions.filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="text-center font-bold text-[var(--fl-danger)]"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
 
-              {/* Net Summary */}
-              <div className="flex items-center justify-between rounded-[var(--fl-radius-sm)] border border-[var(--fl-success)]/35 bg-[var(--fl-success-soft)] px-3 py-2 text-xs font-bold text-[var(--fl-success)] tabular-nums">
-                <span>
-                  {t.income.netPay} ({t.income.grossPay}{" "}
-                  {formatMoney(incTotals.grossAmount, incomeProposal.currency, locale)})
-                </span>
-                <span>+{formatMoney(incTotals.netAmount, incomeProposal.currency, locale)}</span>
-              </div>
+                  {/* Net Summary */}
+                  <div className="flex items-center justify-between rounded-[var(--fl-radius-sm)] border border-[var(--fl-success)]/35 bg-[var(--fl-success-soft)] px-3 py-2 text-xs font-bold text-[var(--fl-success)] tabular-nums">
+                    <span>
+                      {t.income.netPay} ({t.income.grossPay}{" "}
+                      {formatMoney(incTotals.grossAmount, incomeProposal.currency, locale)})
+                    </span>
+                    <span>+{formatMoney(incTotals.netAmount, incomeProposal.currency, locale)}</span>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="flex shrink-0 touch-none items-center justify-end gap-2 border-t border-[var(--fl-border)]/70 px-4 pt-3 pb-4">
