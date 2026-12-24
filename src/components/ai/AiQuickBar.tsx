@@ -758,6 +758,32 @@ export function AiQuickBar({
 
             <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-4 pb-2 text-sm">
               <div className="grid grid-cols-2 gap-2">
+                {allLedgers.length > 0 && (
+                  <label className="col-span-2 flex flex-col gap-1">
+                    <span className="text-xs text-[var(--fl-text-muted)]">
+                      {t.ledger.targetLedger}
+                    </span>
+                    <select
+                      value={incomeProposal.ledgerId || allLedgers[0]?.id || ""}
+                      onChange={(e) => {
+                        const chosen = allLedgers.find((l) => l.id === e.target.value);
+                        setIncomeProposal({
+                          ...incomeProposal,
+                          ledgerId: e.target.value,
+                          isShared: chosen?.isShared ?? false,
+                        });
+                      }}
+                      className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2.5 py-1.5 text-sm font-medium outline-none focus:border-[var(--fl-success)]"
+                    >
+                      {allLedgers.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {locale === "zh-TW" ? l.nameZh : l.nameEn}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
                 <label className="col-span-2 flex flex-col gap-1">
                   <span className="text-xs text-[var(--fl-text-muted)]">
                     {t.income.titleLabel}

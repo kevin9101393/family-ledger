@@ -102,8 +102,12 @@ export function DataExportPanel({
   };
 
   const handleExportIncomesCsv = () => {
+    const ledgerMap = new Map(
+      ledgers.map((l) => [l.id, locale === "zh-TW" ? l.nameZh : l.nameEn])
+    );
     const headers = [
       "date",
+      "ledger",
       "type",
       "title",
       "payer",
@@ -125,6 +129,7 @@ export function DataExportPanel({
     for (const inc of incomes) {
       const row = [
         inc.incomeDate,
+        ledgerMap.get(inc.ledgerId) ?? inc.ledgerId,
         inc.incomeType,
         inc.title,
         inc.payer,

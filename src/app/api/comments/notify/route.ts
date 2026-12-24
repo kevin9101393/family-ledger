@@ -85,13 +85,26 @@ export async function POST(request: Request) {
   } else if (targetType === "income") {
     const { data: inc } = await admin
       .from("incomes")
-      .select("id, owner_id, family_id, is_shared, title")
+      .select("id, owner_id, ledger_id, family_id, is_shared, title")
       .eq("id", targetId)
       .maybeSingle();
-    if (!inc || !inc.is_shared || !inc.family_id) {
+    if (!inc) return NextResponse.json({ ok: true, sent: 0 });
+
+    if (inc.ledger_id) {
+      const { data: ledger } = await admin
+        .from("ledgers")
+        .select("id, family_id, is_shared")
+        .eq("id", inc.ledger_id)
+        .maybeSingle();
+      if (!ledger || !ledger.is_shared || !ledger.family_id) {
+        return NextResponse.json({ ok: true, sent: 0 });
+      }
+      familyId = String(ledger.family_id);
+    } else if (inc.is_shared && inc.family_id) {
+      familyId = String(inc.family_id);
+    } else {
       return NextResponse.json({ ok: true, sent: 0 });
     }
-    familyId = String(inc.family_id);
     itemTitle = String(inc.title || "Income");
   } else if (targetType === "loan") {
     const { data: loan } = await admin

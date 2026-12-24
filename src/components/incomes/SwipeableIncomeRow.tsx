@@ -12,7 +12,7 @@ import {
 } from "@/lib/incomes";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { cn } from "@/lib/utils";
-import type { Income, Locale } from "@/types/ledger";
+import type { Income, Ledger, Locale } from "@/types/ledger";
 
 const DUAL_ACTION_WIDTH = 152;
 const TRIPLE_ACTION_WIDTH = 216;
@@ -22,6 +22,7 @@ interface SwipeableIncomeRowProps {
   income: Income;
   occurrence?: IncomeOccurrence;
   recurringSummary?: IncomeRecurringSummary;
+  sourceLedger?: Ledger;
   recipientAvatarUrl?: string | null;
   baseCurrency: CurrencyCode;
   locale: Locale;
@@ -41,6 +42,7 @@ export function SwipeableIncomeRow({
   income,
   occurrence,
   recurringSummary,
+  sourceLedger,
   recipientAvatarUrl,
   baseCurrency,
   locale,
@@ -255,6 +257,15 @@ export function SwipeableIncomeRow({
                 )}
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--fl-text-muted)]">
+                {sourceLedger && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--fl-surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--fl-text)]">
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: sourceLedger.accentColor }}
+                    />
+                    {locale === "zh-TW" ? sourceLedger.nameZh : sourceLedger.nameEn}
+                  </span>
+                )}
                 <span className="rounded-full bg-[var(--fl-success-soft)] px-1.5 py-0.25 text-[10px] font-semibold text-[var(--fl-success)]">
                   {locale === "zh-TW" ? meta.labelZh : meta.labelEn}
                 </span>
@@ -269,7 +280,6 @@ export function SwipeableIncomeRow({
                 {income.depositAccount && (
                   <span className="truncate">· {income.depositAccount}</span>
                 )}
-                <span>· {income.isShared ? "👥" : "🔒"}</span>
                 {onOpenComments && commentCount > 0 && (
                   <button
                     type="button"

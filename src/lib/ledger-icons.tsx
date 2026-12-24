@@ -10,6 +10,7 @@ import {
   ShoppingBag,
   Heart,
   Sparkles,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 
@@ -22,6 +23,7 @@ export interface LedgerIconOption {
 
 export const LEDGER_ICONS: LedgerIconOption[] = [
   { id: "book", labelZh: "日常", labelEn: "General", Icon: BookOpen },
+  { id: "wallet", labelZh: "薪資", labelEn: "Salary", Icon: Wallet },
   { id: "home", labelZh: "居家", labelEn: "Home", Icon: Home },
   { id: "hammer", labelZh: "裝潢", labelEn: "Renovation", Icon: Hammer },
   { id: "plane", labelZh: "旅遊", labelEn: "Travel", Icon: Plane },

@@ -20,7 +20,6 @@ import {
   Bell,
   WifiOff,
   RefreshCw,
-  Wallet,
   MessageCircle,
 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
@@ -248,10 +247,8 @@ type UnifiedFeedEntry =
   | { kind: "income"; key: string; displayDate: string; row: DisplayIncomeRow };
 
 const CENTRAL_LEDGER_ID = "__all__";
-const INCOME_LEDGER_ID = "__income__";
 const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
 const INCLUDE_LOANS_STORAGE_KEY = "fl-include-loans-central";
-const INCLUDE_INCOME_STORAGE_KEY = "fl-include-income-central";
 const PAYMENT_METHODS_STORAGE_KEY = "fl-payment-methods";
 const CUSTOM_CATEGORIES_STORAGE_KEY = "fl-custom-categories";
 const STATS_EXCLUDED_LEDGERS_STORAGE_KEY = "fl-stats-excluded-ledgers";
@@ -432,7 +429,6 @@ export function AppShell() {
   const [activeLedgerId, setActiveLedgerId] = useState<string>(CENTRAL_LEDGER_ID);
   const [excludedLedgerIds, setExcludedLedgerIds] = useState<string[]>([]);
   const [includeLoansInCentral, setIncludeLoansInCentral] = useState<boolean>(true);
-  const [includeIncomeInCentral, setIncludeIncomeInCentral] = useState<boolean>(true);
   const [feedFilter, setFeedFilter] = useState<"all" | "expense" | "income">("all");
   const [statsViewMode, setStatsViewMode] = useState<"spending" | "income" | "cashflow">("spending");
   const [statsExcludedLedgerIds, setStatsExcludedLedgerIds] = useState<string[]>([]);
@@ -520,10 +516,6 @@ export function AppShell() {
       const savedIncLoans = window.localStorage.getItem(INCLUDE_LOANS_STORAGE_KEY);
       if (savedIncLoans === "false") {
         setIncludeLoansInCentral(false);
-      }
-      const savedIncIncome = window.localStorage.getItem(INCLUDE_INCOME_STORAGE_KEY);
-      if (savedIncIncome === "false") {
-        setIncludeIncomeInCentral(false);
       }
       const savedStatsExLedgers = window.localStorage.getItem(
         STATS_EXCLUDED_LEDGERS_STORAGE_KEY
@@ -625,7 +617,6 @@ export function AppShell() {
     }
     setActiveLedgerId((prev) =>
       prev === CENTRAL_LEDGER_ID ||
-      prev === INCOME_LEDGER_ID ||
       snapshot.ledgers.some((l) => l.id === prev)
         ? prev
         : CENTRAL_LEDGER_ID
@@ -1091,7 +1082,6 @@ export function AppShell() {
   }, [liveMode, userId, triggerReplacedSessionSignOut]);
 
   const isCentral = activeLedgerId === CENTRAL_LEDGER_ID;
-  const isIncomeView = activeLedgerId === INCOME_LEDGER_ID;
 
   const centralLedger: Ledger = useMemo(
     () => ({
@@ -1108,21 +1098,6 @@ export function AppShell() {
     [t.ledger.centralName]
   );
 
-  const incomeLedger: Ledger = useMemo(
-    () => ({
-      id: INCOME_LEDGER_ID,
-      nameZh: t.income.ledgerName,
-      nameEn: t.income.ledgerName,
-      type: "daily",
-      icon: "wallet",
-      isShared: false,
-      baseCurrency: "TWD",
-      defaultEntryCurrency: "TWD",
-      accentColor: "#10b981",
-    }),
-    [t.income.ledgerName]
-  );
-
   const ledgerById = useMemo(
     () => new Map(ledgers.map((l) => [l.id, l])),
     [ledgers]
@@ -1135,9 +1110,8 @@ export function AppShell() {
 
   const activeLedger = useMemo(() => {
     if (isCentral) return centralLedger;
-    if (isIncomeView) return incomeLedger;
     return ledgers.find((l) => l.id === activeLedgerId) ?? ledgers[0] ?? centralLedger;
-  }, [isCentral, isIncomeView, centralLedger, incomeLedger, ledgers, activeLedgerId]);
+  }, [isCentral, centralLedger, ledgers, activeLedgerId]);
 
   const payers: MemberProfile[] = useMemo(() => {
     if (family && family.members.length > 0) return family.members;
@@ -1238,19 +1212,6 @@ export function AppShell() {
     }
   };
 
-  const handleToggleIncomeInCentral = () => {
-    const next = !includeIncomeInCentral;
-    setIncludeIncomeInCentral(next);
-    if (!next && feedFilter === "income") {
-      setFeedFilter("all");
-    }
-    try {
-      window.localStorage.setItem(INCLUDE_INCOME_STORAGE_KEY, String(next));
-    } catch {
-      // ignore
-    }
-  };
-
   const earliestExpenseYear = useMemo(() => {
     let minY = new Date().getFullYear() - 5;
     for (const e of expenses) {
@@ -1326,10 +1287,23 @@ export function AppShell() {
     []
   );
 
-  const activeIncomeRows: DisplayIncomeRow[] = useMemo(() => {
-    if (!isIncomeView && (!isCentral || !includeIncomeInCentral)) return [];
-    return buildIncomeDisplayRows(incomes, selectedMonth);
-  }, [isIncomeView, isCentral, includeIncomeInCentral, incomes, selectedMonth, buildIncomeDisplayRows]);
+  const ledgerIncomesAll = useMemo(() => {
+    if (isCentral) {
+      const includedSet = new Set(includedLedgerIds);
+      return incomes
+        .filter((inc) => includedSet.has(inc.ledgerId))
+        .sort((a, b) => b.incomeDate.localeCompare(a.incomeDate));
+    }
+    if (!activeLedger) return [];
+    return incomes
+      .filter((inc) => inc.ledgerId === activeLedger.id)
+      .sort((a, b) => b.incomeDate.localeCompare(a.incomeDate));
+  }, [incomes, activeLedger, isCentral, includedLedgerIds]);
+
+  const activeIncomeRows: DisplayIncomeRow[] = useMemo(
+    () => buildIncomeDisplayRows(ledgerIncomesAll, selectedMonth),
+    [ledgerIncomesAll, selectedMonth, buildIncomeDisplayRows]
+  );
 
   const totalIncomeBaseNet = useMemo(
     () => activeIncomeRows.reduce((sum, r) => sum + r.effectiveBaseNet, 0),
@@ -1346,24 +1320,26 @@ export function AppShell() {
     [activeIncomeRows]
   );
 
-  const currentMonthIncomeNet = useMemo(() => {
-    const thisMonth = getTodayLocalYmd().slice(0, 7);
-    return buildIncomeDisplayRows(incomes, thisMonth).reduce(
-      (sum, r) => sum + r.effectiveBaseNet,
-      0
-    );
-  }, [incomes, buildIncomeDisplayRows]);
+  const hasIncomeInScope = ledgerIncomesAll.length > 0;
+  const isIncomeOnlyLedger =
+    !isCentral && ledgerExpensesAll.length === 0 && ledgerIncomesAll.length > 0;
+
+  useEffect(() => {
+    if (!hasIncomeInScope && feedFilter !== "all") {
+      setFeedFilter("all");
+    }
+  }, [hasIncomeInScope, feedFilter]);
 
   const netCashflowBase = totalIncomeBaseNet - totalBaseAmount;
 
   const groupedFeedByDate = useMemo(() => {
     const entries: UnifiedFeedEntry[] = [];
-    if (!isIncomeView && (!isCentral || feedFilter !== "income")) {
+    if (!isIncomeOnlyLedger && (!hasIncomeInScope || feedFilter !== "income")) {
       for (const row of activeDisplayRows) {
         entries.push({ kind: "expense", key: row.key, displayDate: row.displayDate, row });
       }
     }
-    if (isIncomeView || (isCentral && includeIncomeInCentral && feedFilter !== "expense")) {
+    if (isIncomeOnlyLedger || (hasIncomeInScope && feedFilter !== "expense")) {
       for (const row of activeIncomeRows) {
         entries.push({ kind: "income", key: row.key, displayDate: row.displayDate, row });
       }
@@ -1377,13 +1353,17 @@ export function AppShell() {
       map.set(entry.displayDate, list);
     }
     return Array.from(map.entries());
-  }, [activeDisplayRows, activeIncomeRows, isIncomeView, isCentral, includeIncomeInCentral, feedFilter]);
+  }, [activeDisplayRows, activeIncomeRows, isIncomeOnlyLedger, hasIncomeInScope, feedFilter]);
 
-  // Stats Income & Cashflow metrics (independent of Feed's All-Ledgers filter)
-  const statsIncomeRows: DisplayIncomeRow[] = useMemo(
-    () => buildIncomeDisplayRows(incomes, selectedMonth),
-    [incomes, selectedMonth, buildIncomeDisplayRows]
-  );
+  // Stats Income & Cashflow metrics (filtered by the same Multi-Source Stats ledger selection)
+  const statsIncomeRows: DisplayIncomeRow[] = useMemo(() => {
+    const includedSet = new Set(
+      ledgers.filter((l) => !statsExcludedLedgerIds.includes(l.id)).map((l) => l.id)
+    );
+    if (includedSet.size === 0) return [];
+    const filteredIncomes = incomes.filter((inc) => includedSet.has(inc.ledgerId));
+    return buildIncomeDisplayRows(filteredIncomes, selectedMonth);
+  }, [ledgers, statsExcludedLedgerIds, incomes, selectedMonth, buildIncomeDisplayRows]);
 
   const statsIncomeTotals = useMemo(() => {
     let gross = 0;
@@ -2253,6 +2233,11 @@ export function AppShell() {
     setLedgers((prev) =>
       prev.map((l) => (l.id === ledger.id ? { ...l, isShared: nextShared } : l))
     );
+    setIncomes((prev) =>
+      prev.map((inc) =>
+        inc.ledgerId === ledger.id ? { ...inc, isShared: nextShared } : inc
+      )
+    );
 
     if (liveMode) {
       const supabase = createClient();
@@ -2263,6 +2248,11 @@ export function AppShell() {
           .catch(() => {
             setLedgers((prev) =>
               prev.map((l) => (l.id === ledger.id ? { ...l, isShared: prevShared } : l))
+            );
+            setIncomes((prev) =>
+              prev.map((inc) =>
+                inc.ledgerId === ledger.id ? { ...inc, isShared: prevShared } : inc
+              )
             );
             showSyncError("同步狀態更新失敗，已還原。", "Failed to update sync setting.");
           })
@@ -2433,6 +2423,7 @@ export function AppShell() {
     if (!pendingDeleteLedger) return;
     const removedLedger = pendingDeleteLedger;
     const removedExpenses = expenses.filter((e) => e.ledgerId === removedLedger.id);
+    const removedIncomes = incomes.filter((inc) => inc.ledgerId === removedLedger.id);
     const prevActiveId = activeLedgerId;
     const deletedAt = new Date().toISOString();
     const trashedLedger: Ledger = { ...removedLedger, deletedAt };
@@ -2440,6 +2431,7 @@ export function AppShell() {
     setPendingDeleteLedger(null);
     setLedgers((prev) => prev.filter((l) => l.id !== removedLedger.id));
     setExpenses((prev) => prev.filter((e) => e.ledgerId !== removedLedger.id));
+    setIncomes((prev) => prev.filter((inc) => inc.ledgerId !== removedLedger.id));
     setTrashedLedgers((prev) => [trashedLedger, ...prev.filter((l) => l.id !== removedLedger.id)]);
     setExcludedLedgerIds((prev) => prev.filter((id) => id !== removedLedger.id));
     if (activeLedgerId === removedLedger.id) {
@@ -2471,6 +2463,7 @@ export function AppShell() {
             }
             setLedgers((prev) => [...prev, removedLedger]);
             setExpenses((prev) => [...removedExpenses, ...prev]);
+            setIncomes((prev) => [...removedIncomes, ...prev]);
             setTrashedLedgers((prev) => prev.filter((l) => l.id !== removedLedger.id));
             setActiveLedgerId(prevActiveId);
             showSyncError("刪除帳本失敗，已還原。", "Failed to delete ledger. Restored.");
@@ -2930,11 +2923,20 @@ export function AppShell() {
     source: "manual" | "ai",
     editingId?: string
   ) => {
+    const targetLedgerId = input.ledgerId || (isCentral ? ledgers[0]?.id : activeLedger.id) || "";
+    const targetLedger = ledgerById.get(targetLedgerId);
+    const effectiveShared = targetLedger?.isShared ?? Boolean(input.isShared);
+    const resolvedInput: IncomeFormInput = {
+      ...input,
+      ledgerId: targetLedgerId,
+      isShared: effectiveShared,
+    };
+
     const totals = computeIncomeTotals(
-      input.baseAmountRaw,
-      input.earnings,
-      input.deductions,
-      input.exchangeRate
+      resolvedInput.baseAmountRaw,
+      resolvedInput.earnings,
+      resolvedInput.deductions,
+      resolvedInput.exchangeRate
     );
 
     if (editingId) {
@@ -2944,8 +2946,9 @@ export function AppShell() {
           item.id === editingId
             ? {
                 ...item,
-                ...input,
-                familyId: input.isShared ? (family?.id ?? null) : null,
+                ...resolvedInput,
+                isShared: effectiveShared,
+                familyId: effectiveShared ? (family?.id ?? null) : null,
                 baseAmountRaw: totals.baseAmountRaw,
                 grossAmount: totals.grossAmount,
                 netAmount: totals.netAmount,
@@ -2960,7 +2963,7 @@ export function AppShell() {
           queueOfflineChange({
             type: "income:update",
             incomeId: editingId,
-            payload: input,
+            payload: resolvedInput,
           });
           return;
         }
@@ -2969,7 +2972,7 @@ export function AppShell() {
           inFlightWritesRef.current += 1;
           suppressRealtimeUntilRef.current = Date.now() + 2000;
           updateIncomeRecord(supabase, editingId, {
-            ...input,
+            ...resolvedInput,
             familyId: family?.id ?? null,
             fallbackReceivedBy: userId,
           })
@@ -2979,7 +2982,7 @@ export function AppShell() {
                 queueOfflineChange({
                   type: "income:update",
                   incomeId: editingId,
-                  payload: input,
+                  payload: resolvedInput,
                 });
                 return;
               }
@@ -3001,26 +3004,27 @@ export function AppShell() {
     const tempId = `temp-inc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const optimisticIncome: Income = {
       id: tempId,
+      ledgerId: targetLedgerId,
       ownerId: userId,
-      familyId: input.isShared ? (family?.id ?? null) : null,
-      isShared: input.isShared,
-      incomeType: input.incomeType,
-      title: input.title,
-      payer: input.payer,
-      depositAccount: input.depositAccount,
-      receivedBy: input.receivedBy,
-      receivedById: input.receivedById,
-      incomeDate: input.incomeDate,
-      currency: input.currency,
-      exchangeRate: input.exchangeRate,
+      familyId: effectiveShared ? (family?.id ?? null) : null,
+      isShared: effectiveShared,
+      incomeType: resolvedInput.incomeType,
+      title: resolvedInput.title,
+      payer: resolvedInput.payer,
+      depositAccount: resolvedInput.depositAccount,
+      receivedBy: resolvedInput.receivedBy,
+      receivedById: resolvedInput.receivedById,
+      incomeDate: resolvedInput.incomeDate,
+      currency: resolvedInput.currency,
+      exchangeRate: resolvedInput.exchangeRate,
       baseAmountRaw: totals.baseAmountRaw,
-      earnings: input.earnings,
-      deductions: input.deductions,
+      earnings: resolvedInput.earnings,
+      deductions: resolvedInput.deductions,
       grossAmount: totals.grossAmount,
       netAmount: totals.netAmount,
       baseNetAmount: totals.baseNetAmount,
-      recurring: input.recurring ?? null,
-      note: input.note,
+      recurring: resolvedInput.recurring ?? null,
+      note: resolvedInput.note,
       source,
     };
 
@@ -3032,8 +3036,8 @@ export function AppShell() {
         liveMode && offlineNow
           ? t.offline.savedOfflineToast
           : locale === "zh-TW"
-            ? `已儲存收入「${input.title}」`
-            : `Saved income "${input.title}"`
+            ? `已儲存收入「${resolvedInput.title}」`
+            : `Saved income "${resolvedInput.title}"`
       );
       window.setTimeout(() => setSaveToast(null), 2400);
     }
@@ -3041,7 +3045,7 @@ export function AppShell() {
     if (liveMode && userId) {
       if (offlineNow) {
         queueOfflineChange(
-          { type: "income:create", tempId, payload: { ...input, source } },
+          { type: "income:create", tempId, payload: { ...resolvedInput, source } },
           source !== "manual"
         );
         return;
@@ -3051,7 +3055,7 @@ export function AppShell() {
         inFlightWritesRef.current += 1;
         suppressRealtimeUntilRef.current = Date.now() + 2500;
         createIncomeRecord(supabase, {
-          ...input,
+          ...resolvedInput,
           ownerId: userId,
           familyId: family?.id ?? null,
           source,
@@ -3067,14 +3071,14 @@ export function AppShell() {
               queueOfflineChange({
                 type: "income:create",
                 tempId,
-                payload: { ...input, source },
+                payload: { ...resolvedInput, source },
               });
               return;
             }
             setIncomes((prev) => prev.filter((item) => item.id !== tempId));
             showSyncError(
-              "儲存收入失敗，請確認已執行 0017_incomes.sql 並重試。",
-              "Failed to save income. Make sure 0017_incomes.sql has been run."
+              "儲存收入失敗，請確認已執行 0020_ledger_scoped_incomes.sql 並重試。",
+              "Failed to save income. Make sure 0020_ledger_scoped_incomes.sql has been run."
             );
           })
           .finally(() => {
@@ -3983,15 +3987,11 @@ export function AppShell() {
               style={
                 isCentral
                   ? { background: "linear-gradient(135deg, #0f172a, #2563eb)" }
-                  : isIncomeView
-                    ? { background: "linear-gradient(135deg, #059669, #10b981)" }
-                    : { backgroundColor: activeLedger.accentColor }
+                  : { backgroundColor: activeLedger.accentColor }
               }
             >
               {isCentral ? (
                 <Layers className="h-3.5 w-3.5" />
-              ) : isIncomeView ? (
-                <Wallet className="h-3.5 w-3.5" />
               ) : (
                 <LedgerIcon name={activeLedger.icon} className="h-3.5 w-3.5" />
               )}
@@ -4008,7 +4008,7 @@ export function AppShell() {
           </button>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {!isCentral && !isIncomeView && (() => {
+            {!isCentral && (() => {
               const ledStats = getCommentStats("ledger", activeLedger.id);
               return (
                 <button
@@ -4109,36 +4109,10 @@ export function AppShell() {
               </span>
             </button>
 
-            {/* Pinned Income Overview Option */}
-            <button
-              type="button"
-              onClick={() => {
-                setActiveLedgerId(INCOME_LEDGER_ID);
-                setSelectedMonth(getTodayLocalYmd().slice(0, 7));
-                setSwitcherOpen(false);
-              }}
-              className={cn(
-                "flex w-full items-center justify-between rounded-[var(--fl-radius-sm)] px-2.5 py-2 text-left text-sm transition",
-                isIncomeView
-                  ? "bg-[var(--fl-success-soft)] font-semibold text-[var(--fl-success)]"
-                  : "hover:bg-[var(--fl-surface-subtle)]"
-              )}
-            >
-              <span className="flex items-center gap-2">
-                <Wallet className="h-4 w-4 text-[var(--fl-success)]" />
-                <span>{t.income.ledgerName}</span>
-              </span>
-              <span className="text-xs font-medium text-[var(--fl-success)] tabular-nums">
-                {incomes.length > 0
-                  ? `+${formatMoney(currentMonthIncomeNet, "TWD", locale)}`
-                  : `0`}
-              </span>
-            </button>
-
             <div className="my-1 border-t border-[var(--fl-border)]" />
 
             {ledgers.map((l) => {
-              const selected = !isCentral && !isIncomeView && l.id === activeLedger.id;
+              const selected = !isCentral && l.id === activeLedger.id;
               return (
                 <button
                   key={l.id}
@@ -4236,11 +4210,11 @@ export function AppShell() {
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-xs font-medium text-[var(--fl-text-muted)]">
-                    {isIncomeView
+                    {isIncomeOnlyLedger
                       ? selectedMonth === "all"
                         ? t.income.incomeNet
                         : `${selectedMonth} ${t.income.incomeNet}`
-                      : isCentral && includeIncomeInCentral && incomes.length > 0
+                      : hasIncomeInScope
                         ? selectedMonth === "all"
                           ? t.income.netBalance
                           : `${selectedMonth} ${t.income.netBalance}`
@@ -4251,15 +4225,14 @@ export function AppShell() {
                   <p
                     className={cn(
                       "mt-1 text-3xl font-bold tracking-tight tabular-nums",
-                      isIncomeView ||
-                        (isCentral && includeIncomeInCentral && netCashflowBase > 0)
+                      isIncomeOnlyLedger || (hasIncomeInScope && netCashflowBase > 0)
                         ? "text-[var(--fl-success)]"
                         : ""
                     )}
                   >
-                    {isIncomeView
+                    {isIncomeOnlyLedger
                       ? `+${formatMoney(totalIncomeBaseNet, activeLedger.baseCurrency, locale)}`
-                      : isCentral && includeIncomeInCentral && incomes.length > 0
+                      : hasIncomeInScope
                         ? `${netCashflowBase > 0 ? "+" : ""}${formatMoney(
                             netCashflowBase,
                             activeLedger.baseCurrency,
@@ -4273,7 +4246,7 @@ export function AppShell() {
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1.5">
-                  {!isCentral && !isIncomeView && activeLedger.dateRange && (
+                  {!isCentral && activeLedger.dateRange && (
                     <Badge variant="accent">{activeLedger.dateRange}</Badge>
                   )}
                   <MonthWheelPicker
@@ -4284,8 +4257,8 @@ export function AppShell() {
                 </div>
               </div>
 
-              {/* Gross & Deductions Breakdown Pills (Dedicated Income View) */}
-              {isIncomeView && totalIncomeBaseGross > 0 && (
+              {/* Gross & Deductions Breakdown Pills (Income-Only Ledger like Salary) */}
+              {isIncomeOnlyLedger && totalIncomeBaseGross > 0 && (
                 <div className="mt-3.5 grid grid-cols-2 gap-2">
                   <div className="rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface-subtle)]/70 px-3 py-2">
                     <span className="block text-[10px] font-medium text-[var(--fl-text-muted)]">
@@ -4306,8 +4279,8 @@ export function AppShell() {
                 </div>
               )}
 
-              {/* Income & Spending Cashflow Summary Pills (All Ledgers when Income is active) */}
-              {isCentral && includeIncomeInCentral && incomes.length > 0 && (
+              {/* Income & Spending Cashflow Summary Pills (Any Mixed Ledger or All Ledgers with Income) */}
+              {!isIncomeOnlyLedger && hasIncomeInScope && (
                 <div className="mt-3.5 grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -4354,28 +4327,10 @@ export function AppShell() {
                 </div>
               )}
 
-              {/* 1-Tap Income + Ledger + Loans Include/Exclude Chips in Central Ledger */}
-              {isCentral && (ledgers.length > 0 || loans.length > 0 || incomes.length > 0) && (
+              {/* 1-Tap Ledger + Loans Include/Exclude Chips in Central Ledger */}
+              {isCentral && (ledgers.length > 0 || loans.length > 0) && (
                 <div className="mt-4 border-t border-[var(--fl-border)] pt-3">
                   <div className="flex flex-wrap gap-1.5">
-                    {incomes.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleToggleIncomeInCentral}
-                        className={cn(
-                          "inline-flex items-center gap-1.5 rounded-[var(--fl-radius-full)] border px-2.5 py-1 text-xs font-medium transition active:scale-95",
-                          includeIncomeInCentral
-                            ? "border-[var(--fl-success)]/40 bg-[var(--fl-success-soft)] text-[var(--fl-text)]"
-                            : "border-transparent bg-transparent text-[var(--fl-text-subtle)] line-through opacity-55"
-                        )}
-                      >
-                        <span className="h-2 w-2 rounded-full bg-[var(--fl-success)]" />
-                        <span>💰 {t.income.chipLabel}</span>
-                        {includeIncomeInCentral && (
-                          <Check className="h-3 w-3 text-[var(--fl-success)]" />
-                        )}
-                      </button>
-                    )}
                     {ledgers.map((l) => {
                       const included = !excludedLedgerIds.includes(l.id);
                       return (
@@ -4426,7 +4381,7 @@ export function AppShell() {
             </Card>
 
             {/* 3-Way Feed Filter (All | Expenses | Income) */}
-            {isCentral && includeIncomeInCentral && incomes.length > 0 && (
+            {!isIncomeOnlyLedger && hasIncomeInScope && (
               <div className="grid grid-cols-3 gap-1 rounded-[var(--fl-radius-md)] bg-[var(--fl-surface-subtle)] p-1 text-xs font-semibold">
                 {(
                   [
@@ -4455,9 +4410,9 @@ export function AppShell() {
             {/* Unified Expense & Income Feed Grouped by Date */}
             {groupedFeedByDate.length === 0 ? (
               <Card className="p-8 text-center text-sm text-[var(--fl-text-muted)]">
-                {isIncomeView
+                {isIncomeOnlyLedger
                   ? t.income.statsEmptyIncome
-                  : isCentral && includedLedgerIds.length === 0 && !includeIncomeInCentral
+                  : isCentral && includedLedgerIds.length === 0
                     ? t.ledger.noIncludedLedgers
                     : t.expense.empty}
               </Card>
@@ -4497,6 +4452,11 @@ export function AppShell() {
                               income={incRow.income}
                               occurrence={incRow.occurrence}
                               recurringSummary={incRow.recurringSummary}
+                              sourceLedger={
+                                isCentral
+                                  ? ledgerById.get(incRow.income.ledgerId)
+                                  : undefined
+                              }
                               recipientAvatarUrl={getAvatarForPayer(
                                 incRow.income.receivedById,
                                 incRow.income.receivedBy
@@ -4678,41 +4638,6 @@ export function AppShell() {
                   </div>
                 </div>
                 <Badge variant="accent">{t.ledger.centralBadge}</Badge>
-              </button>
-            </Card>
-
-            {/* Pinned Income Overview Card in Ledgers Tab */}
-            <Card className="border-[var(--fl-success)]/35 p-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveLedgerId(INCOME_LEDGER_ID);
-                  setSelectedMonth(getTodayLocalYmd().slice(0, 7));
-                  setActiveTab("expenses");
-                }}
-                className="flex w-full items-center justify-between gap-3 text-left"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white"
-                    style={{ background: "linear-gradient(135deg, #059669, #10b981)" }}
-                  >
-                    <Wallet className="h-5 w-5" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold">{t.income.ledgerName}</p>
-                    <p className="truncate text-xs text-[var(--fl-text-muted)] tabular-nums">
-                      {incomes.length > 0
-                        ? `${getTodayLocalYmd().slice(0, 7)}: +${formatMoney(
-                            currentMonthIncomeNet,
-                            "TWD",
-                            locale
-                          )} · ${incomes.length} ${t.income.ledgerRecords}`
-                        : t.income.ledgerEmptySub}
-                    </p>
-                  </div>
-                </div>
-                <Badge variant="success">{t.income.ledgerBadge}</Badge>
               </button>
             </Card>
 
@@ -5752,7 +5677,7 @@ export function AppShell() {
           <div className="pointer-events-auto">
             <AiQuickBar
               activeLedger={activeLedger}
-              isCentral={isCentral || isIncomeView}
+              isCentral={isCentral}
               allLedgers={ledgers}
               includedLedgerIds={includedLedgerIds}
               includeLoansInCentral={includeLoansInCentral}
@@ -5768,7 +5693,7 @@ export function AppShell() {
                 setEditingExpense(null);
                 setEditingIncome(null);
                 setAddModalInitialMode(
-                  isIncomeView || feedFilter === "income" ? "income" : "expense"
+                  isIncomeOnlyLedger || feedFilter === "income" ? "income" : "expense"
                 );
                 setAddExpenseOpen(true);
               }}
@@ -5794,7 +5719,7 @@ export function AppShell() {
         initialMode={addModalInitialMode}
         activeLedger={activeLedger}
         ledgers={ledgers}
-        requireLedgerSelection={isCentral || isIncomeView}
+        requireLedgerSelection={isCentral}
         hasFamily={Boolean(family)}
         categories={categories}
         payers={payers}

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Bookmark, Plus, Repeat, Trash2, Users, X } from "lucide-react";
+import { Bookmark, Lock, Plus, Repeat, Trash2, Users, X } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { parseYmd } from "@/lib/installments";
@@ -23,6 +23,7 @@ import type {
   IncomeTemplate,
   IncomeTemplateInput,
   IncomeType,
+  Ledger,
   MemberProfile,
   RecurringFrequency,
 } from "@/types/ledger";
@@ -32,7 +33,9 @@ const CURRENCIES: CurrencyCode[] = ["TWD", "RMB", "JPY", "USD", "EUR", "KRW", "G
 
 interface IncomeFormProps {
   open: boolean;
-  hasFamily: boolean;
+  ledgers: Ledger[];
+  activeLedger: Ledger;
+  requireLedgerSelection?: boolean;
   baseCurrency: CurrencyCode;
   payers: MemberProfile[];
   currentUserId?: string;
@@ -48,7 +51,9 @@ interface IncomeFormProps {
 
 export function IncomeForm({
   open,
-  hasFamily,
+  ledgers,
+  activeLedger,
+  requireLedgerSelection = false,
   baseCurrency,
   payers,
   currentUserId,
@@ -63,6 +68,9 @@ export function IncomeForm({
 }: IncomeFormProps) {
   const { locale, t } = useI18n();
 
+  const [selectedLedgerId, setSelectedLedgerId] = useState<string>(
+    requireLedgerSelection ? "" : activeLedger.id
+  );
   const [incomeType, setIncomeType] = useState<IncomeType>("salary");
   const [title, setTitle] = useState("");
   const [incomeDate, setIncomeDate] = useState(() => getTodayLocalYmd());
@@ -76,7 +84,6 @@ export function IncomeForm({
   const [receivedById, setReceivedById] = useState<string>(
     currentUserId ?? payers[0]?.id ?? "me"
   );
-  const [isShared, setIsShared] = useState(false);
   const [note, setNote] = useState("");
 
   const [isRecurring, setIsRecurring] = useState(false);
@@ -94,6 +101,7 @@ export function IncomeForm({
   useEffect(() => {
     if (!open) return;
     if (editingIncome) {
+      setSelectedLedgerId(editingIncome.ledgerId || ledgers[0]?.id || "");
       setIncomeType(editingIncome.incomeType);
       setTitle(editingIncome.title);
       setIncomeDate(editingIncome.incomeDate);
@@ -109,7 +117,6 @@ export function IncomeForm({
           (p) => p.id === editingIncome.receivedById || p.displayName === editingIncome.receivedBy
         ) ?? payers[0];
       if (matched) setReceivedById(matched.id);
-      setIsShared(editingIncome.isShared);
       setNote(editingIncome.note || "");
 
       const parsed = parseYmd(editingIncome.incomeDate);
@@ -131,18 +138,28 @@ export function IncomeForm({
     } else {
       const todayStr = getTodayLocalYmd();
       const parsed = parseYmd(todayStr);
+      const initialLedgerId = requireLedgerSelection
+        ? (ledgers.length === 1 ? ledgers[0].id : "")
+        : activeLedger.id;
+      const initialLedger =
+        ledgers.find((l) => l.id === initialLedgerId) ?? activeLedger;
+      const initCurrency = initialLedger?.defaultEntryCurrency ?? "TWD";
+      const initRate =
+        initCurrency === baseCurrency
+          ? 1
+          : (ratesMap[initCurrency] ?? FALLBACK_RATES_TO_TWD[initCurrency] ?? 1);
+      setSelectedLedgerId(initialLedgerId);
       setIncomeType("salary");
       setTitle("");
       setIncomeDate(todayStr);
-      setCurrency("TWD");
-      setRate("1");
+      setCurrency(initCurrency);
+      setRate(String(initRate));
       setBaseAmountRaw("");
       setEarnings([]);
       setDeductions([]);
       setPayer("");
       setDepositAccount("");
       setReceivedById(currentUserId ?? payers[0]?.id ?? "me");
-      setIsShared(false);
       setNote("");
       setIsRecurring(false);
       setRecFrequency("monthly");
@@ -154,6 +171,19 @@ export function IncomeForm({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingIncome]);
+
+  const chosenLedger = useMemo(
+    () => ledgers.find((l) => l.id === selectedLedgerId) ?? null,
+    [ledgers, selectedLedgerId]
+  );
+
+  const handleLedgerSelect = (nextLedgerId: string) => {
+    setSelectedLedgerId(nextLedgerId);
+    const target = ledgers.find((l) => l.id === nextLedgerId);
+    if (target && !editingIncome) {
+      handleCurrencyChange(target.defaultEntryCurrency);
+    }
+  };
 
   const numericBase = parseFloat(baseAmountRaw) || 0;
   const numericRate = parseFloat(rate) || 1;
@@ -174,6 +204,9 @@ export function IncomeForm({
   };
 
   const applySavedTemplate = (tpl: IncomeTemplate) => {
+    if (tpl.ledgerId && ledgers.some((l) => l.id === tpl.ledgerId)) {
+      setSelectedLedgerId(tpl.ledgerId);
+    }
     setIncomeType(tpl.incomeType);
     if (tpl.title) setTitle(tpl.title);
     setPayer(tpl.payer || "");
@@ -182,7 +215,6 @@ export function IncomeForm({
     setBaseAmountRaw(String(tpl.baseAmountRaw));
     setEarnings(tpl.earnings.map((e) => ({ ...e, id: makeLineItemId() })));
     setDeductions(tpl.deductions.map((d) => ({ ...d, id: makeLineItemId() })));
-    setIsShared(hasFamily && tpl.isShared);
   };
 
   const applyStarterTemplate = (starter: (typeof STARTER_INCOME_TEMPLATES)[number]) => {
@@ -223,10 +255,13 @@ export function IncomeForm({
       .map((r) => ({ ...r, label: r.label.trim() }))
       .filter((r) => r.label.length > 0 || r.amount > 0);
 
+    const targetLedgerId = selectedLedgerId || ledgers[0]?.id || "";
+    if (!targetLedgerId) return;
     if (numericBase <= 0 && cleanedEarnings.length === 0) return;
 
     setSaving(true);
     try {
+      const targetLedger = ledgers.find((l) => l.id === targetLedgerId);
       const recipient = payers.find((p) => p.id === receivedById) ?? payers[0];
       const defaultTitle =
         locale === "zh-TW"
@@ -251,7 +286,8 @@ export function IncomeForm({
 
       const finalTitle = title.trim() || defaultTitle;
       const input: IncomeFormInput = {
-        isShared: hasFamily && isShared,
+        ledgerId: targetLedgerId,
+        isShared: targetLedger?.isShared ?? false,
         incomeType,
         title: finalTitle,
         payer: payer.trim(),
@@ -273,6 +309,7 @@ export function IncomeForm({
       if (saveAsTemplate) {
         const tplName = templateName.trim() || finalTitle;
         await onSaveTemplate({
+          ledgerId: targetLedgerId,
           name: tplName,
           incomeType,
           title: finalTitle,
@@ -282,7 +319,7 @@ export function IncomeForm({
           baseAmountRaw: numericBase,
           earnings: cleanedEarnings,
           deductions: cleanedDeductions,
-          isShared: hasFamily && isShared,
+          isShared: targetLedger?.isShared ?? false,
         });
       }
 
@@ -294,6 +331,47 @@ export function IncomeForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3.5">
+      {/* Target Ledger Selector (inherits Family Sync from chosen ledger) */}
+      {(requireLedgerSelection || Boolean(editingIncome) || ledgers.length > 1) && (
+        <label className="block space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[var(--fl-text-muted)]">
+              {t.ledger.targetLedger} <span className="text-[var(--fl-danger)]">*</span>
+            </span>
+            {chosenLedger && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--fl-text-subtle)]">
+                {chosenLedger.isShared ? (
+                  <>
+                    <Users className="h-3 w-3 text-[var(--fl-success)]" />
+                    {t.ledger.shared}
+                  </>
+                ) : (
+                  <>
+                    <Lock className="h-3 w-3" />
+                    {t.ledger.private}
+                  </>
+                )}
+              </span>
+            )}
+          </div>
+          <select
+            required
+            value={selectedLedgerId}
+            onChange={(e) => handleLedgerSelect(e.target.value)}
+            className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2.5 text-sm font-medium outline-none focus:border-[var(--fl-success)]"
+          >
+            <option value="" disabled>
+              {t.ledger.selectLedgerPlaceholder}
+            </option>
+            {ledgers.map((l) => (
+              <option key={l.id} value={l.id}>
+                {locale === "zh-TW" ? l.nameZh : l.nameEn} ({l.defaultEntryCurrency})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
       {/* 1-Tap Payslip Templates Bar */}
       {!editingIncome && (
         <div className="space-y-1.5 rounded-[var(--fl-radius-md)] border border-[var(--fl-accent)]/25 bg-[var(--fl-accent-soft)]/45 p-2.5">
@@ -796,34 +874,8 @@ export function IncomeForm({
         />
       </label>
 
-      {/* Family Sync & Save as Template */}
+      {/* Save as Template */}
       <div className="space-y-2 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-3 py-2.5 text-xs">
-        {hasFamily && (
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--fl-text)]">
-              <Users className="h-3.5 w-3.5 text-[var(--fl-accent)]" />
-              {t.ledger.syncToggle}
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={isShared}
-              onClick={() => setIsShared((v) => !v)}
-              className={cn(
-                "relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors",
-                isShared ? "bg-[var(--fl-success)]" : "bg-[var(--fl-border)]"
-              )}
-            >
-              <span
-                className={cn(
-                  "pointer-events-none mt-0.5 inline-block h-4 w-4 rounded-full bg-white shadow transition-transform",
-                  isShared ? "translate-x-4" : "translate-x-0.5"
-                )}
-              />
-            </button>
-          </div>
-        )}
-
         <label className="flex cursor-pointer items-center gap-2 font-medium text-[var(--fl-accent)]">
           <input
             type="checkbox"
@@ -848,7 +900,11 @@ export function IncomeForm({
       {/* Submit */}
       <button
         type="submit"
-        disabled={saving || (numericBase <= 0 && earnings.length === 0)}
+        disabled={
+          saving ||
+          !selectedLedgerId ||
+          (numericBase <= 0 && earnings.length === 0)
+        }
         className="w-full rounded-[var(--fl-radius-md)] bg-[var(--fl-success)] py-3 text-sm font-bold text-white shadow-sm transition active:scale-[0.98] disabled:opacity-45"
       >
         {saving ? "..." : editingIncome ? t.ledger.saveChanges : t.income.saveIncome}

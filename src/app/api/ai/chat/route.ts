@@ -311,6 +311,11 @@ const functionDeclarations: FunctionDeclaration[] = [
             type: Type.STRING,
             description: "Optional family member who received the income.",
           },
+          target_ledger_name: {
+            type: Type.STRING,
+            description:
+              "When in All Ledgers view (or when the user mentions a specific ledger, e.g. a refund for a travel ledger or salary for a salary ledger), pick the best matching ledger name from the user's available ledgers.",
+          },
           note: {
             type: Type.STRING,
             description: "Optional note.",
@@ -337,6 +342,10 @@ const functionDeclarations: FunctionDeclaration[] = [
           income_type: {
             type: Type.STRING,
             description: "Optional income type filter: salary, bonus, investment, side, refund, gift, other.",
+          },
+          ledger_name: {
+            type: Type.STRING,
+            description: "Optional specific ledger name filter when querying from All Ledgers view.",
           },
           keyword: {
             type: Type.STRING,
@@ -620,7 +629,7 @@ export async function POST(request: Request) {
     .join("\n");
 
   const activeScopeLine = isCentral
-    ? `Active view: CENTRALIZED ALL LEDGERS OVERVIEW (aggregating currently included ledgers). When calling propose_expenses, ALWAYS set target_ledger_name to the single best matching ledger from Available ledgers.`
+    ? `Active view: CENTRALIZED ALL LEDGERS OVERVIEW (aggregating currently included ledgers). When calling propose_expenses or propose_income, ALWAYS set target_ledger_name to the single best matching ledger from Available ledgers.`
     : `Active ledger: "${activeLedger.nameZh}" (base currency: ${activeLedger.baseCurrency}, default entry currency: ${activeLedger.defaultEntryCurrency})`;
 
   const frequentLocationsBlock =
@@ -726,10 +735,21 @@ Rules:
     const incomeProposalCall = fnCalls.find((c) => c.name === "propose_income");
     if (incomeProposalCall) {
       const args = (incomeProposalCall.args ?? {}) as Record<string, unknown>;
+      const matchedTargetLedger = matchLedgerByName(
+        typeof args.target_ledger_name === "string" ? args.target_ledger_name : undefined,
+        allLedgers
+      );
+      const chosenLedger = isCentral
+        ? matchedTargetLedger ??
+          allLedgers.find((l) => includedLedgerIds.includes(l.id)) ??
+          allLedgers[0] ??
+          activeLedger
+        : matchedTargetLedger ?? activeLedger;
+
       const ratesData = await getRatesToBase(activeLedger.baseCurrency);
       const currency = normalizeCurrency(
         typeof args.currency === "string" ? args.currency : undefined,
-        "TWD"
+        chosenLedger.defaultEntryCurrency || "TWD"
       );
       const exchangeRate =
         currency === activeLedger.baseCurrency ? 1 : (ratesData.ratesToBase[currency] ?? 1);
@@ -756,7 +776,8 @@ Rules:
           : today;
 
       const incomeProposal: ProposedIncome = {
-        isShared: false,
+        ledgerId: chosenLedger.id,
+        isShared: chosenLedger.isShared,
         incomeType: normalizeIncomeType(args.income_type),
         title:
           (typeof args.title === "string" && args.title.trim()) ||
@@ -796,8 +817,21 @@ Rules:
       const dateTo = typeof args.date_to === "string" ? args.date_to : undefined;
       const typeFilter =
         typeof args.income_type === "string" ? args.income_type.toLowerCase() : undefined;
+      const ledgerNameFilter =
+        typeof args.ledger_name === "string" ? args.ledger_name.trim() : undefined;
       const kwFilter =
         typeof args.keyword === "string" ? args.keyword.trim().toLowerCase() : undefined;
+
+      let targetLedgerIds: string[];
+      if (ledgerNameFilter) {
+        const matched = matchLedgerByName(ledgerNameFilter, allLedgers);
+        targetLedgerIds = matched ? [matched.id] : includedLedgerIds;
+      } else if (isCentral) {
+        targetLedgerIds = includedLedgerIds;
+      } else {
+        targetLedgerIds = [activeLedger.id];
+      }
+      const targetLedgerIdSet = new Set(targetLedgerIds);
 
       const incRes = await supabase
         .from("incomes")
@@ -829,6 +863,13 @@ Rules:
 
       for (const r of rawRows) {
         if (r.deleted_at) continue;
+        const rowLedgerId =
+          typeof r.ledger_id === "string" && r.ledger_id.trim()
+            ? r.ledger_id.trim()
+            : allLedgers[0]?.id ?? "";
+        if (targetLedgerIdSet.size > 0 && rowLedgerId && !targetLedgerIdSet.has(rowLedgerId)) {
+          continue;
+        }
         const incType = normalizeIncomeType(r.income_type);
         if (typeFilter && incType !== typeFilter) continue;
         const incTitle = String(r.title || "Income");
@@ -847,6 +888,7 @@ Rules:
 
         const pseudoIncome: Income = {
           id: String(r.id),
+          ledgerId: rowLedgerId,
           isShared: Boolean(r.is_shared),
           incomeType: incType,
           title: incTitle,

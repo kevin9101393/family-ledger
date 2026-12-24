@@ -324,6 +324,12 @@ export async function fetchWorkspaceData(
     }));
   }
 
+  const ledgerById = new Map<string, Ledger>();
+  for (const l of allLedgers) {
+    ledgerById.set(l.id, l);
+  }
+  const fallbackLedgerId = ledgers[0]?.id ?? allLedgers[0]?.id ?? "";
+
   if (!incomeResult.error && Array.isArray(incomeResult.data)) {
     allIncomes = incomeResult.data.map((row) => {
       const r = row as Record<string, unknown>;
@@ -334,11 +340,17 @@ export async function fetchWorkspaceData(
       const deductions = normalizeIncomeLineItems(r.deductions);
       const totals = computeIncomeTotals(baseAmountRaw, earnings, deductions, exchangeRate);
       const receivedById = String(r.received_by ?? r.owner_id ?? user.id);
+      const rawLedgerId =
+        typeof r.ledger_id === "string" && r.ledger_id.trim()
+          ? r.ledger_id.trim()
+          : fallbackLedgerId;
+      const parentLedger = ledgerById.get(rawLedgerId);
       return {
         id: String(r.id),
+        ledgerId: rawLedgerId,
         ownerId: (r.owner_id as string | null) ?? undefined,
-        familyId: (r.family_id as string | null) ?? null,
-        isShared: Boolean(r.is_shared),
+        familyId: parentLedger?.familyId ?? ((r.family_id as string | null) ?? null),
+        isShared: parentLedger ? parentLedger.isShared : Boolean(r.is_shared),
         incomeType: normalizeIncomeType(r.income_type),
         title: String(r.title || "Income"),
         payer: typeof r.payer === "string" ? r.payer : "",
@@ -367,6 +379,7 @@ export async function fetchWorkspaceData(
       const r = row as Record<string, unknown>;
       return {
         id: String(r.id),
+        ledgerId: typeof r.ledger_id === "string" ? r.ledger_id : null,
         ownerId: (r.owner_id as string | null) ?? undefined,
         name: String(r.name || "Template"),
         incomeType: normalizeIncomeType(r.income_type),
@@ -431,7 +444,9 @@ export async function fetchWorkspaceData(
     (loan) => Boolean(loan.deletedAt) && !isTrashExpired(loan.deletedAt)
   );
 
-  const incomes = allIncomes.filter((inc) => !inc.deletedAt);
+  const incomes = allIncomes.filter(
+    (inc) => !inc.deletedAt && !trashedLedgerIdSet.has(inc.ledgerId)
+  );
   const trashedIncomes = allIncomes.filter(
     (inc) => Boolean(inc.deletedAt) && !isTrashExpired(inc.deletedAt)
   );
@@ -1032,10 +1047,11 @@ export async function createIncomeRecord(
     input.exchangeRate
   );
   const payload: Record<string, unknown> = {
+    ledger_id: input.ledgerId,
     owner_id: input.ownerId,
     created_by: input.ownerId,
     family_id: input.isShared ? input.familyId : null,
-    is_shared: input.isShared && Boolean(input.familyId),
+    is_shared: Boolean(input.isShared) && Boolean(input.familyId),
     income_type: input.incomeType,
     title: input.title,
     payer: input.payer,
@@ -1054,13 +1070,22 @@ export async function createIncomeRecord(
     note: input.note,
     source: input.source,
   };
-  const { data, error } = await supabase
+  let res = await supabase
     .from("incomes")
     .insert(payload)
     .select("*")
     .single();
-  if (error) throw error;
-  return data;
+  if (res.error && res.error.message?.includes("ledger_id")) {
+    const { ledger_id: _omitted, ...legacyPayload } = payload;
+    void _omitted;
+    res = await supabase
+      .from("incomes")
+      .insert(legacyPayload)
+      .select("*")
+      .single();
+  }
+  if (res.error) throw res.error;
+  return res.data;
 }
 
 export async function updateIncomeRecord(
@@ -1078,8 +1103,9 @@ export async function updateIncomeRecord(
     input.exchangeRate
   );
   const payload: Record<string, unknown> = {
+    ledger_id: input.ledgerId,
     family_id: input.isShared ? input.familyId : null,
-    is_shared: input.isShared && Boolean(input.familyId),
+    is_shared: Boolean(input.isShared) && Boolean(input.familyId),
     income_type: input.incomeType,
     title: input.title,
     payer: input.payer,
@@ -1098,14 +1124,24 @@ export async function updateIncomeRecord(
     note: input.note,
     updated_at: new Date().toISOString(),
   };
-  const { data, error } = await supabase
+  let res = await supabase
     .from("incomes")
     .update(payload)
     .eq("id", incomeId)
     .select("*")
     .single();
-  if (error) throw error;
-  return data;
+  if (res.error && res.error.message?.includes("ledger_id")) {
+    const { ledger_id: _omitted, ...legacyPayload } = payload;
+    void _omitted;
+    res = await supabase
+      .from("incomes")
+      .update(legacyPayload)
+      .eq("id", incomeId)
+      .select("*")
+      .single();
+  }
+  if (res.error) throw res.error;
+  return res.data;
 }
 
 export async function softDeleteIncomeRecord(
@@ -1139,26 +1175,39 @@ export async function createIncomeTemplateRecord(
   ownerId: string,
   input: IncomeTemplateInput
 ): Promise<IncomeTemplate> {
-  const { data, error } = await supabase
+  const rowPayload: Record<string, unknown> = {
+    owner_id: ownerId,
+    ledger_id: input.ledgerId ?? null,
+    name: input.name.trim(),
+    income_type: input.incomeType,
+    title: input.title,
+    payer: input.payer,
+    deposit_account: input.depositAccount,
+    currency: input.currency,
+    base_amount_raw: input.baseAmountRaw,
+    earnings: input.earnings,
+    deductions: input.deductions,
+    is_shared: Boolean(input.isShared),
+  };
+  let res = await supabase
     .from("income_templates")
-    .insert({
-      owner_id: ownerId,
-      name: input.name.trim(),
-      income_type: input.incomeType,
-      title: input.title,
-      payer: input.payer,
-      deposit_account: input.depositAccount,
-      currency: input.currency,
-      base_amount_raw: input.baseAmountRaw,
-      earnings: input.earnings,
-      deductions: input.deductions,
-      is_shared: input.isShared,
-    })
+    .insert(rowPayload)
     .select("*")
     .single();
-  if (error) throw error;
+  if (res.error && res.error.message?.includes("ledger_id")) {
+    const { ledger_id: _omitted, ...legacyRow } = rowPayload;
+    void _omitted;
+    res = await supabase
+      .from("income_templates")
+      .insert(legacyRow)
+      .select("*")
+      .single();
+  }
+  if (res.error) throw res.error;
+  const data = res.data;
   return {
     id: String(data.id),
+    ledgerId: typeof data.ledger_id === "string" ? data.ledger_id : null,
     ownerId: data.owner_id ?? undefined,
     name: String(data.name),
     incomeType: normalizeIncomeType(data.income_type),

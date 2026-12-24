@@ -36,7 +36,7 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 ### Ledgers & Family Sync
 - **Centralized All Ledgers Overview:** Aggregate spending across all selected ledgers and loans with 1-tap include/exclude chips.
 - **Daily & Travel Ledgers:** Separate ledgers with custom icons, accent colors, date ranges, and per-ledger default currencies.
-- **Per-Ledger Family Sync:** Create or join a Family Group with a 6-character invite code, toggle `Sync with Family` per ledger, income, or loan (enforced by PostgreSQL RLS), manage members, and upload circular profile photos with tap-to-zoom preview.
+- **Per-Ledger Family Sync:** Create or join a Family Group with a 6-character invite code, toggle `Sync with Family` per ledger or loan (enforced by PostgreSQL RLS; all expenses and incomes inside a ledger automatically inherit its Family Sync setting), manage members, and upload circular profile photos with tap-to-zoom preview.
 - **Shared Item Comments & Emoji Reactions:** Swipe left (`[ Comment ][ Edit ][ Delete ]`) on any **Expense**, **Income**, **Loan**, or **Ledger** (or tap its `💬 N` badge) to open its live comment thread. Any family member who shares the item can post comments, swipe left on their own comments to edit or delete, react with quick emojis (`👍`, `❤️`, `😂`, `✅`) or tap `+` to pick any Unicode emoji, receive unread badges on items and in the Notification Center, and trigger instant lock-screen Web Push alerts (`/api/comments/notify`) to other shared members.
 
 ### Expenses, Installments & Recurring Subscriptions
@@ -47,10 +47,10 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 - **Unified Gesture UX:** Consistent slide-left `[ Comment ][ Edit ][ Delete ]` actions across expenses, incomes, ledgers, and loans, and slide-left `[ Edit ][ Delete ]` actions on your own comments, payment methods, categories, rate changes, and reminders.
 
 ### Income Tracking & Payslip Breakdown
-- **Salary, Bonus & Multi-Source Income:** Track monthly salary, bonuses, investments/dividends, side hustles, refunds, and gifts as standalone records with per-entry `Sync with Family` / `Private Only` controls, `Received by` member, employer/payer, deposit account, multi-currency conversion, and optional monthly/yearly recurrence.
+- **Ledger-Scoped Salary, Bonus & Refunds:** Add income to **any ledger** — place salaries and bonuses in a dedicated normal `Salary` (`薪資`) ledger, or log refunds, cashbacks, and reimbursements right inside your Daily or Travel ledgers alongside the matching expenses. Every income entry automatically inherits its ledger's `Sync with Family` / `Private Only` setting, with `Received by` member, employer/payer, deposit account, multi-currency conversion, and optional monthly/yearly recurrence.
 - **Customizable Gross-to-Net Payslips:** Enter a nominal base amount plus unlimited custom `+` earnings/allowances (meal allowance, overtime, transport, full attendance, etc.) and `-` deductions (labor insurance, health insurance, income tax, voluntary pension 6%, 2nd-gen NHI, welfare fee, etc.) with live **Gross → Deductions → Net Pay** calculation and tap-to-expand payslip drawers in the Feed.
-- **1-Tap Reusable Payslip Templates:** Save any salary or bonus layout as a personal template and prefill future paychecks in a single tap.
-- **Unified Cashflow Feed, Dedicated Income View & Stats:** Keep the 5-tab navigation clean — jump into a dedicated **Income** view directly from the pinned **Income** card on the Ledgers page or the Feed top switcher (with `+` defaulting straight to Add Income), view signed **Net Balance (`Income − Spending`)** in All Ledgers with clickable Income/Spending pills and an `All | Expenses | Income` filter, and explore Stats' dedicated **Income** (Gross/Deductions/Net stacked bar, source Donut chart, deductions roll-up) and **Cashflow** (Net Savings & Savings Rate %) tabs.
+- **1-Tap Reusable Payslip Templates:** Save any salary or bonus layout (including its target ledger) as a personal template and prefill future paychecks in a single tap.
+- **Smart Per-Ledger Cashflow Feed & Unified Stats:** Keep the 5-tab navigation clean — pure-expense ledgers stay uncluttered, income-only ledgers (such as `Salary`) show `+Net Income` with Gross/Deductions pills and default `+` to Add Income, and mixed ledgers or **All Ledgers** display signed **Net Balance (`Income − Spending`)** with clickable Income/Spending pills and an `All | Expenses | Income` filter. In **Stats**, your multi-ledger selection uniformly controls the **Spending**, **Income** (Gross/Deductions/Net stacked bar, source Donut chart, deductions roll-up), and **Cashflow** (Net Savings & Savings Rate %) tabs.
 
 ### Standalone Loan Tracking
 - **Full Amortization Engine:** Track mortgages, renovation loans, and auto loans with principal, annual rate, loan term, grace period, origination fee, and **Equal Payment (本息平均攤還)** or **Equal Principal (本金平均攤還)** schedules.
@@ -135,6 +135,7 @@ Apply SQL migrations in order via the Supabase SQL Editor (`supabase/migrations/
 17. `0017_incomes.sql` — Standalone `incomes` (payslip earnings/deductions JSONB + Family Sync RLS + 30-day Trash) and `income_templates` tables + Realtime publication
 18. `0018_comments.sql` — Shared polymorphic `item_comments` table (expenses, incomes, loans, ledgers) with Family Sync RLS, atomic `toggle_comment_reaction` emoji RPC, orphan cleanup triggers, and Realtime publication
 19. `0019_any_emoji_reactions.sql` — Expands `toggle_comment_reaction` to accept any Unicode emoji (1–16 chars) instead of only 4 preset emojis
+20. `0020_ledger_scoped_incomes.sql` — Adds `ledger_id` to `incomes` and `income_templates`, auto-creates a normal `薪資` / `Salary` ledger for existing incomes, and updates RLS & comment access checks to inherit each ledger's Family Sync setting
 
 ---
 

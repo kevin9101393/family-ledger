@@ -488,6 +488,7 @@ export function enqueueOfflineMutation(input: NewOfflineMutation): OfflineMutati
         if (m.type === "ledger:create" && m.tempId === input.ledgerId) return false;
         if (m.type === "ledger:update" && m.ledgerId === input.ledgerId) return false;
         if (m.type === "expense:create" && m.payload.ledgerId === input.ledgerId) return false;
+        if (m.type === "income:create" && m.payload.ledgerId === input.ledgerId) return false;
         return true;
       });
       saveOfflineQueue(filtered);
@@ -678,10 +679,32 @@ function remapMutationIds(
     case "loan:delete":
       return { ...mutation, loanId: resolve(mutation.loanId) };
     case "income:create":
+      return {
+        ...mutation,
+        payload: {
+          ...mutation.payload,
+          ledgerId: resolve(mutation.payload.ledgerId),
+        },
+      };
     case "income_template:create":
-      return mutation;
+      return {
+        ...mutation,
+        payload: {
+          ...mutation.payload,
+          ...(mutation.payload.ledgerId
+            ? { ledgerId: resolve(mutation.payload.ledgerId) }
+            : {}),
+        },
+      };
     case "income:update":
-      return { ...mutation, incomeId: resolve(mutation.incomeId) };
+      return {
+        ...mutation,
+        incomeId: resolve(mutation.incomeId),
+        payload: {
+          ...mutation.payload,
+          ledgerId: resolve(mutation.payload.ledgerId),
+        },
+      };
     case "income:delete":
       return { ...mutation, incomeId: resolve(mutation.incomeId) };
     case "income_template:delete":
@@ -808,6 +831,10 @@ export async function flushOfflineQueue(
           break;
         }
         case "income:create": {
+          if (m.payload.ledgerId.startsWith("temp-")) {
+            failed += 1;
+            continue;
+          }
           const created = await createIncomeRecord(supabase, {
             ...m.payload,
             ownerId: ctx.userId,

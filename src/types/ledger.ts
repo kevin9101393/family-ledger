@@ -211,6 +211,7 @@ export interface IncomeRecurringPlan {
 
 export interface Income {
   id: string;
+  ledgerId: string;
   ownerId?: string;
   familyId?: string | null;
   isShared: boolean;
@@ -236,7 +237,8 @@ export interface Income {
 }
 
 export interface IncomeFormInput {
-  isShared: boolean;
+  ledgerId: string;
+  isShared?: boolean;
   incomeType: IncomeType;
   title: string;
   payer: string;
@@ -255,6 +257,7 @@ export interface IncomeFormInput {
 
 export interface IncomeTemplate {
   id: string;
+  ledgerId?: string | null;
   ownerId?: string;
   name: string;
   incomeType: IncomeType;
@@ -265,10 +268,11 @@ export interface IncomeTemplate {
   baseAmountRaw: number;
   earnings: IncomeLineItem[];
   deductions: IncomeLineItem[];
-  isShared: boolean;
+  isShared?: boolean;
 }
 
 export interface IncomeTemplateInput {
+  ledgerId?: string | null;
   name: string;
   incomeType: IncomeType;
   title: string;
@@ -278,7 +282,7 @@ export interface IncomeTemplateInput {
   baseAmountRaw: number;
   earnings: IncomeLineItem[];
   deductions: IncomeLineItem[];
-  isShared: boolean;
+  isShared?: boolean;
 }
 
 export interface ProposedIncome extends IncomeFormInput {

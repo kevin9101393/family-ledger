@@ -658,7 +658,9 @@ export function AddExpenseModal({
         {entryMode === "income" && onSaveIncome ? (
           <IncomeForm
             open={open}
-            hasFamily={hasFamily}
+            ledgers={ledgers}
+            activeLedger={effectiveLedger}
+            requireLedgerSelection={requireLedgerSelection}
             baseCurrency={effectiveLedger.baseCurrency}
             payers={payers}
             currentUserId={currentUserId}
