@@ -44,6 +44,7 @@ interface ChatRequestPayload {
   categories: Category[];
   payers: MemberProfile[];
   currentUserId?: string;
+  frequentLocations?: string[];
 }
 
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024; // 4 MB safety limit
@@ -590,6 +591,16 @@ export async function POST(request: Request) {
   const paymentMethods = body.paymentMethods ?? [];
   const categories = body.categories ?? [];
   const payers = body.payers ?? [];
+  const frequentLocations = Array.isArray(body.frequentLocations)
+    ? Array.from(
+        new Set(
+          body.frequentLocations
+            .filter((loc): loc is string => typeof loc === "string")
+            .map((loc) => loc.trim())
+            .filter((loc) => loc.length > 0 && loc.length <= 60)
+        )
+      ).slice(0, 40)
+    : [];
 
   const categoryListText = categories
     .map((c) => `- ${c.slug || c.id}: ${c.nameZh} / ${c.nameEn}`)
@@ -612,6 +623,11 @@ export async function POST(request: Request) {
     ? `Active view: CENTRALIZED ALL LEDGERS OVERVIEW (aggregating currently included ledgers). When calling propose_expenses, ALWAYS set target_ledger_name to the single best matching ledger from Available ledgers.`
     : `Active ledger: "${activeLedger.nameZh}" (base currency: ${activeLedger.baseCurrency}, default entry currency: ${activeLedger.defaultEntryCurrency})`;
 
+  const frequentLocationsBlock =
+    frequentLocations.length > 0
+      ? `\nUser's frequent stores / locations (prefer these exact spellings when they match what the user said):\n${frequentLocations.map((loc) => `- ${loc}`).join("\n")}`
+      : "";
+
   const systemInstruction = `You are a concise, helpful family expense-tracking assistant inside the Family Ledger app.
 Today's date (Asia/Taipei): ${today}
 ${activeScopeLine}
@@ -622,7 +638,7 @@ ${categoryListText}
 Available payment methods:
 ${paymentListText}
 Family members:
-${payerListText}
+${payerListText}${frequentLocationsBlock}
 
 Rules:
 1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Put the item name in "title", store/place in "location" if mentioned, matched card/method in "payment_method" (default "cash"), and ONLY extra remarks in "note". If the user mentions installments (e.g. 分6期, 分12期每月15號, 3 yearly installments), set "amount" to the TOTAL purchase amount and populate installment_count, installment_frequency, installment_billing_day, installment_billing_month (if yearly), and installment_start_offset (1 if next month/year, else 0). If the user mentions an ongoing recurring subscription/bill (e.g. 中華電信月租費 599 每月10號, Netflix 390 每月15號定期扣款, 保險年費 12000 每年3月), set "amount" to the PER-PERIOD charge and populate recurring_frequency ("monthly" or "yearly"), recurring_billing_day, recurring_billing_month (if yearly), and optional recurring_end_date. Never set both installment and recurring on the same item, and never merge separate items into one total.

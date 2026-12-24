@@ -84,6 +84,33 @@ function formatTimer(seconds: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+function extractFrequentLocations(expenses: Expense[], limit = 30): string[] {
+  const counts = new Map<string, { label: string; count: number; latestDate: string }>();
+  for (const exp of expenses) {
+    if (exp.deletedAt) continue;
+    const raw = (exp.location ?? "").trim();
+    if (!raw || raw.length > 60) continue;
+    const key = raw.toLowerCase();
+    const existing = counts.get(key);
+    if (existing) {
+      existing.count += 1;
+      if (exp.expenseDate > existing.latestDate) {
+        existing.latestDate = exp.expenseDate;
+        existing.label = raw;
+      }
+    } else {
+      counts.set(key, { label: raw, count: 1, latestDate: exp.expenseDate });
+    }
+  }
+  return Array.from(counts.values())
+    .sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      return b.latestDate.localeCompare(a.latestDate);
+    })
+    .slice(0, limit)
+    .map((entry) => entry.label);
+}
+
 function resolveCategoryId(slugOrHint: string, categories: Category[]): string {
   const match = categories.find((c) => c.slug === slugOrHint || c.id === slugOrHint);
   return (
@@ -427,6 +454,7 @@ export function AiQuickBar({
           categories,
           payers,
           currentUserId,
+          frequentLocations: extractFrequentLocations(expenses),
         })
       );
 
@@ -610,6 +638,7 @@ export function AiQuickBar({
           categories,
           payers,
           currentUserId,
+          frequentLocations: extractFrequentLocations(expenses),
         }),
       });
       const data = await res.json();
