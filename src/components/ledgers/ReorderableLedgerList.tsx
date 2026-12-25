@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Ledger, Locale } from "@/types/ledger";
 import { SwipeableLedgerCard } from "@/components/ledgers/SwipeableLedgerCard";
 
@@ -73,10 +73,14 @@ export function ReorderableLedgerList({
   const dragRef = useRef<{
     id: string;
     anchorY: number;
-    lastDy: number;
     list: Ledger[];
     initialKey: string;
   } | null>(null);
+  const pendingCommitRef = useRef(false);
+
+  useLayoutEffect(() => {
+    pendingCommitRef.current = false;
+  }, [draftLedgers]);
 
   const canReorder = ledgers.length > 1;
   const displayLedgers = draftLedgers ?? ledgers;
@@ -111,10 +115,10 @@ export function ReorderableLedgerList({
       dragRef.current = {
         id: ledgerId,
         anchorY: armed.latestY,
-        lastDy: 0,
         list: snapshot,
         initialKey: snapshot.map((l) => l.id).join(","),
       };
+      pendingCommitRef.current = false;
       setDraftLedgers(snapshot);
       setDraggingId(ledgerId);
       setDragOffsetY(0);
@@ -151,24 +155,25 @@ export function ReorderableLedgerList({
       const draggedEl = rowElementsRef.current.get(session.id);
       let dy = clientY - session.anchorY;
 
-      if (draggedEl) {
+      if (draggedEl && !pendingCommitRef.current) {
         const rect = draggedEl.getBoundingClientRect();
-        const untransformedTop = rect.top - session.lastDy;
-        const visualCenterY = untransformedTop + dy + rect.height / 2;
+        let swapped = false;
 
-        // Swap upward
+        // Swap upward when pointer crosses previous card's midpoint
         if (idx > 0) {
           const prevItem = session.list[idx - 1];
           const prevEl = rowElementsRef.current.get(prevItem.id);
           if (prevEl) {
             const prevRect = prevEl.getBoundingClientRect();
-            if (visualCenterY < prevRect.top + prevRect.height / 2) {
-              const gap = Math.max(0, untransformedTop - (prevRect.top + prevRect.height));
+            if (clientY < prevRect.top + prevRect.height / 2) {
+              const gap = Math.max(0, rect.top - (prevRect.top + prevRect.height));
               const nextList = [...session.list];
               [nextList[idx - 1], nextList[idx]] = [nextList[idx], nextList[idx - 1]];
               session.list = nextList;
               session.anchorY -= prevRect.height + gap;
               dy = clientY - session.anchorY;
+              swapped = true;
+              pendingCommitRef.current = true;
               if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
                 try {
                   navigator.vibrate(8);
@@ -181,22 +186,20 @@ export function ReorderableLedgerList({
           }
         }
 
-        // Swap downward
-        const newIdx = session.list.findIndex((l) => l.id === session.id);
-        if (newIdx !== -1 && newIdx < session.list.length - 1) {
-          const nextItem = session.list[newIdx + 1];
+        // Swap downward when pointer crosses next card's midpoint
+        if (!swapped && idx < session.list.length - 1) {
+          const nextItem = session.list[idx + 1];
           const nextEl = rowElementsRef.current.get(nextItem.id);
           if (nextEl) {
             const nextRect = nextEl.getBoundingClientRect();
-            const currentUntransformedTop = draggedEl.getBoundingClientRect().top - session.lastDy;
-            const updatedCenterY = currentUntransformedTop + dy + rect.height / 2;
-            if (updatedCenterY > nextRect.top + nextRect.height / 2) {
-              const gap = Math.max(0, nextRect.top - (currentUntransformedTop + rect.height));
+            if (clientY > nextRect.top + nextRect.height / 2) {
+              const gap = Math.max(0, nextRect.top - (rect.top + rect.height));
               const nextList = [...session.list];
-              [nextList[newIdx], nextList[newIdx + 1]] = [nextList[newIdx + 1], nextList[newIdx]];
+              [nextList[idx], nextList[idx + 1]] = [nextList[idx + 1], nextList[idx]];
               session.list = nextList;
               session.anchorY += nextRect.height + gap;
               dy = clientY - session.anchorY;
+              pendingCommitRef.current = true;
               if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
                 try {
                   navigator.vibrate(8);
@@ -214,7 +217,6 @@ export function ReorderableLedgerList({
       if (finalIdx === 0 && dy < -20) dy = -20;
       if (finalIdx === session.list.length - 1 && dy > 20) dy = 20;
 
-      session.lastDy = dy;
       setDragOffsetY(dy);
     };
 

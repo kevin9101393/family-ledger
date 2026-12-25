@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bell, Calendar, CreditCard, GripVertical, Pencil, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import {
@@ -724,10 +724,14 @@ export function PaymentMethodsPanel({
   const dragRef = useRef<{
     id: string;
     anchorY: number;
-    lastDy: number;
     list: PaymentMethodItem[];
     initialKey: string;
   } | null>(null);
+  const pendingCommitRef = useRef(false);
+
+  useLayoutEffect(() => {
+    pendingCommitRef.current = false;
+  }, [draftMethods]);
 
   const canReorder = Boolean(onReorder) && methods.length > 1;
   const displayMethods = draftMethods ?? methods;
@@ -767,10 +771,10 @@ export function PaymentMethodsPanel({
       dragRef.current = {
         id: method.id,
         anchorY: armed.latestY,
-        lastDy: 0,
         list: snapshot,
         initialKey: snapshot.map((m) => m.id).join(","),
       };
+      pendingCommitRef.current = false;
       setDraftMethods(snapshot);
       setDraggingId(method.id);
       setDragOffsetY(0);
@@ -804,26 +808,25 @@ export function PaymentMethodsPanel({
       const idx = session.list.findIndex((m) => m.id === session.id);
       if (idx === -1) return;
 
-      const draggedEl = rowElementsRef.current.get(session.id);
       let dy = clientY - session.anchorY;
 
-      if (draggedEl) {
-        const rect = draggedEl.getBoundingClientRect();
-        const untransformedTop = rect.top - session.lastDy;
-        const visualCenterY = untransformedTop + dy + rect.height / 2;
+      if (!pendingCommitRef.current) {
+        let swapped = false;
 
-        // Check swap upward
+        // Check swap upward when pointer crosses previous row's midpoint
         if (idx > 0) {
           const prevItem = session.list[idx - 1];
           const prevEl = rowElementsRef.current.get(prevItem.id);
           if (prevEl) {
             const prevRect = prevEl.getBoundingClientRect();
-            if (visualCenterY < prevRect.top + prevRect.height / 2) {
+            if (clientY < prevRect.top + prevRect.height / 2) {
               const nextList = [...session.list];
               [nextList[idx - 1], nextList[idx]] = [nextList[idx], nextList[idx - 1]];
               session.list = nextList;
               session.anchorY -= prevRect.height;
               dy = clientY - session.anchorY;
+              swapped = true;
+              pendingCommitRef.current = true;
               if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
                 try {
                   navigator.vibrate(8);
@@ -836,21 +839,19 @@ export function PaymentMethodsPanel({
           }
         }
 
-        // Check swap downward
-        const newIdx = session.list.findIndex((m) => m.id === session.id);
-        if (newIdx !== -1 && newIdx < session.list.length - 1) {
-          const nextItem = session.list[newIdx + 1];
+        // Check swap downward when pointer crosses next row's midpoint
+        if (!swapped && idx < session.list.length - 1) {
+          const nextItem = session.list[idx + 1];
           const nextEl = rowElementsRef.current.get(nextItem.id);
           if (nextEl) {
             const nextRect = nextEl.getBoundingClientRect();
-            const updatedCenterY =
-              draggedEl.getBoundingClientRect().top - session.lastDy + dy + rect.height / 2;
-            if (updatedCenterY > nextRect.top + nextRect.height / 2) {
+            if (clientY > nextRect.top + nextRect.height / 2) {
               const nextList = [...session.list];
-              [nextList[newIdx], nextList[newIdx + 1]] = [nextList[newIdx + 1], nextList[newIdx]];
+              [nextList[idx], nextList[idx + 1]] = [nextList[idx + 1], nextList[idx]];
               session.list = nextList;
               session.anchorY += nextRect.height;
               dy = clientY - session.anchorY;
+              pendingCommitRef.current = true;
               if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
                 try {
                   navigator.vibrate(8);
@@ -868,7 +869,6 @@ export function PaymentMethodsPanel({
       if (finalIdx === 0 && dy < -18) dy = -18;
       if (finalIdx === session.list.length - 1 && dy > 18) dy = 18;
 
-      session.lastDy = dy;
       setDragOffsetY(dy);
     };
 
