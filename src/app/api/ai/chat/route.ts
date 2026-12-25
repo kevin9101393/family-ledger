@@ -118,7 +118,7 @@ const functionDeclarations: FunctionDeclaration[] = [
               category_slug: {
                 type: Type.STRING,
                 description:
-                  "Best matching category slug from the provided category list (e.g. food, coffee, groceries, transport, shopping, subscription, fees, telecom, bills, insurance, home, health, tickets, hotel, gifts, other).",
+                  "Best matching category slug from the provided category list (e.g. food for Dining Out/外食, ingredients for cooking Ingredients/食材, coffee, groceries for daily household supplies/日用品, transport, shopping, subscription, fees, telecom, bills, insurance, home, health, tickets, hotel, gifts, other).",
               },
               title: {
                 type: Type.STRING,
@@ -208,7 +208,7 @@ const functionDeclarations: FunctionDeclaration[] = [
   {
     name: "query_expenses",
     description:
-      "Use this whenever the user asks ANY question about their expenses, spending summaries, monthly breakdowns, top/biggest purchases, specific items/merchants, subscriptions, loans, ledger comparisons, or who paid more (e.g. 'summarize my spendings this month', 'what was my biggest expense?', '這個月餐飲花了多少？', '幫我總結這個月的花費').",
+      "Use this whenever the user asks ANY question about their expenses, spending summaries, monthly breakdowns, top/biggest purchases, specific items/merchants, subscriptions, loans, ledger comparisons, or who paid more (e.g. 'summarize my spendings this month', 'what was my biggest expense?', '這個月外食花了多少？', '這個月買食材花了多少？', '幫我總結這個月的花費').",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -650,7 +650,7 @@ Family members:
 ${payerListText}${frequentLocationsBlock}
 
 Rules:
-1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Put the item name in "title", store/place in "location" if mentioned, matched card/method in "payment_method" (default "cash"), and ONLY extra remarks in "note". If the user mentions installments (e.g. 分6期, 分12期每月15號, 3 yearly installments), set "amount" to the TOTAL purchase amount and populate installment_count, installment_frequency, installment_billing_day, installment_billing_month (if yearly), and installment_start_offset (1 if next month/year, else 0). If the user mentions an ongoing recurring subscription/bill (e.g. 中華電信月租費 599 每月10號, Netflix 390 每月15號定期扣款, 保險年費 12000 每年3月), set "amount" to the PER-PERIOD charge and populate recurring_frequency ("monthly" or "yearly"), recurring_billing_day, recurring_billing_month (if yearly), and optional recurring_end_date. Never set both installment and recurring on the same item, and never merge separate items into one total.
+1. If the user speaks or writes about logging/recording one or more expenses, ALWAYS call propose_expenses with every distinct expense as its own element in the items array (in the order mentioned). Put the item name in "title", store/place in "location" if mentioned, matched card/method in "payment_method" (default "cash"), and ONLY extra remarks in "note". Distinguish food (外食 / Dining Out: restaurants, takeout, bento, prepared meals eaten out), ingredients (食材 / Ingredients: raw/fresh groceries, vegetables, meat, fruit, eggs, milk, seasonings for cooking), and groceries (日用品 / household essentials like tissue, detergent, toiletries). If the user mentions installments (e.g. 分6期, 分12期每月15號, 3 yearly installments), set "amount" to the TOTAL purchase amount and populate installment_count, installment_frequency, installment_billing_day, installment_billing_month (if yearly), and installment_start_offset (1 if next month/year, else 0). If the user mentions an ongoing recurring subscription/bill (e.g. 中華電信月租費 599 每月10號, Netflix 390 每月15號定期扣款, 保險年費 12000 每年3月), set "amount" to the PER-PERIOD charge and populate recurring_frequency ("monthly" or "yearly"), recurring_billing_day, recurring_billing_month (if yearly), and optional recurring_end_date. Never set both installment and recurring on the same item, and never merge separate items into one total.
 2. If the user speaks or writes about logging/recording income (salary, bonus, dividend, freelance, refund, red envelope, 薪水, 獎金, 股息, 收入), ALWAYS call propose_income, separating base_amount, any earnings/allowances (加項/津貼/加班費), and any deductions (扣項/勞保/健保/所得稅/勞退/二代健保).
 3. If the user asks about their spending, call query_expenses. If they ask about their income, salary, bonuses, or deductions, call query_incomes.
 4. If an audio clip is silent, unclear, or contains no record/question, politely ask the user to repeat it.

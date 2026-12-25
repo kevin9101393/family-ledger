@@ -146,13 +146,18 @@ function parseFallbackPrompt(
     const ledgerExpenses = isCentral
       ? expenses.filter((e) => includedSet.has(e.ledgerId))
       : expenses.filter((e) => e.ledgerId === activeLedger.id);
-    const isFood = /餐|吃|飯|food|dining|lunch|dinner/i.test(trimmed);
+    const isIngredientsQ = /食材|買菜|蔬菜|ingredient/i.test(trimmed);
+    const isFood = !isIngredientsQ && /外食|餐|吃|飯|food|dining|lunch|dinner/i.test(trimmed);
     const foodIds = new Set(
       categories
-        .filter((c) => c.slug === "food" || c.slug === "coffee" || c.id === "food" || c.id === "coffee")
+        .filter((c) =>
+          isIngredientsQ
+            ? c.slug === "ingredients" || c.id === "ingredients"
+            : c.slug === "food" || c.slug === "coffee" || c.id === "food" || c.id === "coffee"
+        )
         .map((c) => c.id)
     );
-    const filtered = isFood
+    const filtered = isIngredientsQ || isFood
       ? ledgerExpenses.filter((e) => foodIds.has(e.categoryId))
       : ledgerExpenses;
     const sum = filtered.reduce((acc, item) => acc + item.baseAmount, 0);
@@ -162,16 +167,20 @@ function parseFallbackPrompt(
     if (locale === "zh-TW") {
       return {
         type: "answer",
-        text: isFood
-          ? `在「${ledgerName}」中，餐飲與飲品目前累計支出 ${formatted}（共 ${filtered.length} 筆）。`
-          : `在「${ledgerName}」中，目前累計總支出為 ${formatted}（共 ${filtered.length} 筆）。`,
+        text: isIngredientsQ
+          ? `在「${ledgerName}」中，食材目前累計支出 ${formatted}（共 ${filtered.length} 筆）。`
+          : isFood
+            ? `在「${ledgerName}」中，外食與飲品目前累計支出 ${formatted}（共 ${filtered.length} 筆）。`
+            : `在「${ledgerName}」中，目前累計總支出為 ${formatted}（共 ${filtered.length} 筆）。`,
       };
     }
     return {
       type: "answer",
-      text: isFood
-        ? `In "${ledgerName}", Food & Drinks total ${formatted} across ${filtered.length} entries.`
-        : `In "${ledgerName}", total spending is ${formatted} across ${filtered.length} entries.`,
+      text: isIngredientsQ
+        ? `In "${ledgerName}", Ingredients total ${formatted} across ${filtered.length} entries.`
+        : isFood
+          ? `In "${ledgerName}", Dining Out & Drinks total ${formatted} across ${filtered.length} entries.`
+          : `In "${ledgerName}", total spending is ${formatted} across ${filtered.length} entries.`,
     };
   }
 
@@ -192,7 +201,8 @@ function parseFallbackPrompt(
   else if (/保險|保費|insurance/i.test(trimmed)) categorySlug = "insurance";
   else if (/裝潢|家具|修繕|油漆|木工|水電工|ikea|home|renovation/i.test(trimmed)) categorySlug = "home";
   else if (/紅包|禮金|禮物|送禮|gift/i.test(trimmed)) categorySlug = "gifts";
-  else if (/中餐|午餐|晚餐|早餐|拉麵|飯|吃|麵|lunch|dinner|ramen|food/i.test(trimmed)) categorySlug = "food";
+  else if (/食材|買菜|蔬菜|青菜|水果|豬肉|牛肉|雞肉|魚|海鮮|雞蛋|牛奶|鮮奶|吐司|白米|調味|醬油|ingredient|vegetable|fruit|meat|milk|egg/i.test(trimmed)) categorySlug = "ingredients";
+  else if (/外食|中餐|午餐|晚餐|早餐|宵夜|便當|拉麵|餐廳|火鍋|燒肉|壽司|飯|吃|麵|lunch|dinner|breakfast|ramen|restaurant|dining|takeout|food/i.test(trimmed)) categorySlug = "food";
   else if (/咖啡|飲料|奶茶|coffee|latte|tea/i.test(trimmed)) categorySlug = "coffee";
   else if (/捷運|計程車|車|suica|交通|uber|train|taxi/i.test(trimmed)) categorySlug = "transport";
   else if (/全聯|超市|日用|grocer/i.test(trimmed)) categorySlug = "groceries";

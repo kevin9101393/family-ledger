@@ -68,7 +68,7 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 
 ### Spending Stats & Custom Categories
 - **Multi-Source Stats Filter:** Independently pick any combination of individual ledgers and loans in Stats (`Select All`, `Clear`, per-row `Only`), with an interactive SVG Donut chart and category/payer breakdowns.
-- **Built-in & Custom Categories:** Create family-shared custom categories with 84 curated icons (or any custom emoji) and custom colors.
+- **Built-in & Custom Categories:** 24 built-in household categories (including separate **Dining Out / 外食**, **Ingredients / 食材**, and **Groceries / 日用品** categories) plus family-shared custom categories with 84 curated icons (or any custom emoji) and custom colors.
 
 ### Security, Theme & Native-Like PWA Polish
 - **Offline Mode & Auto-Sync:** Service Worker app-shell and static asset caching (`public/sw.js`) paired with a local workspace snapshot and persistent offline mutation queue (`src/lib/offline-store.ts`) — browse all expenses, incomes, ledgers, loans, comments, and stats completely offline, add/edit/delete expenses (including quick offline text entry in the AI bar), incomes, payslip templates, ledgers, loans, and comments/reactions while offline, and automatically sync in FIFO order with temp-ID remapping as soon as connectivity returns.
@@ -136,6 +136,7 @@ Apply SQL migrations in order via the Supabase SQL Editor (`supabase/migrations/
 18. `0018_comments.sql` — Shared polymorphic `item_comments` table (expenses, incomes, loans, ledgers) with Family Sync RLS, atomic `toggle_comment_reaction` emoji RPC, orphan cleanup triggers, and Realtime publication
 19. `0019_any_emoji_reactions.sql` — Expands `toggle_comment_reaction` to accept any Unicode emoji (1–16 chars) instead of only 4 preset emojis
 20. `0020_ledger_scoped_incomes.sql` — Adds `ledger_id` to `incomes` and `income_templates`, auto-creates a normal `薪資` / `Salary` ledger for existing incomes, and updates RLS & comment access checks to inherit each ledger's Family Sync setting
+21. `0021_dining_out_and_ingredients.sql` — Splits `餐飲` / `Food & Dining` into separate built-in **外食 / Dining Out** (`food`, renamed in-place) and **🥬 食材 / Ingredients** (`ingredients`) categories (24 built-in categories total)
 
 ---
 

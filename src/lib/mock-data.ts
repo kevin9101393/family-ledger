@@ -1,7 +1,8 @@
 import type { Category, Expense, Ledger } from "@/types/ledger";
 
 export const DEFAULT_CATEGORIES: Category[] = [
-  { id: "food", slug: "food", nameZh: "餐飲", nameEn: "Food & Dining", emoji: "🍜", color: "#f97316", isSystem: true },
+  { id: "food", slug: "food", nameZh: "外食", nameEn: "Dining Out", emoji: "🍜", color: "#f97316", isSystem: true },
+  { id: "ingredients", slug: "ingredients", nameZh: "食材", nameEn: "Ingredients", emoji: "🥬", color: "#84cc16", isSystem: true },
   { id: "coffee", slug: "coffee", nameZh: "咖啡飲品", nameEn: "Coffee & Drinks", emoji: "☕", color: "#a16207", isSystem: true },
   { id: "groceries", slug: "groceries", nameZh: "日用品", nameEn: "Groceries", emoji: "🛒", color: "#10b981", isSystem: true },
   { id: "transport", slug: "transport", nameZh: "交通", nameEn: "Transport", emoji: "🚇", color: "#3b82f6", isSystem: true },
@@ -83,7 +84,7 @@ export const INITIAL_EXPENSES: Expense[] = [
   {
     id: "exp-2",
     ledgerId: "daily-home",
-    categoryId: "groceries",
+    categoryId: "ingredients",
     amount: 685,
     currency: "TWD",
     exchangeRate: 1,
