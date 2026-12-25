@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Bell, Calendar, CreditCard, Pencil, Plus, Trash2 } from "lucide-react";
+import { Bell, Calendar, CreditCard, GripVertical, Pencil, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/i18n/context";
 import {
   getNextCardDueDate,
@@ -446,27 +446,41 @@ interface SwipeablePaymentRowProps {
   method: PaymentMethodItem;
   locale: Locale;
   isEditing: boolean;
+  canReorder: boolean;
+  isDragging: boolean;
+  isAnyDragging: boolean;
+  dragOffsetY: number;
   editLabel: string;
   deleteLabel: string;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   onEdit: (method: PaymentMethodItem) => void;
   onRequestDelete: (method: PaymentMethodItem) => void;
+  onArmDrag: (method: PaymentMethodItem, clientX: number, clientY: number, isTouch: boolean) => void;
+  onCancelArmDrag: () => void;
+  onCheckArmMove: (clientX: number, clientY: number) => void;
 }
 
 function SwipeablePaymentRow({
   method,
   locale,
   isEditing,
+  canReorder,
+  isDragging,
+  isAnyDragging,
+  dragOffsetY,
   editLabel,
   deleteLabel,
   isOpen,
   onOpenChange,
   onEdit,
   onRequestDelete,
+  onArmDrag,
+  onCancelArmDrag,
+  onCheckArmMove,
 }: SwipeablePaymentRowProps) {
   const [offsetX, setOffsetX] = useState(isOpen ? -ACTION_WIDTH : 0);
-  const [dragging, setDragging] = useState(false);
+  const [swiping, setSwiping] = useState(false);
 
   const startXRef = useRef(0);
   const startYRef = useRef(0);
@@ -475,29 +489,45 @@ function SwipeablePaymentRow({
   const pointerActiveRef = useRef(false);
 
   useEffect(() => {
-    if (!dragging) {
+    if (!swiping) {
       setOffsetX(isOpen ? -ACTION_WIDTH : 0);
     }
-  }, [isOpen, dragging]);
+  }, [isOpen, swiping]);
 
-  const handleStart = (clientX: number, clientY: number) => {
+  useEffect(() => {
+    if (isDragging) {
+      pointerActiveRef.current = false;
+      lockRef.current = null;
+      setSwiping(false);
+      setOffsetX(0);
+    }
+  }, [isDragging]);
+
+  const handleStart = (clientX: number, clientY: number, isTouch: boolean) => {
+    if (isAnyDragging) return;
     startXRef.current = clientX;
     startYRef.current = clientY;
     startOffsetRef.current = isOpen ? -ACTION_WIDTH : 0;
     lockRef.current = null;
     pointerActiveRef.current = true;
+    if (canReorder && !isOpen && !isEditing) {
+      onArmDrag(method, clientX, clientY, isTouch);
+    }
   };
 
   const handleMove = (clientX: number, clientY: number) => {
+    if (isDragging || isAnyDragging) return;
     if (!pointerActiveRef.current) return;
+    onCheckArmMove(clientX, clientY);
     const dx = clientX - startXRef.current;
     const dy = clientY - startYRef.current;
 
     if (lockRef.current === null) {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      onCancelArmDrag();
       lockRef.current = Math.abs(dx) > Math.abs(dy) ? "horizontal" : "vertical";
       if (lockRef.current === "horizontal") {
-        setDragging(true);
+        setSwiping(true);
       }
     }
 
@@ -507,12 +537,13 @@ function SwipeablePaymentRow({
   };
 
   const handleEnd = () => {
+    onCancelArmDrag();
     if (!pointerActiveRef.current) return;
     pointerActiveRef.current = false;
 
     if (lockRef.current === "horizontal") {
       const shouldOpen = offsetX < -OPEN_THRESHOLD;
-      setDragging(false);
+      setSwiping(false);
       setOffsetX(shouldOpen ? -ACTION_WIDTH : 0);
       onOpenChange(shouldOpen);
     }
@@ -520,11 +551,20 @@ function SwipeablePaymentRow({
   };
 
   const typeMeta = PAYMENT_METHOD_TYPES.find((x) => x.id === method.type);
-  const showActions = dragging || offsetX < -1;
+  const showActions = !isDragging && (swiping || offsetX < -1);
   const reminderCount = method.reminders?.length ?? 0;
 
   return (
-    <div className="relative overflow-hidden select-none">
+    <div
+      className={cn(
+        "relative select-none",
+        isDragging ? "z-30 overflow-visible" : "overflow-hidden"
+      )}
+      style={{ WebkitTouchCallout: "none" }}
+      onContextMenu={(e) => {
+        if (canReorder) e.preventDefault();
+      }}
+    >
       <div
         aria-hidden={!showActions}
         className={cn(
@@ -560,30 +600,47 @@ function SwipeablePaymentRow({
       </div>
 
       <div
-        onTouchStart={(e) => handleStart(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchStart={(e) => handleStart(e.touches[0].clientX, e.touches[0].clientY, true)}
         onTouchMove={(e) => handleMove(e.touches[0].clientX, e.touches[0].clientY)}
         onTouchEnd={handleEnd}
         onTouchCancel={handleEnd}
         onMouseDown={(e) => {
-          if (e.button === 0) handleStart(e.clientX, e.clientY);
+          if (e.button === 0) handleStart(e.clientX, e.clientY, false);
         }}
         onMouseMove={(e) => handleMove(e.clientX, e.clientY)}
         onMouseUp={handleEnd}
-        onMouseLeave={handleEnd}
+        onMouseLeave={() => {
+          if (!isDragging) handleEnd();
+        }}
         onClick={() => {
           if (isOpen) onOpenChange(false);
         }}
         style={{
-          transform: `translate3d(${offsetX}px, 0, 0)`,
-          transition: dragging ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
-          touchAction: "pan-y",
+          transform: isDragging
+            ? `translate3d(0, ${dragOffsetY}px, 0) scale(1.02)`
+            : `translate3d(${offsetX}px, 0, 0)`,
+          transition:
+            isDragging || swiping
+              ? "box-shadow 160ms ease, background-color 160ms ease"
+              : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease",
+          touchAction: isDragging ? "none" : "pan-y",
         }}
         className={cn(
           "relative z-10 flex items-center justify-between gap-2 bg-[var(--fl-bg)] px-3 py-2.5 text-sm",
-          isEditing && "shadow-[inset_3px_0_0_0_var(--fl-accent)]"
+          isEditing && "shadow-[inset_3px_0_0_0_var(--fl-accent)]",
+          isDragging &&
+            "cursor-grabbing rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface)] shadow-[0_12px_28px_rgba(0,0,0,0.28)] ring-2 ring-[var(--fl-accent)]/70"
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
+          {canReorder && (
+            <GripVertical
+              className={cn(
+                "h-3.5 w-3.5 shrink-0 transition-colors",
+                isDragging ? "text-[var(--fl-accent)]" : "text-[var(--fl-text-subtle)]/65"
+              )}
+            />
+          )}
           <span>{typeMeta?.emoji ?? "💳"}</span>
           <div className="min-w-0">
             <p className="truncate font-medium">{method.name}</p>
@@ -617,13 +674,17 @@ interface PaymentMethodsPanelProps {
   onAdd: (input: PaymentMethodFormInput) => void;
   onUpdate: (id: string, input: PaymentMethodFormInput) => void;
   onRemove: (id: string) => void;
+  onReorder?: (next: PaymentMethodItem[]) => void;
 }
+
+const LONG_PRESS_MS = 260;
 
 export function PaymentMethodsPanel({
   methods,
   onAdd,
   onUpdate,
   onRemove,
+  onReorder,
 }: PaymentMethodsPanelProps) {
   const { locale, t } = useI18n();
 
@@ -640,6 +701,222 @@ export function PaymentMethodsPanel({
   const [editReminders, setEditReminders] = useState<RecurringReminderRule[]>([]);
   const [pendingDelete, setPendingDelete] = useState<PaymentMethodItem | null>(null);
   const displayDelete = useLastNonNull(pendingDelete);
+
+  // Hold-and-drag reordering state
+  const [draftMethods, setDraftMethods] = useState<PaymentMethodItem[] | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+
+  const rowElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const methodsRef = useRef(methods);
+  methodsRef.current = methods;
+  const onReorderRef = useRef(onReorder);
+  onReorderRef.current = onReorder;
+
+  const armRef = useRef<{
+    timer: number | null;
+    methodId: string;
+    startX: number;
+    startY: number;
+    latestY: number;
+  } | null>(null);
+
+  const dragRef = useRef<{
+    id: string;
+    anchorY: number;
+    lastDy: number;
+    list: PaymentMethodItem[];
+    initialKey: string;
+  } | null>(null);
+
+  const canReorder = Boolean(onReorder) && methods.length > 1;
+  const displayMethods = draftMethods ?? methods;
+
+  const cancelArmDrag = () => {
+    if (armRef.current?.timer !== null && armRef.current?.timer !== undefined) {
+      window.clearTimeout(armRef.current.timer);
+    }
+    armRef.current = null;
+  };
+
+  const armDrag = (
+    method: PaymentMethodItem,
+    clientX: number,
+    clientY: number
+  ) => {
+    cancelArmDrag();
+    if (!canReorder) return;
+    const timer = window.setTimeout(() => {
+      const armed = armRef.current;
+      if (!armed || armed.methodId !== method.id) return;
+      armRef.current = null;
+
+      const snapshot = [...methodsRef.current];
+      if (!snapshot.some((m) => m.id === method.id)) return;
+
+      setOpenSwipeId(null);
+      setEditingId(null);
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        try {
+          navigator.vibrate(20);
+        } catch {
+          // ignore
+        }
+      }
+
+      dragRef.current = {
+        id: method.id,
+        anchorY: armed.latestY,
+        lastDy: 0,
+        list: snapshot,
+        initialKey: snapshot.map((m) => m.id).join(","),
+      };
+      setDraftMethods(snapshot);
+      setDraggingId(method.id);
+      setDragOffsetY(0);
+    }, LONG_PRESS_MS);
+
+    armRef.current = {
+      timer,
+      methodId: method.id,
+      startX: clientX,
+      startY: clientY,
+      latestY: clientY,
+    };
+  };
+
+  const checkArmMove = (clientX: number, clientY: number) => {
+    const armed = armRef.current;
+    if (!armed) return;
+    armed.latestY = clientY;
+    if (Math.hypot(clientX - armed.startX, clientY - armed.startY) > 8) {
+      cancelArmDrag();
+    }
+  };
+
+  useEffect(() => {
+    if (!draggingId) return;
+
+    const handleMoveY = (clientY: number) => {
+      const session = dragRef.current;
+      if (!session) return;
+
+      const idx = session.list.findIndex((m) => m.id === session.id);
+      if (idx === -1) return;
+
+      const draggedEl = rowElementsRef.current.get(session.id);
+      let dy = clientY - session.anchorY;
+
+      if (draggedEl) {
+        const rect = draggedEl.getBoundingClientRect();
+        const untransformedTop = rect.top - session.lastDy;
+        const visualCenterY = untransformedTop + dy + rect.height / 2;
+
+        // Check swap upward
+        if (idx > 0) {
+          const prevItem = session.list[idx - 1];
+          const prevEl = rowElementsRef.current.get(prevItem.id);
+          if (prevEl) {
+            const prevRect = prevEl.getBoundingClientRect();
+            if (visualCenterY < prevRect.top + prevRect.height / 2) {
+              const nextList = [...session.list];
+              [nextList[idx - 1], nextList[idx]] = [nextList[idx], nextList[idx - 1]];
+              session.list = nextList;
+              session.anchorY -= prevRect.height;
+              dy = clientY - session.anchorY;
+              if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+                try {
+                  navigator.vibrate(8);
+                } catch {
+                  // ignore
+                }
+              }
+              setDraftMethods(nextList);
+            }
+          }
+        }
+
+        // Check swap downward
+        const newIdx = session.list.findIndex((m) => m.id === session.id);
+        if (newIdx !== -1 && newIdx < session.list.length - 1) {
+          const nextItem = session.list[newIdx + 1];
+          const nextEl = rowElementsRef.current.get(nextItem.id);
+          if (nextEl) {
+            const nextRect = nextEl.getBoundingClientRect();
+            const updatedCenterY =
+              draggedEl.getBoundingClientRect().top - session.lastDy + dy + rect.height / 2;
+            if (updatedCenterY > nextRect.top + nextRect.height / 2) {
+              const nextList = [...session.list];
+              [nextList[newIdx], nextList[newIdx + 1]] = [nextList[newIdx + 1], nextList[newIdx]];
+              session.list = nextList;
+              session.anchorY += nextRect.height;
+              dy = clientY - session.anchorY;
+              if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+                try {
+                  navigator.vibrate(8);
+                } catch {
+                  // ignore
+                }
+              }
+              setDraftMethods(nextList);
+            }
+          }
+        }
+      }
+
+      const finalIdx = session.list.findIndex((m) => m.id === session.id);
+      if (finalIdx === 0 && dy < -18) dy = -18;
+      if (finalIdx === session.list.length - 1 && dy > 18) dy = 18;
+
+      session.lastDy = dy;
+      setDragOffsetY(dy);
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 0) return;
+      e.preventDefault();
+      handleMoveY(e.touches[0].clientY);
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      e.preventDefault();
+      handleMoveY(e.clientY);
+    };
+
+    const finishDrag = () => {
+      const session = dragRef.current;
+      dragRef.current = null;
+      setDraggingId(null);
+      setDragOffsetY(0);
+      setDraftMethods(null);
+      if (session) {
+        const finalKey = session.list.map((m) => m.id).join(",");
+        if (finalKey !== session.initialKey) {
+          onReorderRef.current?.(session.list);
+        }
+      }
+    };
+
+    window.addEventListener("touchmove", handleTouchMove, { passive: false });
+    window.addEventListener("touchend", finishDrag);
+    window.addEventListener("touchcancel", finishDrag);
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", finishDrag);
+
+    return () => {
+      window.removeEventListener("touchmove", handleTouchMove);
+      window.removeEventListener("touchend", finishDrag);
+      window.removeEventListener("touchcancel", finishDrag);
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", finishDrag);
+    };
+  }, [draggingId]);
+
+  useEffect(() => {
+    return () => {
+      cancelArmDrag();
+    };
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -708,35 +985,57 @@ export function PaymentMethodsPanel({
       >
         <div className="space-y-3.5">
           {/* Existing methods list */}
-          <div className="divide-y divide-[var(--fl-border)] overflow-hidden rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)]">
-            <div className="flex items-center justify-between px-3 py-2.5 text-sm">
-              <span className="flex items-center gap-2 font-medium">
-                <span>💵</span>
-                <span>{t.expense.cash}</span>
-              </span>
-              <span className="text-[11px] font-medium text-[var(--fl-text-subtle)]">
-                {t.settings.defaultLabel}
-              </span>
-            </div>
+          <div className="space-y-1.5">
+            <div
+              className={cn(
+                "divide-y divide-[var(--fl-border)] rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)]",
+                draggingId ? "overflow-visible" : "overflow-hidden"
+              )}
+            >
+              <div className="flex items-center justify-between px-3 py-2.5 text-sm">
+                <span className="flex items-center gap-2 font-medium">
+                  <span>💵</span>
+                  <span>{t.expense.cash}</span>
+                </span>
+                <span className="text-[11px] font-medium text-[var(--fl-text-subtle)]">
+                  {t.settings.defaultLabel}
+                </span>
+              </div>
 
-            {methods.map((m) => (
-              <div key={m.id}>
-                <SwipeablePaymentRow
-                  method={m}
-                  locale={locale}
-                  isEditing={editingId === m.id}
-                  editLabel={t.loan.editRateBtn}
-                  deleteLabel={t.expense.delete}
-                  isOpen={openSwipeId === m.id}
-                  onOpenChange={(open) =>
-                    setOpenSwipeId(open ? m.id : openSwipeId === m.id ? null : openSwipeId)
-                  }
-                  onEdit={handleStartEdit}
-                  onRequestDelete={(item) => {
-                    if (editingId === item.id) setEditingId(null);
-                    setPendingDelete(item);
+              {displayMethods.map((m) => (
+                <div
+                  key={m.id}
+                  ref={(el) => {
+                    if (el) {
+                      rowElementsRef.current.set(m.id, el);
+                    } else {
+                      rowElementsRef.current.delete(m.id);
+                    }
                   }}
-                />
+                >
+                  <SwipeablePaymentRow
+                    method={m}
+                    locale={locale}
+                    isEditing={editingId === m.id}
+                    canReorder={canReorder}
+                    isDragging={draggingId === m.id}
+                    isAnyDragging={Boolean(draggingId)}
+                    dragOffsetY={draggingId === m.id ? dragOffsetY : 0}
+                    editLabel={t.loan.editRateBtn}
+                    deleteLabel={t.expense.delete}
+                    isOpen={openSwipeId === m.id}
+                    onOpenChange={(open) =>
+                      setOpenSwipeId(open ? m.id : openSwipeId === m.id ? null : openSwipeId)
+                    }
+                    onEdit={handleStartEdit}
+                    onRequestDelete={(item) => {
+                      if (editingId === item.id) setEditingId(null);
+                      setPendingDelete(item);
+                    }}
+                    onArmDrag={(item, x, y) => armDrag(item, x, y)}
+                    onCancelArmDrag={cancelArmDrag}
+                    onCheckArmMove={checkArmMove}
+                  />
 
                 {/* Inline Edit Drawer directly underneath the selected payment method */}
                 {editingId === m.id && (
@@ -808,6 +1107,14 @@ export function PaymentMethodsPanel({
                 )}
               </div>
             ))}
+            </div>
+            {canReorder && (
+              <p className="px-0.5 text-[10px] text-[var(--fl-text-subtle)]">
+                {locale === "zh-TW"
+                  ? "長按拖曳可調整順序・向左滑可編輯或刪除"
+                  : "Hold & drag to reorder · Swipe left to edit or delete"}
+              </p>
+            )}
           </div>
 
           {/* Add new payment method / credit card */}

@@ -44,6 +44,7 @@ export interface WorkspaceSnapshot {
     preferredLocale: Locale;
     defaultCurrency: CurrencyCode;
     excludedLedgerIds: string[];
+    ledgerOrder?: string[];
     paymentMethods: PaymentMethodItem[];
     /** undefined when migration 0016 is not yet applied; null when unclaimed; string when claimed */
     activeSessionId?: string | null;
@@ -466,6 +467,23 @@ export async function fetchWorkspaceData(
     ? rawExcluded.filter((v): v is string => typeof v === "string")
     : [];
 
+  const rawLedgerOrder = (profileRow as Record<string, unknown> | null)?.ledger_order;
+  const ledgerOrder: string[] = Array.isArray(rawLedgerOrder)
+    ? rawLedgerOrder.filter((v): v is string => typeof v === "string")
+    : [];
+
+  const orderedLedgers =
+    ledgerOrder.length > 0
+      ? [...ledgers].sort((a, b) => {
+          const ia = ledgerOrder.indexOf(a.id);
+          const ib = ledgerOrder.indexOf(b.id);
+          if (ia === -1 && ib === -1) return 0;
+          if (ia === -1) return 1;
+          if (ib === -1) return -1;
+          return ia - ib;
+        })
+      : ledgers;
+
   const rawMethods = profileRow?.payment_methods;
   const paymentMethods: PaymentMethodItem[] = Array.isArray(rawMethods)
     ? rawMethods
@@ -493,11 +511,12 @@ export async function fetchWorkspaceData(
       preferredLocale: profileRow?.preferred_locale === "en" ? "en" : "zh-TW",
       defaultCurrency: profileRow?.default_currency || "TWD",
       excludedLedgerIds,
+      ledgerOrder,
       paymentMethods,
       activeSessionId,
     },
     family,
-    ledgers,
+    ledgers: orderedLedgers,
     categories,
     expenses,
     loans,
@@ -1269,6 +1288,18 @@ export async function updateProfileExcludedLedgers(
   const { error } = await supabase
     .from("profiles")
     .update({ excluded_ledger_ids: excludedLedgerIds })
+    .eq("id", userId);
+  if (error) throw error;
+}
+
+export async function updateProfileLedgerOrder(
+  supabase: SupabaseClient,
+  userId: string,
+  ledgerOrder: string[]
+) {
+  const { error } = await supabase
+    .from("profiles")
+    .update({ ledger_order: ledgerOrder })
     .eq("id", userId);
   if (error) throw error;
 }

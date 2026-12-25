@@ -128,6 +128,7 @@ import {
   updateProfileAvatar,
   updateProfileDisplayName,
   updateProfileExcludedLedgers,
+  updateProfileLedgerOrder,
   updateProfileLocale,
   updateProfilePaymentMethods,
   type WorkspaceSnapshot,
@@ -175,7 +176,7 @@ import { RubberBandScroll } from "@/components/ui/rubber-band-scroll";
 import { MonthWheelPicker } from "@/components/ui/month-wheel-picker";
 import { AiQuickBar } from "@/components/ai/AiQuickBar";
 import { NewLedgerModal, type LedgerFormValues } from "@/components/ledgers/NewLedgerModal";
-import { SwipeableLedgerCard } from "@/components/ledgers/SwipeableLedgerCard";
+import { ReorderableLedgerList } from "@/components/ledgers/ReorderableLedgerList";
 import { AddExpenseModal } from "@/components/expenses/AddExpenseModal";
 import { SwipeableExpenseRow } from "@/components/expenses/SwipeableExpenseRow";
 import { SwipeableIncomeRow } from "@/components/incomes/SwipeableIncomeRow";
@@ -249,7 +250,21 @@ type UnifiedFeedEntry =
 
 const CENTRAL_LEDGER_ID = "__all__";
 const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
+const LEDGER_ORDER_STORAGE_KEY = "fl-ledger-order-v1";
 const INCLUDE_LOANS_STORAGE_KEY = "fl-include-loans-central";
+
+function sortLedgersByOrder(list: Ledger[], order: string[]): Ledger[] {
+  if (order.length === 0) return list;
+  const pos = new Map(order.map((id, i) => [id, i]));
+  return [...list].sort((a, b) => {
+    const ia = pos.get(a.id);
+    const ib = pos.get(b.id);
+    if (ia === undefined && ib === undefined) return 0;
+    if (ia === undefined) return 1;
+    if (ib === undefined) return -1;
+    return ia - ib;
+  });
+}
 const PAYMENT_METHODS_STORAGE_KEY = "fl-payment-methods";
 const CUSTOM_CATEGORIES_STORAGE_KEY = "fl-custom-categories";
 const STATS_EXCLUDED_LEDGERS_STORAGE_KEY = "fl-stats-excluded-ledgers";
@@ -507,6 +522,16 @@ export function AppShell() {
           setExcludedLedgerIds(parsed.filter((v): v is string => typeof v === "string"));
         }
       }
+      const savedOrder = window.localStorage.getItem(LEDGER_ORDER_STORAGE_KEY);
+      if (savedOrder) {
+        const parsed = JSON.parse(savedOrder);
+        if (Array.isArray(parsed)) {
+          const cleanOrder = parsed.filter((v): v is string => typeof v === "string");
+          if (cleanOrder.length > 0) {
+            setLedgers((prev) => sortLedgersByOrder(prev, cleanOrder));
+          }
+        }
+      }
       const savedMethods = window.localStorage.getItem(PAYMENT_METHODS_STORAGE_KEY);
       if (savedMethods) {
         const parsed = JSON.parse(savedMethods);
@@ -592,7 +617,22 @@ export function AppShell() {
     setAvatarUrl(snapshot.profile.avatarUrl ?? null);
     setFamily(snapshot.family);
     if (snapshot.categories.length > 0) setCategories(snapshot.categories);
-    setLedgers(snapshot.ledgers);
+    let resolvedLedgerOrder = snapshot.profile.ledgerOrder ?? [];
+    if (resolvedLedgerOrder.length === 0) {
+      try {
+        const savedOrder = window.localStorage.getItem(LEDGER_ORDER_STORAGE_KEY);
+        if (savedOrder) {
+          const parsed = JSON.parse(savedOrder);
+          if (Array.isArray(parsed)) {
+            resolvedLedgerOrder = parsed.filter((v): v is string => typeof v === "string");
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    const orderedSnapshotLedgers = sortLedgersByOrder(snapshot.ledgers, resolvedLedgerOrder);
+    setLedgers(orderedSnapshotLedgers);
     setExpenses(snapshot.expenses);
     setLoans(snapshot.loans);
     setIncomes(snapshot.incomes ?? []);
@@ -609,6 +649,12 @@ export function AppShell() {
         EXCLUDED_STORAGE_KEY,
         JSON.stringify(snapshot.profile.excludedLedgerIds)
       );
+      if (resolvedLedgerOrder.length > 0) {
+        window.localStorage.setItem(
+          LEDGER_ORDER_STORAGE_KEY,
+          JSON.stringify(resolvedLedgerOrder)
+        );
+      }
       window.localStorage.setItem(
         PAYMENT_METHODS_STORAGE_KEY,
         JSON.stringify(snapshot.profile.paymentMethods)
@@ -895,6 +941,7 @@ export function AppShell() {
           preferredLocale: locale,
           defaultCurrency: "TWD",
           excludedLedgerIds,
+          ledgerOrder: ledgers.map((l) => l.id),
           paymentMethods,
         },
         family,
@@ -3580,6 +3627,25 @@ export function AppShell() {
     }
   };
 
+  const handleReorderLedgers = (nextLedgers: Ledger[]) => {
+    setLedgers(nextLedgers);
+    const nextOrder = nextLedgers.map((l) => l.id);
+    try {
+      window.localStorage.setItem(LEDGER_ORDER_STORAGE_KEY, JSON.stringify(nextOrder));
+    } catch {
+      // ignore
+    }
+    if (liveMode && userId) {
+      const supabase = createClient();
+      const persistedIds = nextOrder.filter((id) => !id.startsWith("temp-"));
+      if (supabase && persistedIds.length > 0) {
+        updateProfileLedgerOrder(supabase, userId, persistedIds).catch(() => {
+          // Graceful localStorage fallback if SQL migration 0022 hasn't been run yet
+        });
+      }
+    }
+  };
+
   const persistPaymentMethods = (next: PaymentMethodItem[]) => {
     setPaymentMethods(next);
     try {
@@ -4639,46 +4705,38 @@ export function AppShell() {
               </button>
             </Card>
 
-            {ledgers.map((l) => {
-              const isOwner = !liveMode || !l.ownerId || l.ownerId === userId;
-              return (
-                <SwipeableLedgerCard
-                  key={l.id}
-                  ledger={l}
-                  displayName={ledgerName(l)}
-                  isOwner={isOwner}
-                  sharedLabel={t.ledger.shared}
-                  privateLabel={t.ledger.private}
-                  syncToggleLabel={t.ledger.syncToggle}
-                  editLabel={t.loan.editRateBtn}
-                  deleteLabel={t.expense.delete}
-                  commentLabel={t.comments.commentAction}
-                  isOpen={openLedgerSwipeId === l.id}
-                  onOpenChange={(open) =>
-                    setOpenLedgerSwipeId(
-                      open ? l.id : openLedgerSwipeId === l.id ? null : openLedgerSwipeId
-                    )
-                  }
-                  onSelect={() => {
-                    setActiveLedgerId(l.id);
-                    setSelectedMonth(getTodayLocalYmd().slice(0, 7));
-                    setActiveTab("expenses");
-                  }}
-                  onEdit={() => {
-                    setEditingLedger(l);
-                    setNewLedgerOpen(true);
-                  }}
-                  onToggleSync={() => handleToggleLedgerSync(l)}
-                  onRequestDelete={() => setPendingDeleteLedger(l)}
-                  commentCount={getCommentStats("ledger", l.id).count}
-                  unreadCommentCount={getCommentStats("ledger", l.id).unread}
-                  onOpenComments={() => {
-                    const target = buildCommentTarget("ledger", l.id);
-                    if (target) openCommentsFor(target);
-                  }}
-                />
-              );
-            })}
+            <ReorderableLedgerList
+              ledgers={ledgers}
+              locale={locale}
+              liveMode={liveMode}
+              userId={userId}
+              openSwipeId={openLedgerSwipeId}
+              onOpenSwipeChange={setOpenLedgerSwipeId}
+              getDisplayName={ledgerName}
+              sharedLabel={t.ledger.shared}
+              privateLabel={t.ledger.private}
+              syncToggleLabel={t.ledger.syncToggle}
+              editLabel={t.loan.editRateBtn}
+              deleteLabel={t.expense.delete}
+              commentLabel={t.comments.commentAction}
+              getCommentStats={(ledgerId) => getCommentStats("ledger", ledgerId)}
+              onSelect={(l) => {
+                setActiveLedgerId(l.id);
+                setSelectedMonth(getTodayLocalYmd().slice(0, 7));
+                setActiveTab("expenses");
+              }}
+              onEdit={(l) => {
+                setEditingLedger(l);
+                setNewLedgerOpen(true);
+              }}
+              onToggleSync={(l) => handleToggleLedgerSync(l)}
+              onRequestDelete={(l) => setPendingDeleteLedger(l)}
+              onOpenComments={(l) => {
+                const target = buildCommentTarget("ledger", l.id);
+                if (target) openCommentsFor(target);
+              }}
+              onReorder={handleReorderLedgers}
+            />
           </section>
         )}
 
@@ -5547,6 +5605,7 @@ export function AppShell() {
               onAdd={handleAddPaymentMethod}
               onUpdate={handleUpdatePaymentMethod}
               onRemove={handleRemovePaymentMethod}
+              onReorder={persistPaymentMethods}
             />
 
             {/* Foldable Custom Expense Categories Panel */}

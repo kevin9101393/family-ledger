@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { MessageCircle, Pencil, Trash2 } from "lucide-react";
+import { GripVertical, MessageCircle, Pencil, Trash2 } from "lucide-react";
 import { LedgerIcon } from "@/lib/ledger-icons";
 import type { Ledger } from "@/types/ledger";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +31,14 @@ interface SwipeableLedgerCardProps {
   commentCount?: number;
   unreadCommentCount?: number;
   onOpenComments?: () => void;
+  canReorder?: boolean;
+  isDragging?: boolean;
+  isAnyDragging?: boolean;
+  dragOffsetY?: number;
+  onArmDrag?: (clientX: number, clientY: number) => void;
+  onCancelArmDrag?: () => void;
+  onCheckArmMove?: (clientX: number, clientY: number) => void;
+  justDraggedUntilRef?: React.MutableRefObject<number>;
 }
 
 export function SwipeableLedgerCard({
@@ -52,6 +60,14 @@ export function SwipeableLedgerCard({
   commentCount = 0,
   unreadCommentCount = 0,
   onOpenComments,
+  canReorder = false,
+  isDragging = false,
+  isAnyDragging = false,
+  dragOffsetY = 0,
+  onArmDrag,
+  onCancelArmDrag,
+  onCheckArmMove,
+  justDraggedUntilRef,
 }: SwipeableLedgerCardProps) {
   const canSwipe = isOwner || Boolean(onOpenComments);
   const actionWidth = isOwner
@@ -61,7 +77,7 @@ export function SwipeableLedgerCard({
     : SINGLE_ACTION_WIDTH;
   const openThreshold = isOwner ? OPEN_THRESHOLD : 36;
   const [offsetX, setOffsetX] = useState(isOpen ? -actionWidth : 0);
-  const [dragging, setDragging] = useState(false);
+  const [swiping, setSwiping] = useState(false);
 
   const startXRef = useRef(0);
   const startYRef = useRef(0);
@@ -71,12 +87,34 @@ export function SwipeableLedgerCard({
   const pointerActiveRef = useRef(false);
 
   useEffect(() => {
-    if (!dragging) {
+    if (!swiping) {
       setOffsetX(isOpen ? -actionWidth : 0);
     }
-  }, [isOpen, dragging, actionWidth]);
+  }, [isOpen, swiping, actionWidth]);
 
-  const handleStart = (clientX: number, clientY: number) => {
+  useEffect(() => {
+    if (isDragging) {
+      pointerActiveRef.current = false;
+      lockRef.current = null;
+      didSwipeRef.current = false;
+      setSwiping(false);
+      setOffsetX(0);
+    }
+  }, [isDragging]);
+
+  const handleStart = (
+    clientX: number,
+    clientY: number,
+    target: EventTarget | null
+  ) => {
+    if (isAnyDragging) return;
+    const el = target instanceof HTMLElement ? target : null;
+    const hitNoDragControl = Boolean(el?.closest("[data-no-drag='true']"));
+
+    if (canReorder && !isOpen && !hitNoDragControl) {
+      onArmDrag?.(clientX, clientY);
+    }
+
     if (!canSwipe) return;
     startXRef.current = clientX;
     startYRef.current = clientY;
@@ -87,15 +125,18 @@ export function SwipeableLedgerCard({
   };
 
   const handleMove = (clientX: number, clientY: number) => {
+    if (isDragging || isAnyDragging) return;
+    onCheckArmMove?.(clientX, clientY);
     if (!canSwipe || !pointerActiveRef.current) return;
     const dx = clientX - startXRef.current;
     const dy = clientY - startYRef.current;
 
     if (lockRef.current === null) {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      onCancelArmDrag?.();
       lockRef.current = Math.abs(dx) > Math.abs(dy) ? "horizontal" : "vertical";
       if (lockRef.current === "horizontal") {
-        setDragging(true);
+        setSwiping(true);
         didSwipeRef.current = true;
       }
     }
@@ -106,22 +147,39 @@ export function SwipeableLedgerCard({
   };
 
   const handleEnd = () => {
+    onCancelArmDrag?.();
     if (!canSwipe || !pointerActiveRef.current) return;
     pointerActiveRef.current = false;
 
     if (lockRef.current === "horizontal") {
       const shouldOpen = offsetX < -openThreshold;
-      setDragging(false);
+      setSwiping(false);
       setOffsetX(shouldOpen ? -actionWidth : 0);
       onOpenChange(shouldOpen);
     }
     lockRef.current = null;
   };
 
-  const showActions = dragging || offsetX < -1;
+  const showActions = !isDragging && (swiping || offsetX < -1);
 
   return (
-    <div className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] shadow-[var(--fl-shadow-card)] select-none">
+    <div
+      style={{
+        transform: isDragging ? `translate3d(0, ${dragOffsetY}px, 0) scale(1.02)` : undefined,
+        transition: isDragging
+          ? "box-shadow 160ms ease"
+          : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease",
+        WebkitTouchCallout: "none",
+      }}
+      onContextMenu={(e) => {
+        if (canReorder) e.preventDefault();
+      }}
+      className={cn(
+        "relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] shadow-[var(--fl-shadow-card)] select-none",
+        isDragging &&
+          "z-30 cursor-grabbing border-[var(--fl-accent)]/70 shadow-[0_16px_36px_rgba(0,0,0,0.32)] ring-2 ring-[var(--fl-accent)]/55"
+      )}
+    >
       {/* Revealed Sky Comment + Amber Edit + Red Delete Actions Behind Card */}
       {canSwipe && (
         <div
@@ -182,20 +240,24 @@ export function SwipeableLedgerCard({
 
       {/* Foreground Sliding Card */}
       <div
-        onTouchStart={(e) => handleStart(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchStart={(e) =>
+          handleStart(e.touches[0].clientX, e.touches[0].clientY, e.target)
+        }
         onTouchMove={(e) => handleMove(e.touches[0].clientX, e.touches[0].clientY)}
         onTouchEnd={handleEnd}
         onTouchCancel={handleEnd}
         onMouseDown={(e) => {
-          if (e.button === 0) handleStart(e.clientX, e.clientY);
+          if (e.button === 0) handleStart(e.clientX, e.clientY, e.target);
         }}
         onMouseMove={(e) => handleMove(e.clientX, e.clientY)}
         onMouseUp={handleEnd}
-        onMouseLeave={handleEnd}
+        onMouseLeave={() => {
+          if (!isDragging) handleEnd();
+        }}
         style={{
           transform: `translate3d(${offsetX}px, 0, 0)`,
-          transition: dragging ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
-          touchAction: "pan-y",
+          transition: swiping ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+          touchAction: isDragging ? "none" : "pan-y",
         }}
         className="relative z-10 bg-[var(--fl-surface)] p-4"
       >
@@ -203,6 +265,12 @@ export function SwipeableLedgerCard({
           <button
             type="button"
             onClick={() => {
+              if (
+                justDraggedUntilRef &&
+                Date.now() < justDraggedUntilRef.current
+              ) {
+                return;
+              }
               if (didSwipeRef.current) {
                 didSwipeRef.current = false;
                 return;
@@ -213,8 +281,16 @@ export function SwipeableLedgerCard({
               }
               onSelect();
             }}
-            className="flex items-center gap-3 text-left"
+            className="flex items-center gap-2.5 text-left"
           >
+            {canReorder && (
+              <GripVertical
+                className={cn(
+                  "-ml-1 h-4 w-4 shrink-0 transition-colors",
+                  isDragging ? "text-[var(--fl-accent)]" : "text-[var(--fl-text-subtle)]/55"
+                )}
+              />
+            )}
             <span
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white"
               style={{ backgroundColor: ledger.accentColor }}
@@ -234,6 +310,7 @@ export function SwipeableLedgerCard({
             {onOpenComments && commentCount > 0 && (
               <button
                 type="button"
+                data-no-drag="true"
                 onClick={(e) => {
                   e.stopPropagation();
                   onOpenComments();
@@ -266,6 +343,7 @@ export function SwipeableLedgerCard({
             </span>
             <button
               type="button"
+              data-no-drag="true"
               role="switch"
               aria-checked={ledger.isShared}
               onClick={(e) => {
