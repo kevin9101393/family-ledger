@@ -57,7 +57,7 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 - **Interest Rate History:** Add, edit, or remove mid-term rate changes that re-amortize remaining principal over remaining periods without altering past payments, with a dedicated `Rate` column in the Amortization Schedule.
 
 ### Built-in AI Voice & Text Assistant
-- **Voice & Text Expense & Income Entry:** Speak or type single or multiple expenses (including installments and recurring subscriptions) or income/payslips (salary, bonus, custom earnings & deductions) into the floating AI bar; Gemini automatically learns from your frequently visited stores/locations for accurate voice/text merchant matching and parses entries into an editable **Confirm-Before-Save** card or queue.
+- **Voice & Text Expense & Income Entry:** Speak or type single or multiple expenses (including installments and recurring subscriptions) or income/payslips (salary, bonus, custom earnings & deductions) into the floating AI bar; optimized for low-latency voice capture (24 kbps mono Opus with noise suppression, Asia-pinned Vercel serverless region `hnd1`/`sin1`, zero-thinking fast Gemini parsing, and skipped FX lookups for local currency), while Gemini automatically learns from your frequently visited stores/locations for accurate voice/text merchant matching and parses entries into an editable **Confirm-Before-Save** card or queue.
 - **Spending & Income Q&A:** Ask natural-language questions over voice or text (e.g., *"summarize my spendings this month"*, *"what was my biggest expense?"*, *"how much income did I earn this year?"*) backed by live RLS-scoped data across expenses, incomes, installments, subscriptions, and loans.
 
 ### Notifications, Subscription & Credit Card Bill Reminders

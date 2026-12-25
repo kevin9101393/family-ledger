@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 import { GoogleGenAI, Type, type FunctionDeclaration, type Part } from "@google/genai";
+
+// Pin AI chat serverless function to Asia (Tokyo / Singapore) for minimal latency from Taiwan
+export const preferredRegion = ["hnd1", "sin1"];
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getRatesToBase } from "@/lib/rates";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
@@ -61,6 +64,32 @@ function getTodayTaipei(): string {
 function isGeminiConfigured(): boolean {
   const key = process.env.GEMINI_API_KEY ?? "";
   return key.length > 15 && !key.includes("your-gemini-api-key");
+}
+
+/**
+ * Calls Gemini with thinkingBudget: 0 for low-latency structured extraction & summaries.
+ * Gracefully retries without thinkingConfig if a configured model does not allow budget=0.
+ */
+async function generateFastContent(
+  ai: GoogleGenAI,
+  params: Parameters<GoogleGenAI["models"]["generateContent"]>[0]
+) {
+  const baseConfig = params.config ?? {};
+  try {
+    return await ai.models.generateContent({
+      ...params,
+      config: {
+        ...baseConfig,
+        thinkingConfig: { thinkingBudget: 0 },
+      },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/thinking|budget|INVALID_ARGUMENT/i.test(msg)) {
+      return await ai.models.generateContent(params);
+    }
+    throw err;
+  }
 }
 
 function sanitizeAudioMimeType(raw?: string): string {
@@ -518,6 +547,16 @@ export async function POST(request: Request) {
   let body: ChatRequestPayload;
   let audioPart: Part | null = null;
 
+  // Run Supabase auth check in parallel with receiving & encoding audio FormData
+  const authPromise = (async () => {
+    const sb = await createServerSupabaseClient();
+    if (!sb) return { supabase: null, user: null };
+    const {
+      data: { user },
+    } = await sb.auth.getUser();
+    return { supabase: sb, user };
+  })();
+
   try {
     if (contentType.includes("multipart/form-data")) {
       const form = await request.formData();
@@ -578,12 +617,9 @@ export async function POST(request: Request) {
     });
   }
 
-  const supabase = await createServerSupabaseClient();
+  const { supabase, user } = await authPromise;
   let authUserId = body.currentUserId;
   if (supabase) {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -669,7 +705,7 @@ Rules:
   const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
   try {
-    const firstTurn = await ai.models.generateContent({
+    const firstTurn = await generateFastContent(ai, {
       model,
       contents: [{ role: "user", parts: userParts }],
       config: {
@@ -686,7 +722,6 @@ Rules:
       (c) => c.name === "propose_expenses" || c.name === "propose_expense"
     );
     if (proposalCalls.length > 0) {
-      const ratesData = await getRatesToBase(activeLedger.baseCurrency);
       const rawItems: Record<string, unknown>[] = [];
 
       for (const call of proposalCalls) {
@@ -702,6 +737,28 @@ Rules:
         }
       }
 
+      // Skip live external FX fetch when every item is already in the ledger's base currency
+      const needsForeignRates = rawItems.some((raw) => {
+        const matchedTarget = matchLedgerByName(
+          typeof raw.target_ledger_name === "string" ? raw.target_ledger_name : undefined,
+          allLedgers
+        );
+        const chosenLedger = isCentral
+          ? matchedTarget ??
+            allLedgers.find((l) => includedLedgerIds.includes(l.id)) ??
+            allLedgers[0] ??
+            activeLedger
+          : matchedTarget ?? activeLedger;
+        const cur = normalizeCurrency(
+          typeof raw.currency === "string" ? raw.currency : undefined,
+          chosenLedger.defaultEntryCurrency || "TWD"
+        );
+        return cur !== activeLedger.baseCurrency;
+      });
+      const ratesToBase: Record<string, number> = needsForeignRates
+        ? (await getRatesToBase(activeLedger.baseCurrency)).ratesToBase
+        : { [activeLedger.baseCurrency]: 1 };
+
       const proposals = rawItems
         .map((raw) =>
           buildProposalFromRaw(raw, {
@@ -713,7 +770,7 @@ Rules:
             categories,
             payers,
             authUserId,
-            ratesToBase: ratesData.ratesToBase,
+            ratesToBase,
             today,
             fallbackTitle: message || (locale === "zh-TW" ? "語音消費紀錄" : "Voice expense"),
           })
@@ -746,13 +803,14 @@ Rules:
           activeLedger
         : matchedTargetLedger ?? activeLedger;
 
-      const ratesData = await getRatesToBase(activeLedger.baseCurrency);
       const currency = normalizeCurrency(
         typeof args.currency === "string" ? args.currency : undefined,
         chosenLedger.defaultEntryCurrency || "TWD"
       );
       const exchangeRate =
-        currency === activeLedger.baseCurrency ? 1 : (ratesData.ratesToBase[currency] ?? 1);
+        currency === activeLedger.baseCurrency
+          ? 1
+          : ((await getRatesToBase(activeLedger.baseCurrency)).ratesToBase[currency] ?? 1);
       const defaultRecipient =
         payers.find((p) => p.id === authUserId) ??
         payers[0] ?? { id: authUserId ?? "me", displayName: "Me" };
@@ -962,7 +1020,7 @@ Rules:
           parts: [{ functionCall: queryIncomeCall }],
         };
 
-      const secondTurn = await ai.models.generateContent({
+      const secondTurn = await generateFastContent(ai, {
         model,
         contents: [
           { role: "user", parts: userParts },
@@ -1404,7 +1462,7 @@ Rules:
           parts: [{ functionCall: queryCall }],
         };
 
-      const secondTurn = await ai.models.generateContent({
+      const secondTurn = await generateFastContent(ai, {
         model,
         contents: [
           { role: "user", parts: userParts },
