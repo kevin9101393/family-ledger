@@ -335,7 +335,21 @@
     "dataExportDesc": "隨時將目前的帳本、消費、收入與貸款資料下載成 CSV 或完整 JSON 備份檔。",
     "exportCsv": "匯出消費 CSV",
     "exportIncomesCsv": "匯出收入 / 薪資明細 CSV",
-    "exportJson": "匯出完整 JSON"
+    "exportJson": "匯出完整 JSON",
+    "feedbackTitle": "問題回報與意見回饋",
+    "feedbackDesc": "遇到任何問題或有新功能想法，歡迎直接寄信回報給開發者。",
+    "feedbackTypeBug": "問題回報",
+    "feedbackTypeSuggestion": "功能建議",
+    "feedbackTypeGeneral": "一般意見",
+    "feedbackSubjectPlaceholder": "主旨（選填，例如：語音辨識異常）",
+    "feedbackMessagePlaceholder": "請描述你遇到的問題、操作步驟，或想建議的功能…",
+    "feedbackIncludeDiagnostics": "附帶裝置、主題與語言資訊（協助快速排查問題）",
+    "feedbackSendBtn": "送出回報",
+    "feedbackSending": "寄送中…",
+    "feedbackSent": "已成功寄出！感謝你的回報。",
+    "feedbackMailtoOpened": "已開啟郵件 App 並自動填入內容，請點選寄出即可。",
+    "feedbackMailtoFallback": "伺服器尚未設定 RESEND_API_KEY，已為你開啟郵件 App 寄送。",
+    "feedbackFailed": "寄送失敗，請稍後再試。"
   },
   "notifications": {
     "title": "通知中心",

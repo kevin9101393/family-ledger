@@ -214,6 +214,7 @@ import { BiometricsPanel } from "@/components/settings/BiometricsPanel";
 import { NotificationsPanel } from "@/components/settings/NotificationsPanel";
 import { TrashPanel } from "@/components/settings/TrashPanel";
 import { DataExportPanel } from "@/components/settings/DataExportPanel";
+import { FeedbackPanel } from "@/components/settings/FeedbackPanel";
 import { DonutChart } from "@/components/stats/DonutChart";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { cn } from "@/lib/utils";
@@ -5765,6 +5766,13 @@ export function AppShell() {
                 </button>
               </div>
             </CollapsibleCard>
+
+            {/* Foldable Issue & Feedback Report Panel */}
+            <FeedbackPanel
+              reporterName={displayName}
+              reporterEmail={userEmail}
+              isOnline={isOnline}
+            />
           </section>
         )}
       </RubberBandScroll>

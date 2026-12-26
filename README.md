@@ -81,6 +81,7 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 ### Data Safety, Trash Bin & Backups
 - **30-Day Trash Bin:** Deleted expenses, incomes, ledgers, and loans move to Settings → Trash for 30 days with 1-tap Restore, permanent delete, Empty Trash, and automatic hourly purge.
 - **Manual Export:** One-tap UTF-8 CSV (expenses & itemized income payslips) and full JSON export in Settings.
+- **In-App Issue & Feedback Reporting:** Built-in Settings form (`Bug` / `Idea` / `Feedback` with optional device/locale diagnostics) that emails reports directly via `/api/feedback` (Resend) with automatic `mailto:` fallback if `RESEND_API_KEY` is not yet set.
 - **Local Mirror Backup:** Automated script (`scripts/backup-supabase.mjs`) to mirror Supabase tables locally plus a restore utility (`scripts/restore-supabase.mjs`).
 
 ---
@@ -107,6 +108,8 @@ Open `http://localhost:3000` in your browser.
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | Public / Config | Web Push VAPID public key |
 | `VAPID_PRIVATE_KEY` | Server Secret | Web Push VAPID private key |
 | `CRON_SECRET` | Server Secret | Bearer token protecting `/api/cron/reminders` |
+| `RESEND_API_KEY` | Optional Server Secret | Resend API key for direct background email delivery in `/api/feedback` (falls back to `mailto:` if unset) |
+| `FEEDBACK_TO_EMAIL` | Optional | Recipient email for `/api/feedback` (defaults to `kevin9101393@gmail.com`) |
 | `NEXT_PUBLIC_DEFAULT_CURRENCY` | Optional | Default base currency (defaults to `TWD`) |
 | `NEXT_PUBLIC_DEFAULT_LOCALE` | Optional | Default UI locale (`zh-TW` or `en`) |
 

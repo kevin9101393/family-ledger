@@ -335,7 +335,21 @@
     "dataExportDesc": "Download a copy of your active records straight to your device anytime.",
     "exportCsv": "Export CSV (Excel)",
     "exportIncomesCsv": "Export Incomes CSV (Payslips)",
-    "exportJson": "Export Full JSON"
+    "exportJson": "Export Full JSON",
+    "feedbackTitle": "Report an Issue & Feedback",
+    "feedbackDesc": "Found a bug or have an idea? Send a report directly to the developer via email.",
+    "feedbackTypeBug": "Bug",
+    "feedbackTypeSuggestion": "Idea",
+    "feedbackTypeGeneral": "Feedback",
+    "feedbackSubjectPlaceholder": "Subject (optional, e.g., Voice input issue)",
+    "feedbackMessagePlaceholder": "Describe the issue, steps to reproduce, or feature idea...",
+    "feedbackIncludeDiagnostics": "Include basic device, theme & locale info to help debug",
+    "feedbackSendBtn": "Send Report",
+    "feedbackSending": "Sending...",
+    "feedbackSent": "Report sent! Thanks for the feedback.",
+    "feedbackMailtoOpened": "Opened your email app with the report pre-filled — just hit Send.",
+    "feedbackMailtoFallback": "Direct email isn't configured yet (RESEND_API_KEY) — opened your email app with the report pre-filled.",
+    "feedbackFailed": "Failed to send report. Please try again."
   },
   "notifications": {
     "title": "Notifications",
