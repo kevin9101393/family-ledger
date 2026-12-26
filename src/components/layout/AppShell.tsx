@@ -129,6 +129,7 @@ import {
   updateProfileDisplayName,
   updateProfileExcludedLedgers,
   updateProfileLedgerOrder,
+  updateProfileLoanOrder,
   updateProfileLocale,
   updateProfilePaymentMethods,
   type WorkspaceSnapshot,
@@ -201,7 +202,7 @@ import {
 } from "@/lib/comments";
 import { LoanModal } from "@/components/loans/LoanModal";
 import { LoanDetailModal } from "@/components/loans/LoanDetailModal";
-import { SwipeableLoanCard } from "@/components/loans/SwipeableLoanCard";
+import { ReorderableLoanList } from "@/components/loans/ReorderableLoanList";
 import { FamilyPanel } from "@/components/settings/FamilyPanel";
 import {
   PaymentMethodsPanel,
@@ -251,9 +252,10 @@ type UnifiedFeedEntry =
 const CENTRAL_LEDGER_ID = "__all__";
 const EXCLUDED_STORAGE_KEY = "fl-excluded-ledgers";
 const LEDGER_ORDER_STORAGE_KEY = "fl-ledger-order-v1";
+const LOAN_ORDER_STORAGE_KEY = "fl-loan-order-v1";
 const INCLUDE_LOANS_STORAGE_KEY = "fl-include-loans-central";
 
-function sortLedgersByOrder(list: Ledger[], order: string[]): Ledger[] {
+function sortByOrder<T extends { id: string }>(list: T[], order: string[]): T[] {
   if (order.length === 0) return list;
   const pos = new Map(order.map((id, i) => [id, i]));
   return [...list].sort((a, b) => {
@@ -528,7 +530,17 @@ export function AppShell() {
         if (Array.isArray(parsed)) {
           const cleanOrder = parsed.filter((v): v is string => typeof v === "string");
           if (cleanOrder.length > 0) {
-            setLedgers((prev) => sortLedgersByOrder(prev, cleanOrder));
+            setLedgers((prev) => sortByOrder(prev, cleanOrder));
+          }
+        }
+      }
+      const savedLoanOrder = window.localStorage.getItem(LOAN_ORDER_STORAGE_KEY);
+      if (savedLoanOrder) {
+        const parsed = JSON.parse(savedLoanOrder);
+        if (Array.isArray(parsed)) {
+          const cleanOrder = parsed.filter((v): v is string => typeof v === "string");
+          if (cleanOrder.length > 0) {
+            setLoans((prev) => sortByOrder(prev, cleanOrder));
           }
         }
       }
@@ -631,10 +643,25 @@ export function AppShell() {
         // ignore
       }
     }
-    const orderedSnapshotLedgers = sortLedgersByOrder(snapshot.ledgers, resolvedLedgerOrder);
+    let resolvedLoanOrder = snapshot.profile.loanOrder ?? [];
+    if (resolvedLoanOrder.length === 0) {
+      try {
+        const savedLoanOrder = window.localStorage.getItem(LOAN_ORDER_STORAGE_KEY);
+        if (savedLoanOrder) {
+          const parsed = JSON.parse(savedLoanOrder);
+          if (Array.isArray(parsed)) {
+            resolvedLoanOrder = parsed.filter((v): v is string => typeof v === "string");
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    const orderedSnapshotLedgers = sortByOrder(snapshot.ledgers, resolvedLedgerOrder);
+    const orderedSnapshotLoans = sortByOrder(snapshot.loans, resolvedLoanOrder);
     setLedgers(orderedSnapshotLedgers);
     setExpenses(snapshot.expenses);
-    setLoans(snapshot.loans);
+    setLoans(orderedSnapshotLoans);
     setIncomes(snapshot.incomes ?? []);
     setIncomeTemplates(snapshot.incomeTemplates ?? []);
     setComments(snapshot.comments ?? []);
@@ -653,6 +680,12 @@ export function AppShell() {
         window.localStorage.setItem(
           LEDGER_ORDER_STORAGE_KEY,
           JSON.stringify(resolvedLedgerOrder)
+        );
+      }
+      if (resolvedLoanOrder.length > 0) {
+        window.localStorage.setItem(
+          LOAN_ORDER_STORAGE_KEY,
+          JSON.stringify(resolvedLoanOrder)
         );
       }
       window.localStorage.setItem(
@@ -942,6 +975,7 @@ export function AppShell() {
           defaultCurrency: "TWD",
           excludedLedgerIds,
           ledgerOrder: ledgers.map((l) => l.id),
+          loanOrder: loans.map((l) => l.id),
           paymentMethods,
         },
         family,
@@ -3646,6 +3680,25 @@ export function AppShell() {
     }
   };
 
+  const handleReorderLoans = (nextLoans: Loan[]) => {
+    setLoans(nextLoans);
+    const nextOrder = nextLoans.map((l) => l.id);
+    try {
+      window.localStorage.setItem(LOAN_ORDER_STORAGE_KEY, JSON.stringify(nextOrder));
+    } catch {
+      // ignore
+    }
+    if (liveMode && userId) {
+      const supabase = createClient();
+      const persistedIds = nextOrder.filter((id) => !id.startsWith("temp-"));
+      if (supabase && persistedIds.length > 0) {
+        updateProfileLoanOrder(supabase, userId, persistedIds).catch(() => {
+          // Graceful localStorage fallback if SQL migration 0023 hasn't been run yet
+        });
+      }
+    }
+  };
+
   const persistPaymentMethods = (next: PaymentMethodItem[]) => {
     setPaymentMethods(next);
     try {
@@ -4791,43 +4844,34 @@ export function AppShell() {
                 {t.loan.empty}
               </Card>
             ) : (
-              loans.map((loan) => {
-                const isOwner = !liveMode || !loan.ownerId || loan.ownerId === userId;
-                return (
-                  <SwipeableLoanCard
-                    key={loan.id}
-                    loan={loan}
-                    isOwner={isOwner}
-                    baseCurrency="TWD"
-                    locale={locale}
-                    sharedLabel={t.ledger.shared}
-                    privateLabel={t.ledger.private}
-                    syncToggleLabel={t.ledger.syncToggle}
-                    deleteLabel={t.expense.delete}
-                    editLabel={t.loan.editRateBtn}
-                    commentLabel={t.comments.commentAction}
-                    isOpen={openLoanSwipeId === loan.id}
-                    onOpenChange={(open) =>
-                      setOpenLoanSwipeId(
-                        open ? loan.id : openLoanSwipeId === loan.id ? null : openLoanSwipeId
-                      )
-                    }
-                    onInspect={(target) => setInspectingLoan(target)}
-                    onEdit={(target) => {
-                      setEditingLoan(target);
-                      setLoanModalOpen(true);
-                    }}
-                    onToggleSync={handleToggleLoanSync}
-                    onRequestDelete={(target) => setPendingDeleteLoan(target)}
-                    commentCount={getCommentStats("loan", loan.id).count}
-                    unreadCommentCount={getCommentStats("loan", loan.id).unread}
-                    onOpenComments={(targetLoan) => {
-                      const target = buildCommentTarget("loan", targetLoan.id);
-                      if (target) openCommentsFor(target);
-                    }}
-                  />
-                );
-              })
+              <ReorderableLoanList
+                loans={loans}
+                baseCurrency="TWD"
+                locale={locale}
+                liveMode={liveMode}
+                userId={userId}
+                openSwipeId={openLoanSwipeId}
+                onOpenSwipeChange={setOpenLoanSwipeId}
+                sharedLabel={t.ledger.shared}
+                privateLabel={t.ledger.private}
+                syncToggleLabel={t.ledger.syncToggle}
+                deleteLabel={t.expense.delete}
+                editLabel={t.loan.editRateBtn}
+                commentLabel={t.comments.commentAction}
+                getCommentStats={(loanId) => getCommentStats("loan", loanId)}
+                onInspect={(target) => setInspectingLoan(target)}
+                onEdit={(target) => {
+                  setEditingLoan(target);
+                  setLoanModalOpen(true);
+                }}
+                onToggleSync={handleToggleLoanSync}
+                onRequestDelete={(target) => setPendingDeleteLoan(target)}
+                onOpenComments={(targetLoan) => {
+                  const target = buildCommentTarget("loan", targetLoan.id);
+                  if (target) openCommentsFor(target);
+                }}
+                onReorder={handleReorderLoans}
+              />
             )}
           </section>
         )}

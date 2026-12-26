@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Landmark, Lock, MessageCircle, Pencil, Trash2, Users } from "lucide-react";
+import { GripVertical, Landmark, Lock, MessageCircle, Pencil, Trash2, Users } from "lucide-react";
 import { formatMoney, type CurrencyCode } from "@/lib/currency";
 import { summarizeLoan } from "@/lib/loans";
 import { AnimatedBar } from "@/components/ui/animated-bar";
@@ -33,6 +33,14 @@ interface SwipeableLoanCardProps {
   commentCount?: number;
   unreadCommentCount?: number;
   onOpenComments?: (loan: Loan) => void;
+  canReorder?: boolean;
+  isDragging?: boolean;
+  isAnyDragging?: boolean;
+  dragOffsetY?: number;
+  onArmDrag?: (clientX: number, clientY: number) => void;
+  onCancelArmDrag?: () => void;
+  onCheckArmMove?: (clientX: number, clientY: number) => void;
+  justDraggedUntilRef?: React.MutableRefObject<number>;
 }
 
 export function SwipeableLoanCard({
@@ -55,6 +63,14 @@ export function SwipeableLoanCard({
   commentCount = 0,
   unreadCommentCount = 0,
   onOpenComments,
+  canReorder = false,
+  isDragging = false,
+  isAnyDragging = false,
+  dragOffsetY = 0,
+  onArmDrag,
+  onCancelArmDrag,
+  onCheckArmMove,
+  justDraggedUntilRef,
 }: SwipeableLoanCardProps) {
   const actionCount = (onOpenComments ? 1 : 0) + 1 + (isOwner ? 1 : 0);
   const actionWidth =
@@ -67,7 +83,7 @@ export function SwipeableLoanCard({
   const resolvedCommentLabel = commentLabel ?? (locale === "zh-TW" ? "留言" : "Comment");
 
   const [offsetX, setOffsetX] = useState(isOpen ? -actionWidth : 0);
-  const [dragging, setDragging] = useState(false);
+  const [swiping, setSwiping] = useState(false);
 
   const startXRef = useRef(0);
   const startYRef = useRef(0);
@@ -82,12 +98,34 @@ export function SwipeableLoanCard({
   );
 
   useEffect(() => {
-    if (!dragging) {
+    if (!swiping) {
       setOffsetX(isOpen ? -actionWidth : 0);
     }
-  }, [isOpen, dragging, actionWidth]);
+  }, [isOpen, swiping, actionWidth]);
 
-  const handleStart = (clientX: number, clientY: number) => {
+  useEffect(() => {
+    if (isDragging) {
+      pointerActiveRef.current = false;
+      lockRef.current = null;
+      didSwipeRef.current = false;
+      setSwiping(false);
+      setOffsetX(0);
+    }
+  }, [isDragging]);
+
+  const handleStart = (
+    clientX: number,
+    clientY: number,
+    target: EventTarget | null
+  ) => {
+    if (isAnyDragging) return;
+    const el = target instanceof HTMLElement ? target : null;
+    const hitNoDragControl = Boolean(el?.closest("[data-no-drag='true']"));
+
+    if (canReorder && !isOpen && !hitNoDragControl) {
+      onArmDrag?.(clientX, clientY);
+    }
+
     startXRef.current = clientX;
     startYRef.current = clientY;
     startOffsetRef.current = isOpen ? -actionWidth : 0;
@@ -97,15 +135,18 @@ export function SwipeableLoanCard({
   };
 
   const handleMove = (clientX: number, clientY: number) => {
+    if (isDragging || isAnyDragging) return;
+    onCheckArmMove?.(clientX, clientY);
     if (!pointerActiveRef.current) return;
     const dx = clientX - startXRef.current;
     const dy = clientY - startYRef.current;
 
     if (lockRef.current === null) {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      onCancelArmDrag?.();
       lockRef.current = Math.abs(dx) > Math.abs(dy) ? "horizontal" : "vertical";
       if (lockRef.current === "horizontal") {
-        setDragging(true);
+        setSwiping(true);
         didSwipeRef.current = true;
       }
     }
@@ -116,12 +157,13 @@ export function SwipeableLoanCard({
   };
 
   const handleEnd = () => {
+    onCancelArmDrag?.();
     if (!pointerActiveRef.current) return;
     pointerActiveRef.current = false;
 
     if (lockRef.current === "horizontal") {
       const shouldOpen = offsetX < -openThreshold;
-      setDragging(false);
+      setSwiping(false);
       setOffsetX(shouldOpen ? -actionWidth : 0);
       onOpenChange(shouldOpen);
     }
@@ -129,6 +171,9 @@ export function SwipeableLoanCard({
   };
 
   const handleCardClick = () => {
+    if (justDraggedUntilRef && Date.now() < justDraggedUntilRef.current) {
+      return;
+    }
     if (didSwipeRef.current) {
       didSwipeRef.current = false;
       return;
@@ -142,10 +187,26 @@ export function SwipeableLoanCard({
 
   const activePayment = summary.nextPayment?.payment ?? summary.firstAmortPayment;
 
-  const showActions = dragging || offsetX < -1;
+  const showActions = !isDragging && (swiping || offsetX < -1);
 
   return (
-    <div className="relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] shadow-[var(--fl-shadow-card)] select-none">
+    <div
+      style={{
+        transform: isDragging ? `translate3d(0, ${dragOffsetY}px, 0) scale(1.02)` : undefined,
+        transition: isDragging
+          ? "box-shadow 160ms ease"
+          : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease",
+        WebkitTouchCallout: "none",
+      }}
+      onContextMenu={(e) => {
+        if (canReorder) e.preventDefault();
+      }}
+      className={cn(
+        "relative overflow-hidden rounded-[var(--fl-radius-md)] border border-[var(--fl-border)] bg-[var(--fl-surface)] shadow-[var(--fl-shadow-card)] select-none",
+        isDragging &&
+          "z-30 cursor-grabbing border-[var(--fl-accent)]/70 shadow-[0_16px_36px_rgba(0,0,0,0.32)] ring-2 ring-[var(--fl-accent)]/55"
+      )}
+    >
       {/* Revealed Sky Comment + Amber Edit + Red Delete Actions */}
       <div
         aria-hidden={!showActions}
@@ -202,26 +263,38 @@ export function SwipeableLoanCard({
 
       {/* Foreground Sliding Card */}
       <div
-        onTouchStart={(e) => handleStart(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchStart={(e) =>
+          handleStart(e.touches[0].clientX, e.touches[0].clientY, e.target)
+        }
         onTouchMove={(e) => handleMove(e.touches[0].clientX, e.touches[0].clientY)}
         onTouchEnd={handleEnd}
         onTouchCancel={handleEnd}
         onMouseDown={(e) => {
-          if (e.button === 0) handleStart(e.clientX, e.clientY);
+          if (e.button === 0) handleStart(e.clientX, e.clientY, e.target);
         }}
         onMouseMove={(e) => handleMove(e.clientX, e.clientY)}
         onMouseUp={handleEnd}
-        onMouseLeave={handleEnd}
+        onMouseLeave={() => {
+          if (!isDragging) handleEnd();
+        }}
         onClick={handleCardClick}
         style={{
           transform: `translate3d(${offsetX}px, 0, 0)`,
-          transition: dragging ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
-          touchAction: "pan-y",
+          transition: swiping ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+          touchAction: isDragging ? "none" : "pan-y",
         }}
         className="relative z-10 cursor-pointer space-y-3 bg-[var(--fl-surface)] p-4"
       >
         <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {canReorder && (
+              <GripVertical
+                className={cn(
+                  "-ml-1 h-4 w-4 shrink-0 transition-colors",
+                  isDragging ? "text-[var(--fl-accent)]" : "text-[var(--fl-text-subtle)]/55"
+                )}
+              />
+            )}
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-500">
               <Landmark className="h-5 w-5" />
             </span>
@@ -259,6 +332,7 @@ export function SwipeableLoanCard({
             {onOpenComments && commentCount > 0 && (
               <button
                 type="button"
+                data-no-drag="true"
                 onClick={(e) => {
                   e.stopPropagation();
                   onOpenComments(loan);
@@ -353,6 +427,7 @@ export function SwipeableLoanCard({
             <span className="text-[var(--fl-text-muted)]">{syncToggleLabel}</span>
             <button
               type="button"
+              data-no-drag="true"
               role="switch"
               aria-checked={loan.isShared}
               onClick={() => onToggleSync(loan)}

@@ -45,6 +45,7 @@ export interface WorkspaceSnapshot {
     defaultCurrency: CurrencyCode;
     excludedLedgerIds: string[];
     ledgerOrder?: string[];
+    loanOrder?: string[];
     paymentMethods: PaymentMethodItem[];
     /** undefined when migration 0016 is not yet applied; null when unclaimed; string when claimed */
     activeSessionId?: string | null;
@@ -484,6 +485,23 @@ export async function fetchWorkspaceData(
         })
       : ledgers;
 
+  const rawLoanOrder = (profileRow as Record<string, unknown> | null)?.loan_order;
+  const loanOrder: string[] = Array.isArray(rawLoanOrder)
+    ? rawLoanOrder.filter((v): v is string => typeof v === "string")
+    : [];
+
+  const orderedLoans =
+    loanOrder.length > 0
+      ? [...loans].sort((a, b) => {
+          const ia = loanOrder.indexOf(a.id);
+          const ib = loanOrder.indexOf(b.id);
+          if (ia === -1 && ib === -1) return 0;
+          if (ia === -1) return 1;
+          if (ib === -1) return -1;
+          return ia - ib;
+        })
+      : loans;
+
   const rawMethods = profileRow?.payment_methods;
   const paymentMethods: PaymentMethodItem[] = Array.isArray(rawMethods)
     ? rawMethods
@@ -512,6 +530,7 @@ export async function fetchWorkspaceData(
       defaultCurrency: profileRow?.default_currency || "TWD",
       excludedLedgerIds,
       ledgerOrder,
+      loanOrder,
       paymentMethods,
       activeSessionId,
     },
@@ -519,7 +538,7 @@ export async function fetchWorkspaceData(
     ledgers: orderedLedgers,
     categories,
     expenses,
-    loans,
+    loans: orderedLoans,
     incomes,
     incomeTemplates,
     comments,
@@ -1300,6 +1319,18 @@ export async function updateProfileLedgerOrder(
   const { error } = await supabase
     .from("profiles")
     .update({ ledger_order: ledgerOrder })
+    .eq("id", userId);
+  if (error) throw error;
+}
+
+export async function updateProfileLoanOrder(
+  supabase: SupabaseClient,
+  userId: string,
+  loanOrder: string[]
+) {
+  const { error } = await supabase
+    .from("profiles")
+    .update({ loan_order: loanOrder })
     .eq("id", userId);
   if (error) throw error;
 }

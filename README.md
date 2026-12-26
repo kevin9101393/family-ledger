@@ -44,7 +44,7 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 - **Feed & Period Picker:** Defaults to the current month (`This Month`), displays signed net spending at the top, and provides a smooth spin-wheel Year & Month picker (`All Time`, `This Month`, or any month).
 - **Installment Plans:** Record monthly or yearly installment purchases with a collapsed single-item view and an expandable per-period schedule.
 - **Recurring Expenses / Subscriptions:** Track ongoing monthly or yearly subscriptions with optional end dates and cumulative billed totals.
-- **Unified Gesture UX:** Consistent slide-left `[ Comment ][ Edit ][ Delete ]` actions across expenses, incomes, ledgers, and loans, slide-left `[ Edit ][ Delete ]` actions on your own comments, payment methods, categories, rate changes, and reminders, plus tap-and-hold drag-to-reorder for both **Ledgers** and **Payment Methods & Cards** (persisted locally and synced via Supabase).
+- **Unified Gesture UX:** Consistent slide-left `[ Comment ][ Edit ][ Delete ]` actions across expenses, incomes, ledgers, and loans, slide-left `[ Edit ][ Delete ]` actions on your own comments, payment methods, categories, rate changes, and reminders, plus tap-and-hold drag-to-reorder for **Ledgers**, **Loans**, and **Payment Methods & Cards** (persisted locally and synced via Supabase).
 
 ### Income Tracking & Payslip Breakdown
 - **Ledger-Scoped Salary, Bonus & Refunds:** Add income to **any ledger** — place salaries and bonuses in a dedicated normal `Salary` (`薪資`) ledger, or log refunds, cashbacks, and reimbursements right inside your Daily or Travel ledgers alongside the matching expenses. Every income entry automatically inherits its ledger's `Sync with Family` / `Private Only` setting, with `Received by` member, employer/payer, deposit account, multi-currency conversion, and optional monthly/yearly recurrence.
@@ -138,6 +138,7 @@ Apply SQL migrations in order via the Supabase SQL Editor (`supabase/migrations/
 20. `0020_ledger_scoped_incomes.sql` — Adds `ledger_id` to `incomes` and `income_templates`, auto-creates a normal `薪資` / `Salary` ledger for existing incomes, and updates RLS & comment access checks to inherit each ledger's Family Sync setting
 21. `0021_dining_out_and_ingredients.sql` — Splits `餐飲` / `Food & Dining` into separate built-in **外食 / Dining Out** (`food`, renamed in-place) and **🥬 食材 / Ingredients** (`ingredients`) categories (24 built-in categories total)
 22. `0022_ledger_order.sql` — Adds `ledger_order uuid[]` on `profiles` so each user's custom hold-and-drag ledger order syncs across devices
+23. `0023_loan_order.sql` — Adds `loan_order uuid[]` on `profiles` so each user's custom hold-and-drag loan order syncs across devices
 
 ---
 
