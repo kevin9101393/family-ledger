@@ -147,7 +147,7 @@ const functionDeclarations: FunctionDeclaration[] = [
               category_slug: {
                 type: Type.STRING,
                 description:
-                  "Best matching category slug from the provided category list (e.g. food for Dining Out/外食, ingredients for cooking Ingredients/食材, coffee, groceries for daily household supplies/日用品, transport, shopping, subscription, fees, telecom, bills, insurance, home, health, tickets, hotel, gifts, other).",
+                  "Best matching category slug from the provided category list (e.g. food for Dining Out/外食, ingredients for cooking Ingredients/食材, coffee for Snacks & Drinks/點心飲料, groceries for daily household supplies/日用品, transport, shopping, subscription, fees, telecom, bills, insurance, home, health, tickets, hotel, gifts, other).",
               },
               title: {
                 type: Type.STRING,

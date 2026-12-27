@@ -142,6 +142,7 @@ Apply SQL migrations in order via the Supabase SQL Editor (`supabase/migrations/
 21. `0021_dining_out_and_ingredients.sql` — Splits `餐飲` / `Food & Dining` into separate built-in **外食 / Dining Out** (`food`, renamed in-place) and **🥬 食材 / Ingredients** (`ingredients`) categories (24 built-in categories total)
 22. `0022_ledger_order.sql` — Adds `ledger_order uuid[]` on `profiles` so each user's custom hold-and-drag ledger order syncs across devices
 23. `0023_loan_order.sql` — Adds `loan_order uuid[]` on `profiles` so each user's custom hold-and-drag loan order syncs across devices
+24. `0024_snacks_and_drinks.sql` — Renames built-in `coffee` category in-place from `咖啡飲品` to **`🧋 點心飲料` / `Snacks & Drinks`**
 
 ---
 

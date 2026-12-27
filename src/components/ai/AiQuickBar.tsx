@@ -203,7 +203,7 @@ function parseFallbackPrompt(
   else if (/紅包|禮金|禮物|送禮|gift/i.test(trimmed)) categorySlug = "gifts";
   else if (/食材|買菜|蔬菜|青菜|水果|豬肉|牛肉|雞肉|魚|海鮮|雞蛋|牛奶|鮮奶|吐司|白米|調味|醬油|ingredient|vegetable|fruit|meat|milk|egg/i.test(trimmed)) categorySlug = "ingredients";
   else if (/外食|中餐|午餐|晚餐|早餐|宵夜|便當|拉麵|餐廳|火鍋|燒肉|壽司|飯|吃|麵|lunch|dinner|breakfast|ramen|restaurant|dining|takeout|food/i.test(trimmed)) categorySlug = "food";
-  else if (/咖啡|飲料|奶茶|coffee|latte|tea/i.test(trimmed)) categorySlug = "coffee";
+  else if (/點心|甜點|零食|蛋糕|餅乾|麵包|雞排|鹹酥雞|鹽酥雞|手搖|珍奶|咖啡|飲料|奶茶|snack|dessert|cake|pastry|boba|drink|coffee|latte|tea/i.test(trimmed)) categorySlug = "coffee";
   else if (/捷運|計程車|車|suica|交通|uber|train|taxi/i.test(trimmed)) categorySlug = "transport";
   else if (/全聯|超市|日用|grocer/i.test(trimmed)) categorySlug = "groceries";
   else if (/飯店|住宿|hotel/i.test(trimmed)) categorySlug = "hotel";
