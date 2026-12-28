@@ -164,7 +164,7 @@ export function NewLedgerModal({
             <span className="text-xs font-medium text-[var(--fl-text-muted)]">
               {t.ledger.iconLabel}
             </span>
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-4 gap-1.5">
               {LEDGER_ICONS.map(({ id, labelZh, labelEn, Icon }) => {
                 const selected = icon === id;
                 return (
