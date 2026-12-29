@@ -91,8 +91,23 @@ export function normalizeRecurringPlan(
 
   const rawFreq =
     typeof obj.frequency === "string" ? obj.frequency.trim().toLowerCase() : "";
-  if (rawFreq !== "monthly" && rawFreq !== "yearly") return null;
+  if (
+    rawFreq !== "daily" &&
+    rawFreq !== "weekly" &&
+    rawFreq !== "monthly" &&
+    rawFreq !== "yearly"
+  ) {
+    return null;
+  }
   const frequency: RecurringFrequency = rawFreq;
+
+  const rawInterval = Number(obj.interval);
+  const maxInterval =
+    frequency === "daily" ? 365 : frequency === "weekly" ? 52 : frequency === "monthly" ? 60 : 20;
+  const interval =
+    Number.isFinite(rawInterval) && rawInterval >= 1
+      ? Math.min(maxInterval, Math.max(1, Math.round(rawInterval)))
+      : 1;
 
   const parsedFallback = parseYmd(fallbackDate || getTodayLocalYmd());
 
@@ -147,6 +162,7 @@ export function normalizeRecurringPlan(
 
   return {
     frequency,
+    ...(interval > 1 ? { interval } : {}),
     billingDay,
     ...(frequency === "yearly" ? { billingMonth } : {}),
     endDate,
@@ -157,40 +173,70 @@ export function normalizeRecurringPlan(
   };
 }
 
+function getEffectiveInterval(plan: RecurringPlan): number {
+  const raw = Number(plan.interval);
+  return Number.isFinite(raw) && raw >= 1 ? Math.round(raw) : 1;
+}
+
+export function addDaysYmd(ymd: string, days: number): string {
+  const p = parseYmd(ymd);
+  const d = new Date(Date.UTC(p.year, p.month - 1, p.day + days));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(
+    d.getUTCDate()
+  ).padStart(2, "0")}`;
+}
+
+interface BillingAnchor {
+  startDate: string;
+  year: number;
+  month: number;
+}
+
 function getFirstBillingAnchor(
   startDate: string,
   plan: RecurringPlan
-): { year: number; month: number } {
+): BillingAnchor {
   const parsed = parseYmd(startDate);
+  if (plan.frequency === "daily" || plan.frequency === "weekly") {
+    return { startDate, year: parsed.year, month: parsed.month };
+  }
   if (plan.frequency === "yearly") {
     const targetMonth = plan.billingMonth ?? parsed.month;
     const candidate = clampBillingDate(parsed.year, targetMonth, plan.billingDay);
     if (candidate < startDate) {
-      return { year: parsed.year + 1, month: targetMonth };
+      return { startDate, year: parsed.year + 1, month: targetMonth };
     }
-    return { year: parsed.year, month: targetMonth };
+    return { startDate, year: parsed.year, month: targetMonth };
   }
 
   const candidate = clampBillingDate(parsed.year, parsed.month, plan.billingDay);
   if (candidate < startDate) {
     const nextTotalMonths = parsed.year * 12 + (parsed.month - 1) + 1;
     return {
+      startDate,
       year: Math.floor(nextTotalMonths / 12),
       month: (nextTotalMonths % 12) + 1,
     };
   }
-  return { year: parsed.year, month: parsed.month };
+  return { startDate, year: parsed.year, month: parsed.month };
 }
 
 function getNthBillingDate(
-  anchor: { year: number; month: number },
+  anchor: BillingAnchor,
   plan: RecurringPlan,
   zeroBasedOffset: number
 ): string {
-  if (plan.frequency === "yearly") {
-    return clampBillingDate(anchor.year + zeroBasedOffset, anchor.month, plan.billingDay);
+  const step = getEffectiveInterval(plan);
+  if (plan.frequency === "daily") {
+    return addDaysYmd(anchor.startDate, zeroBasedOffset * step);
   }
-  const totalMonths = anchor.year * 12 + (anchor.month - 1) + zeroBasedOffset;
+  if (plan.frequency === "weekly") {
+    return addDaysYmd(anchor.startDate, zeroBasedOffset * step * 7);
+  }
+  if (plan.frequency === "yearly") {
+    return clampBillingDate(anchor.year + zeroBasedOffset * step, anchor.month, plan.billingDay);
+  }
+  const totalMonths = anchor.year * 12 + (anchor.month - 1) + zeroBasedOffset * step;
   const y = Math.floor(totalMonths / 12);
   const m = (totalMonths % 12) + 1;
   return clampBillingDate(y, m, plan.billingDay);
@@ -213,10 +259,33 @@ export function generateRecurringOccurrences(
   if (expense.expenseDate > effectiveEnd) return [];
 
   const anchor = getFirstBillingAnchor(expense.expenseDate, plan);
-  const maxSteps = plan.frequency === "yearly" ? 100 : 600;
+  const step = getEffectiveInterval(plan);
+  const maxSteps =
+    plan.frequency === "daily"
+      ? 4000
+      : plan.frequency === "weekly"
+        ? 1000
+        : plan.frequency === "yearly"
+          ? 100
+          : 600;
+
+  let startIdx = 0;
+  if (
+    options.fromDate &&
+    options.fromDate > expense.expenseDate &&
+    (plan.frequency === "daily" || plan.frequency === "weekly")
+  ) {
+    const stepDays = plan.frequency === "weekly" ? step * 7 : step;
+    const diff = diffDaysYmd(expense.expenseDate, options.fromDate);
+    if (diff > 0) {
+      startIdx = Math.max(0, Math.floor(diff / stepDays));
+    }
+  }
+
   const results: RecurringOccurrence[] = [];
 
-  for (let i = 0; i < maxSteps; i++) {
+  for (let count = 0; count < maxSteps; count++) {
+    const i = startIdx + count;
     const date = getNthBillingDate(anchor, plan, i);
     if (date > effectiveEnd) break;
     if (!options.fromDate || date >= options.fromDate) {
@@ -233,6 +302,28 @@ export function generateRecurringOccurrences(
   return results;
 }
 
+export function getRecurringOccurrencesForMonth(
+  expense: {
+    amount: number;
+    baseAmount: number;
+    expenseDate: string;
+    recurring?: RecurringPlan | null;
+  },
+  monthKey: string
+): RecurringOccurrence[] {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return [];
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const monthStart = `${match[1]}-${match[2]}-01`;
+  const monthEnd = clampBillingDate(y, m, 31);
+
+  return generateRecurringOccurrences(expense, {
+    fromDate: monthStart,
+    toDate: monthEnd,
+  });
+}
+
 export function getRecurringOccurrenceForMonth(
   expense: {
     amount: number;
@@ -242,17 +333,7 @@ export function getRecurringOccurrenceForMonth(
   },
   monthKey: string
 ): RecurringOccurrence | null {
-  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
-  if (!match) return null;
-  const y = Number(match[1]);
-  const m = Number(match[2]);
-  const monthStart = `${match[1]}-${match[2]}-01`;
-  const monthEnd = clampBillingDate(y, m, 31);
-
-  const list = generateRecurringOccurrences(expense, {
-    fromDate: monthStart,
-    toDate: monthEnd,
-  });
+  const list = getRecurringOccurrencesForMonth(expense, monthKey);
   return list[0] ?? null;
 }
 
@@ -309,15 +390,43 @@ export function getRecurringSummaryToDate(
 }
 
 export function formatRecurringRule(plan: RecurringPlan, locale: Locale): string {
+  const step = getEffectiveInterval(plan);
+  if (plan.frequency === "daily") {
+    if (step === 1) return locale === "zh-TW" ? "每天" : "Daily";
+    return locale === "zh-TW" ? `每 ${step} 天` : `Every ${step} days`;
+  }
+  if (plan.frequency === "weekly") {
+    if (step === 1) return locale === "zh-TW" ? "每週" : "Weekly";
+    return locale === "zh-TW" ? `每 ${step} 週` : `Every ${step} wks`;
+  }
   if (plan.frequency === "yearly") {
     const m = plan.billingMonth ?? 1;
+    if (step === 1) {
+      return locale === "zh-TW" ? `每年 ${m}/${plan.billingDay}` : `Yearly ${m}/${plan.billingDay}`;
+    }
     return locale === "zh-TW"
-      ? `每年 ${m}/${plan.billingDay}`
-      : `Yearly ${m}/${plan.billingDay}`;
+      ? `每 ${step} 年（${m}/${plan.billingDay}）`
+      : `Every ${step} yrs (${m}/${plan.billingDay})`;
+  }
+  if (step === 1) {
+    return locale === "zh-TW"
+      ? `每月 ${plan.billingDay} 號`
+      : `Monthly day ${plan.billingDay}`;
   }
   return locale === "zh-TW"
-    ? `每月 ${plan.billingDay} 號`
-    : `Monthly day ${plan.billingDay}`;
+    ? `每 ${step} 個月（${plan.billingDay} 號）`
+    : `Every ${step} mos (day ${plan.billingDay})`;
+}
+
+export function formatRecurringUnit(plan: RecurringPlan, locale: Locale): string {
+  const step = getEffectiveInterval(plan);
+  if (step > 1) {
+    return locale === "zh-TW" ? "期" : "cycle";
+  }
+  if (plan.frequency === "daily") return locale === "zh-TW" ? "天" : "day";
+  if (plan.frequency === "weekly") return locale === "zh-TW" ? "週" : "wk";
+  if (plan.frequency === "yearly") return locale === "zh-TW" ? "年" : "yr";
+  return locale === "zh-TW" ? "月" : "mo";
 }
 
 export function formatRecurringPillLabel(
@@ -328,24 +437,23 @@ export function formatRecurringPillLabel(
   locale: Locale
 ): string {
   const rule = formatRecurringRule(plan, locale);
-  const unitZh = plan.frequency === "yearly" ? "年" : "月";
-  const unitEn = plan.frequency === "yearly" ? "yr" : "mo";
+  const unit = formatRecurringUnit(plan, locale);
 
   if (locale === "zh-TW") {
     if (isEnded) {
-      return `${rule} · ${perPeriodFormatted}/${unitZh}（已停止，共 ${billedCount} 期）`;
+      return `${rule} · ${perPeriodFormatted}/${unit}（已停止，共 ${billedCount} 期）`;
     }
     return billedCount > 0
-      ? `${rule} · ${perPeriodFormatted}/${unitZh}（已扣 ${billedCount} 期）`
-      : `${rule} · ${perPeriodFormatted}/${unitZh}（尚未扣款）`;
+      ? `${rule} · ${perPeriodFormatted}/${unit}（已扣 ${billedCount} 期）`
+      : `${rule} · ${perPeriodFormatted}/${unit}（尚未扣款）`;
   }
 
   if (isEnded) {
-    return `${rule} · ${perPeriodFormatted}/${unitEn} (Ended, ${billedCount}×)`;
+    return `${rule} · ${perPeriodFormatted}/${unit} (Ended, ${billedCount}×)`;
   }
   return billedCount > 0
-    ? `${rule} · ${perPeriodFormatted}/${unitEn} (${billedCount} billed)`
-    : `${rule} · ${perPeriodFormatted}/${unitEn} (Upcoming)`;
+    ? `${rule} · ${perPeriodFormatted}/${unit} (${billedCount} billed)`
+    : `${rule} · ${perPeriodFormatted}/${unit} (Upcoming)`;
 }
 
 export function diffDaysYmd(fromYmd: string, toYmd: string): number {
@@ -455,6 +563,16 @@ export function getNextBillingDateFromToday(
   const plan = normalizeRecurringPlan(expense.recurring, expense.expenseDate);
   if (!plan) return null;
   if (plan.endDate && plan.endDate < todayYmd) return null;
+
+  const step = getEffectiveInterval(plan);
+  if (plan.frequency === "daily" || plan.frequency === "weekly") {
+    const stepDays = plan.frequency === "weekly" ? step * 7 : step;
+    const diff = diffDaysYmd(expense.expenseDate, todayYmd);
+    const k = diff <= 0 ? 0 : Math.ceil(diff / stepDays);
+    const nextDate = addDaysYmd(expense.expenseDate, k * stepDays);
+    if (plan.endDate && nextDate > plan.endDate) return null;
+    return nextDate;
+  }
 
   const anchor = getFirstBillingAnchor(expense.expenseDate, plan);
   const maxSteps = plan.frequency === "yearly" ? 100 : 600;

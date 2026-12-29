@@ -272,6 +272,7 @@ export function AddExpenseModal({
   const [instStartOffset, setInstStartOffset] = useState<0 | 1>(0);
   const [isRecurring, setIsRecurring] = useState(false);
   const [recFrequency, setRecFrequency] = useState<RecurringFrequency>("monthly");
+  const [recInterval, setRecInterval] = useState("1");
   const [recBillingDay, setRecBillingDay] = useState(() => String(new Date().getDate()));
   const [recBillingMonth, setRecBillingMonth] = useState(() =>
     String(new Date().getMonth() + 1)
@@ -370,6 +371,7 @@ export function AddExpenseModal({
       if (editingExpense.recurring && !editingExpense.installment) {
         setIsRecurring(true);
         setRecFrequency(editingExpense.recurring.frequency);
+        setRecInterval(String(editingExpense.recurring.interval ?? 1));
         setRecBillingDay(String(editingExpense.recurring.billingDay));
         setRecBillingMonth(
           String(editingExpense.recurring.billingMonth ?? parsedDate.month)
@@ -386,6 +388,7 @@ export function AddExpenseModal({
       } else {
         setIsRecurring(false);
         setRecFrequency("monthly");
+        setRecInterval("1");
         setRecBillingDay(String(parsedDate.day));
         setRecBillingMonth(String(parsedDate.month));
         setRecEndDate("");
@@ -420,6 +423,7 @@ export function AddExpenseModal({
       setInstStartOffset(0);
       setIsRecurring(false);
       setRecFrequency("monthly");
+      setRecInterval("1");
       setRecBillingDay(String(parsedToday.day));
       setRecBillingMonth(String(parsedToday.month));
       setRecEndDate("");
@@ -472,6 +476,7 @@ export function AddExpenseModal({
   const recurringPreviewPlan: RecurringPlan | null = useMemo(() => {
     if (!isRecurring || isInstallment) return null;
     const prevRec = editingExpense?.recurring;
+    const nextInterval = Math.max(1, parseInt(recInterval, 10) || 1);
     const nextBillingDay = parseInt(recBillingDay, 10) || parseYmd(date).day;
     const nextBillingMonth =
       recFrequency === "yearly"
@@ -480,12 +485,14 @@ export function AddExpenseModal({
     const scheduleUnchanged =
       Boolean(prevRec) &&
       prevRec?.frequency === recFrequency &&
+      (prevRec?.interval ?? 1) === nextInterval &&
       prevRec?.billingDay === nextBillingDay &&
       prevRec?.billingMonth === nextBillingMonth;
 
     return normalizeRecurringPlan(
       {
         frequency: recFrequency,
+        interval: nextInterval,
         billingDay: nextBillingDay,
         billingMonth: nextBillingMonth,
         endDate: recEndDate.trim() || null,
@@ -502,6 +509,7 @@ export function AddExpenseModal({
     isRecurring,
     isInstallment,
     recFrequency,
+    recInterval,
     recBillingDay,
     recBillingMonth,
     recEndDate,
@@ -1119,34 +1127,124 @@ export function AddExpenseModal({
 
             {isRecurring && (
               <div className="mt-3 space-y-2.5 border-t border-[var(--fl-border)] pt-2.5">
-                {/* Frequency + Billing Date */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
-                      {t.expense.installmentFrequency}
+                {/* Flexible Frequency: Every [N] [Day / Week / Month / Year] */}
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                    {t.expense.installmentFrequency}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="shrink-0 text-xs font-medium text-[var(--fl-text-muted)]">
+                      {locale === "zh-TW" ? "每" : "Every"}
                     </span>
-                    <div className="grid grid-cols-2 gap-1">
-                      {(["monthly", "yearly"] as const).map((freq) => (
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={recFrequency === "daily" ? 365 : recFrequency === "weekly" ? 52 : recFrequency === "monthly" ? 60 : 20}
+                      value={recInterval}
+                      onChange={(e) => setRecInterval(e.target.value)}
+                      aria-label={locale === "zh-TW" ? "間隔數量" : "Interval"}
+                      className="w-14 shrink-0 rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1.5 text-center text-xs font-bold tabular-nums outline-none focus:border-[var(--fl-success)]"
+                    />
+                    <div className="grid flex-1 grid-cols-4 gap-1">
+                      {(
+                        [
+                          { id: "daily", zh: "天", en: "Day" },
+                          { id: "weekly", zh: "週", en: "Wk" },
+                          { id: "monthly", zh: "個月", en: "Mo" },
+                          { id: "yearly", zh: "年", en: "Yr" },
+                        ] as const
+                      ).map((unit) => (
                         <button
-                          key={freq}
+                          key={unit.id}
                           type="button"
-                          onClick={() => setRecFrequency(freq)}
+                          onClick={() => setRecFrequency(unit.id)}
                           className={cn(
-                            "rounded-[var(--fl-radius-sm)] border py-1.5 text-xs font-medium transition",
-                            recFrequency === freq
-                              ? "border-[var(--fl-success)] bg-[var(--fl-success-soft)] text-[var(--fl-success)]"
+                            "rounded-[var(--fl-radius-sm)] border py-1.5 text-xs font-medium transition active:scale-95",
+                            recFrequency === unit.id
+                              ? "border-[var(--fl-success)] bg-[var(--fl-success-soft)] font-semibold text-[var(--fl-success)]"
                               : "border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)]"
                           )}
                         >
-                          {freq === "monthly"
-                            ? t.expense.installmentMonthly
-                            : t.expense.installmentYearly}
+                          {locale === "zh-TW" ? unit.zh : unit.en}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  {recFrequency === "monthly" ? (
+                  {/* Quick 1-Tap Frequency Presets */}
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        { freq: "weekly", interval: 1, zh: "每週", en: "Weekly" },
+                        { freq: "monthly", interval: 1, zh: "每月", en: "Monthly" },
+                        { freq: "monthly", interval: 3, zh: "每3個月", en: "Every 3m" },
+                        { freq: "monthly", interval: 4, zh: "每4個月", en: "Every 4m" },
+                        { freq: "monthly", interval: 6, zh: "每半年", en: "Every 6m" },
+                        { freq: "yearly", interval: 1, zh: "每年", en: "Yearly" },
+                      ] as const
+                    ).map((preset) => {
+                      const active =
+                        recFrequency === preset.freq &&
+                        (parseInt(recInterval, 10) || 1) === preset.interval;
+                      return (
+                        <button
+                          key={`${preset.freq}-${preset.interval}`}
+                          type="button"
+                          onClick={() => {
+                            setRecFrequency(preset.freq);
+                            setRecInterval(String(preset.interval));
+                          }}
+                          className={cn(
+                            "rounded-[var(--fl-radius-full)] border px-2 py-0.5 text-[10px] font-medium transition active:scale-95",
+                            active
+                              ? "border-[var(--fl-success)] bg-[var(--fl-success-soft)] font-semibold text-[var(--fl-success)]"
+                              : "border-[var(--fl-border)] bg-[var(--fl-surface)] text-[var(--fl-text-muted)] hover:border-[var(--fl-success)]/50"
+                          )}
+                        >
+                          {locale === "zh-TW" ? preset.zh : preset.en}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Billing Day / Month (for Monthly & Yearly) or Start-Date Anchor Hint (for Daily & Weekly) */}
+                {recFrequency === "monthly" ? (
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                      {t.expense.installmentBillingDay}
+                    </span>
+                    <select
+                      value={recBillingDay}
+                      onChange={(e) => setRecBillingDay(e.target.value)}
+                      className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-success)]"
+                    >
+                      {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                        <option key={d} value={String(d)}>
+                          {locale === "zh-TW" ? `${d} 號` : `Day ${d}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : recFrequency === "yearly" ? (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
+                        {t.expense.installmentBillingMonth}
+                      </span>
+                      <select
+                        value={recBillingMonth}
+                        onChange={(e) => setRecBillingMonth(e.target.value)}
+                        className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-2 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-success)]"
+                      >
+                        {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                          <option key={m} value={String(m)}>
+                            {locale === "zh-TW" ? `${m} 月` : `M${m}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <label className="block space-y-1">
                       <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
                         {t.expense.installmentBillingDay}
@@ -1158,48 +1256,26 @@ export function AddExpenseModal({
                       >
                         {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
                           <option key={d} value={String(d)}>
-                            {locale === "zh-TW" ? `每月 ${d} 號` : `Day ${d}`}
+                            {locale === "zh-TW" ? `${d} 號` : `Day ${d}`}
                           </option>
                         ))}
                       </select>
                     </label>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-1">
-                      <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
-                          {t.expense.installmentBillingMonth}
-                        </span>
-                        <select
-                          value={recBillingMonth}
-                          onChange={(e) => setRecBillingMonth(e.target.value)}
-                          className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-success)]"
-                        >
-                          {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                            <option key={m} value={String(m)}>
-                              {locale === "zh-TW" ? `${m} 月` : `M${m}`}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-[var(--fl-text-muted)]">
-                          {t.expense.installmentBillingDay}
-                        </span>
-                        <select
-                          value={recBillingDay}
-                          onChange={(e) => setRecBillingDay(e.target.value)}
-                          className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1.5 text-xs font-medium outline-none focus:border-[var(--fl-success)]"
-                        >
-                          {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                            <option key={d} value={String(d)}>
-                              {locale === "zh-TW" ? `${d} 號` : `D${d}`}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <p className="rounded-[var(--fl-radius-sm)] bg-[var(--fl-surface)]/80 px-2.5 py-1.5 text-[11px] text-[var(--fl-text-muted)]">
+                    {locale === "zh-TW"
+                      ? `將以起始日期（${date}）為基準，${
+                          recFrequency === "weekly"
+                            ? `每 ${Math.max(1, parseInt(recInterval, 10) || 1)} 週`
+                            : `每 ${Math.max(1, parseInt(recInterval, 10) || 1)} 天`
+                        }自動計算扣款日。`
+                      : `Anchored to start date (${date}), repeating every ${Math.max(
+                          1,
+                          parseInt(recInterval, 10) || 1
+                        )} ${recFrequency === "weekly" ? "week(s)" : "day(s)"}.`}
+                  </p>
+                )}
 
                 {/* Optional End Date + Quick Stop / Ongoing Buttons */}
                 <div className="space-y-1">

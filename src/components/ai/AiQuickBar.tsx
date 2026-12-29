@@ -11,6 +11,7 @@ import {
 } from "@/lib/installments";
 import {
   formatRecurringRule,
+  formatRecurringUnit,
   normalizeRecurringPlan,
 } from "@/lib/recurring";
 import {
@@ -1510,52 +1511,75 @@ export function AiQuickBar({
                       <span className="text-[10px] text-[var(--fl-text-muted)]">
                         {t.expense.installmentFrequency}
                       </span>
-                      <select
-                        value={currentProposal.recurring.frequency}
-                        onChange={(e) => {
-                          const frequency = e.target.value as RecurringFrequency;
-                          const parsed = parseYmd(currentProposal.expenseDate);
-                          updateCurrentProposal({
-                            recurring: {
-                              ...currentProposal.recurring!,
-                              frequency,
-                              billingMonth:
-                                frequency === "yearly"
-                                  ? currentProposal.recurring?.billingMonth ?? parsed.month
-                                  : undefined,
-                            },
-                          });
-                        }}
-                        className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-xs outline-none focus:border-[var(--fl-success)]"
-                      >
-                        <option value="monthly">{t.expense.installmentMonthly}</option>
-                        <option value="yearly">{t.expense.installmentYearly}</option>
-                      </select>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={currentProposal.recurring.interval ?? 1}
+                          onChange={(e) =>
+                            updateCurrentProposal({
+                              recurring: {
+                                ...currentProposal.recurring!,
+                                interval: Math.max(1, Number(e.target.value) || 1),
+                              },
+                            })
+                          }
+                          aria-label={locale === "zh-TW" ? "間隔數量" : "Interval"}
+                          className="w-11 shrink-0 rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1 py-1 text-center text-xs font-semibold tabular-nums outline-none focus:border-[var(--fl-success)]"
+                        />
+                        <select
+                          value={currentProposal.recurring.frequency}
+                          onChange={(e) => {
+                            const frequency = e.target.value as RecurringFrequency;
+                            const parsed = parseYmd(currentProposal.expenseDate);
+                            updateCurrentProposal({
+                              recurring: {
+                                ...currentProposal.recurring!,
+                                frequency,
+                                billingMonth:
+                                  frequency === "yearly"
+                                    ? currentProposal.recurring?.billingMonth ?? parsed.month
+                                    : undefined,
+                              },
+                            });
+                          }}
+                          className="min-w-0 flex-1 rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-xs outline-none focus:border-[var(--fl-success)]"
+                        >
+                          <option value="daily">{locale === "zh-TW" ? "天" : "Day(s)"}</option>
+                          <option value="weekly">{locale === "zh-TW" ? "週" : "Week(s)"}</option>
+                          <option value="monthly">{locale === "zh-TW" ? "個月" : "Month(s)"}</option>
+                          <option value="yearly">{locale === "zh-TW" ? "年" : "Year(s)"}</option>
+                        </select>
+                      </div>
                     </label>
 
-                    <label className="flex flex-col gap-0.5">
-                      <span className="text-[10px] text-[var(--fl-text-muted)]">
-                        {t.expense.installmentBillingDay}
-                      </span>
-                      <select
-                        value={currentProposal.recurring.billingDay}
-                        onChange={(e) =>
-                          updateCurrentProposal({
-                            recurring: {
-                              ...currentProposal.recurring!,
-                              billingDay: Number(e.target.value) || 1,
-                            },
-                          })
-                        }
-                        className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-xs outline-none focus:border-[var(--fl-success)]"
-                      >
-                        {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                          <option key={d} value={d}>
-                            {locale === "zh-TW" ? `${d} 號` : `Day ${d}`}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    {(currentProposal.recurring.frequency === "monthly" ||
+                      currentProposal.recurring.frequency === "yearly") && (
+                      <label className="flex flex-col gap-0.5">
+                        <span className="text-[10px] text-[var(--fl-text-muted)]">
+                          {t.expense.installmentBillingDay}
+                        </span>
+                        <select
+                          value={currentProposal.recurring.billingDay}
+                          onChange={(e) =>
+                            updateCurrentProposal({
+                              recurring: {
+                                ...currentProposal.recurring!,
+                                billingDay: Number(e.target.value) || 1,
+                              },
+                            })
+                          }
+                          className="rounded border border-[var(--fl-border)] bg-[var(--fl-surface)] px-1.5 py-1 text-xs outline-none focus:border-[var(--fl-success)]"
+                        >
+                          {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                            <option key={d} value={d}>
+                              {locale === "zh-TW" ? `${d} 號` : `Day ${d}`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                   </div>
 
                   {currentProposal.recurring.frequency === "yearly" && (
@@ -1594,14 +1618,7 @@ export function AiQuickBar({
                       activeLedger.baseCurrency,
                       locale
                     )}
-                    /
-                    {currentProposal.recurring.frequency === "yearly"
-                      ? locale === "zh-TW"
-                        ? "年"
-                        : "yr"
-                      : locale === "zh-TW"
-                        ? "月"
-                        : "mo"}
+                    /{formatRecurringUnit(currentProposal.recurring, locale)}
                   </p>
                 </div>
               )}

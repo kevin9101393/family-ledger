@@ -4,7 +4,8 @@ export type Locale = "zh-TW" | "en";
 export type LedgerType = "daily" | "travel";
 export type PaymentMethodType = "credit_card" | "ewallet" | "bank" | "other";
 export type InstallmentFrequency = "monthly" | "yearly";
-export type RecurringFrequency = "monthly" | "yearly";
+export type RecurringFrequency = "daily" | "weekly" | "monthly" | "yearly";
+export type IncomeRecurringFrequency = "monthly" | "yearly";
 export type LoanRepaymentMethod = "equal_payment" | "equal_principal";
 
 export interface InstallmentPlan {
@@ -23,7 +24,8 @@ export interface RecurringReminderRule {
 
 export interface RecurringPlan {
   frequency: RecurringFrequency;
-  billingDay: number; // 1..31
+  interval?: number; // >= 1, default 1 (e.g., 3 + "monthly" = every 3 months)
+  billingDay: number; // 1..31 (used for monthly/yearly)
   billingMonth?: number; // 1..12 (used when frequency === "yearly")
   endDate?: string | null; // optional YYYY-MM-DD (inclusive stop date)
   reminders?: RecurringReminderRule[]; // multiple scheduled reminders with exact HH:MM
@@ -203,7 +205,7 @@ export interface IncomeLineItem {
 }
 
 export interface IncomeRecurringPlan {
-  frequency: RecurringFrequency;
+  frequency: IncomeRecurringFrequency;
   billingDay: number; // 1..31
   billingMonth?: number; // 1..12 (for yearly)
   endDate?: string | null; // optional YYYY-MM-DD inclusive

@@ -43,7 +43,7 @@ import {
 import {
   getNextScheduledReminder,
   getNowLocalHm,
-  getRecurringOccurrenceForMonth,
+  getRecurringOccurrencesForMonth,
   getRecurringSummaryToDate,
   getTodayLocalYmd,
   getTriggeredRenewalAlert,
@@ -370,8 +370,8 @@ function buildDisplayRows(
         }
       }
     } else if (e.recurring) {
-      const occ = getRecurringOccurrenceForMonth(e, selectedMonth);
-      if (occ) {
+      const occList = getRecurringOccurrencesForMonth(e, selectedMonth);
+      for (const occ of occList) {
         rows.push({
           key: `${e.id}#rec-${occ.date}`,
           expense: e,

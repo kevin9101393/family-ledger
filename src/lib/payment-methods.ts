@@ -6,7 +6,7 @@ import {
 import {
   diffDaysYmd,
   getNowLocalHm,
-  getRecurringOccurrenceForMonth,
+  getRecurringOccurrencesForMonth,
   getReminderTriggerDateTime,
   getTodayLocalYmd,
   normalizeRecurringReminders,
@@ -316,8 +316,8 @@ export function computeCardMonthlySpend(
         }
       }
     } else if (exp.recurring) {
-      const occ = getRecurringOccurrenceForMonth(exp, monthKey);
-      if (occ) {
+      const occList = getRecurringOccurrencesForMonth(exp, monthKey);
+      for (const occ of occList) {
         totalBaseAmount += occ.baseAmount;
         count += 1;
       }

@@ -43,7 +43,7 @@ A mobile-first, bilingual (`繁體中文` / `English`), multi-currency PWA for h
 - **Multi-Currency Bookkeeping:** Supports `TWD`, `RMB`, `JPY`, `USD`, `EUR`, `KRW`, and `GBP` with live exchange rates (`/api/rates`) and automatic base-currency conversion.
 - **Feed & Period Picker:** Defaults to the current month (`This Month`), displays signed net spending at the top, and provides a smooth spin-wheel Year & Month picker (`All Time`, `This Month`, or any month).
 - **Installment Plans:** Record monthly or yearly installment purchases with a collapsed single-item view and an expandable per-period schedule.
-- **Recurring Expenses / Subscriptions:** Track ongoing monthly or yearly subscriptions with optional end dates and cumulative billed totals.
+- **Flexible Recurring Expenses / Subscriptions:** Track ongoing recurring bills on any custom cadence — every `N` **days**, **weeks**, **months** (e.g. quarterly every 3 months, every 4 months, semi-annually), or **years**, with quick presets, optional end dates, multi-occurrence monthly feed support, and cumulative billed totals.
 - **Unified Gesture UX:** Consistent slide-left `[ Comment ][ Edit ][ Delete ]` actions across expenses, incomes, ledgers, and loans, slide-left `[ Edit ][ Delete ]` actions on your own comments, payment methods, categories, rate changes, and reminders, plus tap-and-hold drag-to-reorder for **Ledgers**, **Loans**, and **Payment Methods & Cards** (persisted locally and synced via Supabase).
 
 ### Income Tracking & Payslip Breakdown

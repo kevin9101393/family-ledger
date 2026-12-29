@@ -20,13 +20,13 @@ import type {
   Income,
   IncomeFormInput,
   IncomeLineItem,
+  IncomeRecurringFrequency,
   IncomeRecurringPlan,
   IncomeTemplate,
   IncomeTemplateInput,
   IncomeType,
   Ledger,
   MemberProfile,
-  RecurringFrequency,
 } from "@/types/ledger";
 import { cn } from "@/lib/utils";
 
@@ -88,7 +88,7 @@ export function IncomeForm({
   const [note, setNote] = useState("");
 
   const [isRecurring, setIsRecurring] = useState(false);
-  const [recFrequency, setRecFrequency] = useState<RecurringFrequency>("monthly");
+  const [recFrequency, setRecFrequency] = useState<IncomeRecurringFrequency>("monthly");
   const [recBillingDay, setRecBillingDay] = useState(() => String(new Date().getDate()));
   const [recBillingMonth, setRecBillingMonth] = useState(() =>
     String(new Date().getMonth() + 1)
@@ -840,7 +840,7 @@ export function IncomeForm({
               </span>
               <select
                 value={recFrequency}
-                onChange={(e) => setRecFrequency(e.target.value as RecurringFrequency)}
+                onChange={(e) => setRecFrequency(e.target.value as IncomeRecurringFrequency)}
                 className="w-full rounded-[var(--fl-radius-sm)] border border-[var(--fl-border)] bg-[var(--fl-bg)] px-2 py-1.5 text-xs outline-none"
               >
                 <option value="monthly">{t.expense.installmentMonthly}</option>
