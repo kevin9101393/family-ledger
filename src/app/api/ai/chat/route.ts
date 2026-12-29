@@ -66,32 +66,6 @@ function isGeminiConfigured(): boolean {
   return key.length > 15 && !key.includes("your-gemini-api-key");
 }
 
-/**
- * Calls Gemini with thinkingBudget: 0 for low-latency structured extraction & summaries.
- * Gracefully retries without thinkingConfig if a configured model does not allow budget=0.
- */
-async function generateFastContent(
-  ai: GoogleGenAI,
-  params: Parameters<GoogleGenAI["models"]["generateContent"]>[0]
-) {
-  const baseConfig = params.config ?? {};
-  try {
-    return await ai.models.generateContent({
-      ...params,
-      config: {
-        ...baseConfig,
-        thinkingConfig: { thinkingBudget: 0 },
-      },
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (/thinking|budget|INVALID_ARGUMENT/i.test(msg)) {
-      return await ai.models.generateContent(params);
-    }
-    throw err;
-  }
-}
-
 function sanitizeAudioMimeType(raw?: string): string {
   const base = (raw || "").split(";")[0].trim().toLowerCase();
   if (
@@ -705,7 +679,7 @@ Rules:
   const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
   try {
-    const firstTurn = await generateFastContent(ai, {
+    const firstTurn = await ai.models.generateContent({
       model,
       contents: [{ role: "user", parts: userParts }],
       config: {
@@ -1020,7 +994,7 @@ Rules:
           parts: [{ functionCall: queryIncomeCall }],
         };
 
-      const secondTurn = await generateFastContent(ai, {
+      const secondTurn = await ai.models.generateContent({
         model,
         contents: [
           { role: "user", parts: userParts },
@@ -1462,7 +1436,7 @@ Rules:
           parts: [{ functionCall: queryCall }],
         };
 
-      const secondTurn = await generateFastContent(ai, {
+      const secondTurn = await ai.models.generateContent({
         model,
         contents: [
           { role: "user", parts: userParts },
